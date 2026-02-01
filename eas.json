@@ -1,6 +1,8 @@
 {
   "cli": {
-    "version": ">= 12.4.0"
+    "version": ">= 12.4.0",
+    "appVersionSource": "local",
+    "promptToConfigurePushNotifications": false
   },
   "build": {
     "development": {
@@ -11,7 +13,10 @@
       }
     },
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_GEMINI_API": "replace_with_your_api_key"
+      }
     },
     "production": {
       "android": {

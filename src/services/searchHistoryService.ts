@@ -16,14 +16,16 @@ class SearchHistoryService {
 
   /**
    * Save a search result to local storage
+   * @returns The ID of the saved item, or null if save failed
    */
-  async saveSearch(item: Omit<SearchHistoryItem, "id" | "timestamp">): Promise<void> {
+  async saveSearch(item: Omit<SearchHistoryItem, "id" | "timestamp">): Promise<string | null> {
     try {
       const existingHistory = await this.getSearchHistory();
 
+      const newId = this.generateId();
       const newItem: SearchHistoryItem = {
         ...item,
-        id: this.generateId(),
+        id: newId,
         timestamp: Date.now(),
       };
 
@@ -35,6 +37,7 @@ class SearchHistoryService {
 
       await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(limitedHistory));
       console.log("Search saved to history:", newItem.foodName);
+      return newId;
     } catch (error) {
       console.error("Failed to save search to history:", error);
       Alert.alert(
@@ -42,6 +45,7 @@ class SearchHistoryService {
         "Failed to save search to history. Please try again.",
         [{ text: "OK" }]
       );
+      return null;
     }
   }
 
@@ -187,6 +191,92 @@ class SearchHistoryService {
    */
   private generateId(): string {
     return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
+  }
+
+  /**
+   * Update the generated image URL for a history item
+   */
+  async updateGeneratedImageUrl(id: string, generatedImageUrl: string): Promise<void> {
+    try {
+      const history = await this.getSearchHistory();
+      const updatedHistory = history.map((item) => {
+        if (item.id === id) {
+          return { ...item, generatedImageUrl };
+        }
+        return item;
+      });
+
+      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
+    } catch (error) {
+      console.error("Failed to update generated image URL:", error);
+    }
+  }
+
+  /**
+   * Normalize food name by removing weight/quantity patterns
+   * e.g., "Apple 100g" and "apple 150 grams" both become "apple"
+   */
+  private normalizeFoodNameForComparison(foodName: string): string {
+    return foodName
+      .toLowerCase()
+      .trim()
+      // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
+      .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
+      // Remove numbers
+      .replace(/\d+/g, "")
+      // Remove extra whitespace
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /**
+   * Find a history item by food name (case-insensitive, ignores weight)
+   * Used to reuse generated images for same food items
+   */
+  async findGeneratedImageForFood(foodName: string): Promise<string | null> {
+    try {
+      const history = await this.getSearchHistory();
+      // Normalize food name for comparison (ignores weight/quantity)
+      const normalizedName = this.normalizeFoodNameForComparison(foodName);
+
+      for (const item of history) {
+        const itemNormalizedName = this.normalizeFoodNameForComparison(item.foodName);
+        if (itemNormalizedName === normalizedName && item.generatedImageUrl) {
+          return item.generatedImageUrl;
+        }
+      }
+      return null;
+    } catch (error) {
+      console.error("Failed to find generated image for food:", error);
+      return null;
+    }
+  }
+
+  /**
+   * Update all history items with the same normalized food name to use the same image
+   * This ensures consistency across different weights of the same food
+   */
+  async updateImageForSameFood(foodName: string, generatedImageUrl: string): Promise<void> {
+    try {
+      const history = await this.getSearchHistory();
+      const normalizedName = this.normalizeFoodNameForComparison(foodName);
+      let updated = false;
+
+      const updatedHistory = history.map((item) => {
+        const itemNormalizedName = this.normalizeFoodNameForComparison(item.foodName);
+        if (itemNormalizedName === normalizedName && !item.generatedImageUrl) {
+          updated = true;
+          return { ...item, generatedImageUrl };
+        }
+        return item;
+      });
+
+      if (updated) {
+        await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
+      }
+    } catch (error) {
+      console.error("Failed to update images for same food:", error);
+    }
   }
 
   /**

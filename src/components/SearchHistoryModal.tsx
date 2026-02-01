@@ -48,7 +48,7 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
       setSearchQuery("");
     } catch (error) {
       console.error("Failed to load history:", error);
-      Alert.alert("History Load Error", "Failed to load search history. Please try again later.", [{ text: "OK" }]);
+      Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [{ text: t("common.ok") }]);
     }
   };
 

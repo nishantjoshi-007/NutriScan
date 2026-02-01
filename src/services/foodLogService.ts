@@ -55,13 +55,34 @@ class FoodLogService {
   /**
    * Get food log entries for a specific date
    */
-  async getFoodLogForDate(date: string): Promise<FoodLogEntry[]> {
+  async getFoodLogForDate(date: string): Promise<DailyFoodLog> {
     try {
       const allEntries = await this.getAllFoodLog();
-      return allEntries.filter((entry) => entry.date === date);
+      const entries = allEntries.filter((entry) => entry.date === date);
+
+      const totalNutrients = entries.reduce(
+        (totals, entry) => ({
+          weight: totals.weight + entry.weight,
+          calories: totals.calories + (entry.calories || 0),
+          potassium: totals.potassium + entry.potassium,
+          phosphorus: totals.phosphorus + entry.phosphorus,
+          sodium: totals.sodium + entry.sodium,
+        }),
+        { weight: 0, calories: 0, potassium: 0, phosphorus: 0, sodium: 0 }
+      );
+
+      return {
+        date,
+        entries,
+        totalNutrients,
+      };
     } catch (error) {
       console.error("Failed to get food log for date:", error);
-      return [];
+      return {
+        date,
+        entries: [],
+        totalNutrients: { weight: 0, calories: 0, potassium: 0, phosphorus: 0, sodium: 0 },
+      };
     }
   }
 

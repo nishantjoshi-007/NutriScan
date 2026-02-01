@@ -1,13 +1,35 @@
 import React, { useState } from "react";
-import { View, StyleSheet, Alert, ScrollView, SafeAreaView } from "react-native";
-import { Layout, Text, Input, Button, Card, Spinner } from "@ui-kitten/components";
+import {
+  View,
+  StyleSheet,
+  Alert,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+} from "react-native";
+import { Text } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
-import GeminiService from "../services/geminiService";
-import searchHistoryService from "../services/searchHistoryService";
-import { TextSearchScreenProps } from "../types/navigation";
+import { useNavigation } from "@react-navigation/native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import { TextSearchScreenNavigationProp } from "../types/navigation";
 
-export default function TextSearchScreen({ navigation }: TextSearchScreenProps) {
+const QUICK_SUGGESTIONS = [
+  { name: "Apple", icon: "nutrition" },
+  { name: "Dal", icon: "cafe-outline" },
+  { name: "Roti", icon: "pizza-outline" },
+  { name: "Rice", icon: "restaurant" },
+  { name: "Yogurt", icon: "water-outline" },
+  { name: "Paneer", icon: "cube-outline" },
+];
+
+export default function TextSearchScreen() {
+  const navigation = useNavigation<TextSearchScreenNavigationProp>();
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [searchText, setSearchText] = useState("");
   const [weight, setWeight] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -20,6 +42,15 @@ export default function TextSearchScreen({ navigation }: TextSearchScreenProps) 
     if (decimalCount <= 1) {
       setWeight(numericText);
     }
+  };
+
+  const handleQuickAdd = (suggestion: string) => {
+    setSearchText((prev) => {
+      if (prev.trim()) {
+        return `${prev}, ${suggestion}`;
+      }
+      return suggestion;
+    });
   };
 
   const analyzeFood = async () => {
@@ -61,253 +92,259 @@ export default function TextSearchScreen({ navigation }: TextSearchScreenProps) 
       });
     } catch (error) {
       console.error("Error proceeding to analysis:", error);
-      Alert.alert(
-        "Analysis Error",
-        "Failed to proceed to analysis. Please try again.",
-        [{ text: "OK" }]
-      );
       Alert.alert(t("textSearch.error"), t("textSearch.analysisError"));
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const renderUnitAccessory = () => (
-    <Text category="s1" appearance="hint">
-      {t("textSearch.grams")}
-    </Text>
-  );
-
-  const quickFoodSuggestions = [
-    "Apple, medium",
-    "Banana, large",
-    "Rice, cooked",
-    "Broccoli, steamed",
-    "Greek yogurt",
-    "Whole wheat bread",
-    "Avocado, half",
-    "Sweet potato, baked",
-  ];
-
-  const quickWeightSuggestions = [
-    { label: "50g", value: 50 },
-    { label: "100g", value: 100 },
-    { label: "150g", value: 150 },
-    { label: "200g", value: 200 },
-    { label: "250g", value: 250 },
-    { label: "300g", value: 300 },
-  ];
+  const handleGoBack = () => {
+    navigation.goBack();
+  };
 
   return (
-    <Layout style={styles.container} level="1">
-      <ScrollView
-        style={styles.scrollView}
-        showsVerticalScrollIndicator={false}
-        automaticallyAdjustKeyboardInsets={true}
-      >
-        <Layout style={styles.content} level="1">
-          {/* Help Text */}
-          <Layout style={styles.helpSection} level="1">
-            <Text style={styles.helpTitle} category="s1" status="basic">
-              {t("textSearch.tipsTitle")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("textSearch.tip1")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("textSearch.tip2")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("textSearch.tip3")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("textSearch.tip4")}
-            </Text>
-          </Layout>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={handleGoBack}>
+            <Ionicons name="chevron-back" size={24} color="#111811" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t("textSearch.title")}</Text>
+          <View style={styles.headerSpacer} />
+        </View>
 
-          {/* Food Description Input */}
-          <Layout style={styles.inputSection} level="1">
-            <Text style={styles.sectionTitle} category="s1" status="basic">
-              {t("textSearch.foodDescription")}
-            </Text>
-            <Input
-              style={styles.foodInput}
-              value={searchText}
-              onChangeText={setSearchText}
-              placeholder={t("textSearch.foodPlaceholder")}
-              multiline={true}
-              textStyle={styles.multilineText}
-              size="large"
-              status="primary"
-            />
+        <ScrollView style={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {/* Meal Description Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>{t("textSearch.describeYourMeal")}</Text>
+            <View style={styles.textAreaContainer}>
+              <TextInput
+                style={styles.textArea}
+                placeholder={t("textSearch.mealPlaceholder")}
+                placeholderTextColor="#9CA3AF"
+                multiline
+                value={searchText}
+                onChangeText={setSearchText}
+                textAlignVertical="top"
+              />
+            </View>
+          </View>
 
-            {/* Quick Food Suggestions */}
-            <Text style={styles.quickSelectLabel} category="s1" status="basic">
-              {t("textSearch.quickSuggestions")}
-            </Text>
-            <Layout style={styles.suggestionContainer} level="1">
-              {quickFoodSuggestions.map((suggestion, index) => (
-                <Button
-                  key={index}
-                  style={styles.suggestionButton}
-                  status={searchText === suggestion ? "primary" : "basic"}
-                  appearance={searchText === suggestion ? "filled" : "outline"}
-                  size="small"
-                  onPress={() => setSearchText(suggestion)}
+          {/* Quick Suggestions */}
+          <View style={styles.section}>
+            <View style={styles.suggestionHeader}>
+              <Text style={styles.suggestionLabel}>{t("textSearch.quickSuggestions")}</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.suggestionsScroll}
+            >
+              {QUICK_SUGGESTIONS.map((suggestion) => (
+                <TouchableOpacity
+                  key={suggestion.name}
+                  style={styles.suggestionChip}
+                  onPress={() => handleQuickAdd(suggestion.name)}
+                  activeOpacity={0.7}
                 >
-                  {suggestion}
-                </Button>
+                  <Ionicons name={suggestion.icon as any} size={18} color="#166534" />
+                  <Text style={styles.suggestionText}>{suggestion.name}</Text>
+                </TouchableOpacity>
               ))}
-            </Layout>
-          </Layout>
+            </ScrollView>
+          </View>
 
           {/* Weight Input */}
-          <Layout style={styles.inputSection} level="1">
-            <Text style={styles.sectionTitle} category="s1" status="basic">
-              {t("textSearch.weight")}
-            </Text>
-            <Text style={styles.sectionSubtitle} category="c1" appearance="hint">
-              {t("textSearch.weightSubtitle")}
-            </Text>
-            <Input
-              style={styles.weightInput}
-              value={weight}
-              onChangeText={handleWeightChange}
-              placeholder="100"
-              keyboardType="numeric"
-              maxLength={6}
-              accessoryRight={renderUnitAccessory}
-              size="large"
-              status="primary"
-            />
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>{t("textSearch.estimatedWeight")}</Text>
+            <View style={styles.weightInputContainer}>
+              <TextInput
+                style={styles.weightInput}
+                placeholder={t("textSearch.weightPlaceholder")}
+                placeholderTextColor="#9CA3AF"
+                keyboardType="numeric"
+                value={weight}
+                onChangeText={handleWeightChange}
+                maxLength={6}
+              />
+              <Text style={styles.gramsLabel}>{t("textSearch.grams")}</Text>
+            </View>
+          </View>
 
-            {/* Quick Weight Buttons */}
-            <Text style={styles.quickSelectLabel} category="s1" status="basic">
-              {t("textSearch.quickSelect")}
-            </Text>
-            <Layout style={styles.quickButtonsContainer} level="1">
-              {quickWeightSuggestions.map((button) => (
-                <Button
-                  key={button.value}
-                  style={styles.quickButton}
-                  status={weight === button.value.toString() ? "primary" : "basic"}
-                  appearance={weight === button.value.toString() ? "filled" : "outline"}
-                  size="small"
-                  onPress={() => setWeight(button.value.toString())}
-                >
-                  {button.label}
-                </Button>
-              ))}
-            </Layout>
-          </Layout>
+          {/* Bottom Padding */}
+          <View style={{ height: 20 }} />
+        </ScrollView>
 
-          {/* Search Button */}
-          <Button
-            style={styles.searchButton}
-            status="primary"
-            size="large"
+        {/* Floating Analyze Button */}
+        <View style={styles.footer}>
+          <TouchableOpacity
+            style={[styles.analyzeButton, (!searchText.trim() || isProcessing) && styles.analyzeButtonDisabled]}
             onPress={analyzeFood}
             disabled={!searchText.trim() || isProcessing}
-            accessoryLeft={isProcessing ? () => <Spinner size="small" status="control" /> : undefined}
+            activeOpacity={0.9}
           >
-            {isProcessing ? t("textSearch.analyzing") : t("textSearch.analyzeNutrition")}
-          </Button>
-        </Layout>
-      </ScrollView>
-    </Layout>
+            {isProcessing ? (
+              <ActivityIndicator size="small" color="#0e1b0e" />
+            ) : (
+              <Ionicons name="analytics" size={22} color="#0e1b0e" />
+            )}
+            <Text style={styles.analyzeButtonText}>
+              {isProcessing ? t("textSearch.analyzing") : t("textSearch.analyzeMeal")}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: "#F6F8F6",
   },
-  scrollView: {
+  flex: {
     flex: 1,
   },
-  content: {
-    padding: 20,
-  },
-  headerCard: {
-    marginBottom: 20,
-  },
-  headerContent: {
+  header: {
+    flexDirection: "row",
     alignItems: "center",
-    padding: 10,
-  },
-  headerIcon: {
-    fontSize: 48,
-    marginBottom: 10,
-  },
-  title: {
-    textAlign: "center",
-    marginBottom: 8,
-  },
-  subtitle: {
-    textAlign: "center",
-  },
-  inputSection: {
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    marginBottom: 8,
-    fontWeight: "600",
-  },
-  sectionSubtitle: {
-    marginBottom: 12,
-    fontStyle: "italic",
-  },
-  foodInput: {
-    marginBottom: 16,
-    minHeight: 80,
-  },
-  multilineText: {
-    minHeight: 60,
-    textAlignVertical: "top",
-  },
-  weightInput: {
-    marginBottom: 16,
-  },
-  quickSelectLabel: {
-    marginBottom: 12,
-    fontWeight: "600",
-  },
-  suggestionContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  suggestionButton: {
-    marginBottom: 8,
-    marginRight: 4,
-  },
-  quickButtonsContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
     justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 12,
+    backgroundColor: "#F6F8F6",
   },
-  quickButton: {
-    width: "30%",
-    marginBottom: 8,
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
   },
-  searchButton: {
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+  },
+  headerSpacer: {
+    width: 40,
+  },
+  content: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  section: {
     marginBottom: 24,
   },
-  helpSection: {
-    padding: 16,
-    backgroundColor: "rgba(76, 175, 80, 0.1)",
+  sectionLabel: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#111811",
+    marginBottom: 12,
+  },
+  textAreaContainer: {
+    backgroundColor: "#FFFFFF",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(76, 175, 80, 0.2)",
-    marginBottom: 24,
+    borderColor: "#D0E7D1",
+    overflow: "hidden",
   },
-  helpTitle: {
-    marginBottom: 8,
+  textArea: {
+    minHeight: 180,
+    padding: 16,
+    fontSize: 16,
+    color: "#111811",
+    lineHeight: 24,
+  },
+  suggestionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  suggestionLabel: {
+    fontSize: 14,
     fontWeight: "600",
-    color: "#2E7D32",
+    color: "#374151",
   },
-  helpText: {
-    marginBottom: 4,
-    lineHeight: 18,
+  viewAllText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#166534",
+  },
+  suggestionsScroll: {
+    gap: 12,
+  },
+  suggestionChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "rgba(48, 232, 55, 0.1)",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "rgba(48, 232, 55, 0.2)",
+  },
+  suggestionText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#166534",
+  },
+  weightInputContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#D0E7D1",
+    height: 56,
+    paddingHorizontal: 16,
+  },
+  weightInput: {
+    flex: 1,
+    fontSize: 18,
+    color: "#111811",
+  },
+  gramsLabel: {
+    fontSize: 16,
+    color: "#9CA3AF",
+    fontWeight: "500",
+  },
+  footer: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingBottom: 32,
+    paddingTop: 16,
+    backgroundColor: "transparent",
+  },
+  analyzeButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#30E837",
+    borderRadius: 12,
+    height: 56,
+    shadowColor: "#22C55E",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  analyzeButtonDisabled: {
+    backgroundColor: "#86EFAC",
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  analyzeButtonText: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#0e1b0e",
   },
 });

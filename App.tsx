@@ -20,6 +20,7 @@ import TextSearchScreen from "./src/screens/TextSearchScreen";
 import RecipeSearchScreen from "./src/screens/RecipeSearchScreen";
 import RecipeDetailsScreen from "./src/screens/RecipeDetailsScreen";
 import FoodLogScreen from "./src/screens/FoodLogScreen";
+import RemindersScreen from "./src/screens/RemindersScreen";
 
 // Import navigation types
 import { RootStackParamList } from "./src/types/navigation";
@@ -42,44 +43,22 @@ export default function App() {
               headerTitleStyle: {
                 fontWeight: "bold",
               },
+              headerTitleAlign: "center",
             }}
           >
-            <Stack.Screen name="Home" component={HomeScreen} options={{ title: "NutriScan", headerShown: false }} />
-            <Stack.Screen
-              name="Camera"
-              component={CameraScreen}
-              options={{ title: "NutriScan - Capture Food", headerBackTitle: "" }}
-            />
+            <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="Camera" component={CameraScreen} options={{ headerShown: false }} />
             <Stack.Screen
               name="WeightInput"
               component={WeightInputScreen}
-              options={{ title: "Enter Weight", headerBackTitle: "" }}
+              options={{ title: "Verify Weight", headerBackTitle: "" }}
             />
-            <Stack.Screen
-              name="TextSearch"
-              component={TextSearchScreen}
-              options={{ title: "Text Search", headerBackTitle: "" }}
-            />
-            <Stack.Screen
-              name="RecipeSearch"
-              component={RecipeSearchScreen}
-              options={{ title: "Recipe Search", headerBackTitle: "" }}
-            />
-            <Stack.Screen
-              name="RecipeDetails"
-              component={RecipeDetailsScreen}
-              options={{ title: "Recipe Details", headerBackTitle: "" }}
-            />
-            <Stack.Screen
-              name="FoodLog"
-              component={FoodLogScreen}
-              options={{ title: "Food Log", headerBackTitle: "" }}
-            />
-            <Stack.Screen
-              name="Results"
-              component={ResultsScreen}
-              options={{ title: "Nutrition Results", headerBackTitle: "" }}
-            />
+            <Stack.Screen name="TextSearch" component={TextSearchScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="RecipeSearch" component={RecipeSearchScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="RecipeDetails" component={RecipeDetailsScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="FoodLog" component={FoodLogScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="Reminders" component={RemindersScreen} options={{ headerShown: false }} />
+            <Stack.Screen name="Results" component={ResultsScreen} options={{ headerShown: false }} />
           </Stack.Navigator>
         </NavigationContainer>
       </ApplicationProvider>

@@ -2,6 +2,7 @@ export interface SearchHistoryItem {
   id: string;
   timestamp: number;
   imageUri: string;
+  generatedImageUrl?: string; // AI-generated image URL (persisted)
   weight: number;
   foodName: string;
   calories: number;

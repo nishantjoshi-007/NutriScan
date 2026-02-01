@@ -1,14 +1,27 @@
-import React, { useState, useCallback, useRef } from "react";
-import { View, StyleSheet, ScrollView, TouchableOpacity, Image, Alert, RefreshControl } from "react-native";
-import { Layout, Text, Card, Spinner } from "@ui-kitten/components";
+import React, { useState, useCallback, useRef, useEffect } from "react";
+import {
+  View,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  RefreshControl,
+  Dimensions,
+  ActivityIndicator,
+} from "react-native";
+import { Layout, Text, Spinner } from "@ui-kitten/components";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
-import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { SearchHistoryItem } from "../types/searchHistory";
 import { HomeScreenProps } from "../types/navigation";
 import searchHistoryService from "../services/searchHistoryService";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import SearchHistoryModal from "../components/SearchHistoryModal";
+import imageGenerationService from "../services/imageGenerationService";
+
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
+const CARD_WIDTH = 140;
 
 const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { t } = useTranslation();
@@ -16,9 +29,93 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [stats, setStats] = useState({ totalSearches: 0, thisWeek: 0, thisMonth: 0 });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [visibleItems, setVisibleItems] = useState(10); // Show 10 items initially
   const [searchModalVisible, setSearchModalVisible] = useState(false);
+  const [generatedImages, setGeneratedImages] = useState<Map<string, string>>(new Map());
+  const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
   const scrollViewRef = useRef<ScrollView>(null);
+
+  // Generate images for history items without images (one at a time via queue)
+  useEffect(() => {
+    const generateMissingImages = async () => {
+      // Group items by normalized food name to avoid duplicate generation
+      const processedFoodNames = new Set<string>();
+
+      for (const item of history) {
+        // Skip if item already has camera image
+        if (item.imageUri) {
+          continue;
+        }
+
+        // Skip if already has a persisted generated image
+        if (item.generatedImageUrl) {
+          setGeneratedImages((prev) => new Map(prev).set(item.id, item.generatedImageUrl!));
+          continue;
+        }
+
+        // Skip if we already have this in state or are loading it
+        if (generatedImages.has(item.id) || loadingImages.has(item.id)) {
+          continue;
+        }
+
+        // Normalize food name for deduplication
+        const normalizedName = imageGenerationService.normalizeFoodName(item.foodName);
+
+        // Check if we already processed this food name in this batch
+        if (processedFoodNames.has(normalizedName)) {
+          // Find the image from a previously processed item with same food
+          const existingImage = Array.from(generatedImages.entries()).find(([id]) => {
+            const existingItem = history.find((h) => h.id === id);
+            return existingItem && imageGenerationService.normalizeFoodName(existingItem.foodName) === normalizedName;
+          });
+          if (existingImage) {
+            setGeneratedImages((prev) => new Map(prev).set(item.id, existingImage[1]));
+            // Save to history for persistence
+            searchHistoryService.updateGeneratedImageUrl(item.id, existingImage[1]);
+          }
+          continue;
+        }
+
+        // Check cache first - look for any cached image (thumbnail, hero, list, or recipe)
+        // This allows reusing images generated with any style from other screens
+        const cachedImage = await imageGenerationService.findAnyCachedImage(item.foodName);
+        if (cachedImage) {
+          setGeneratedImages((prev) => new Map(prev).set(item.id, cachedImage));
+          // Save to history for quick access next time
+          searchHistoryService.updateGeneratedImageUrl(item.id, cachedImage);
+          processedFoodNames.add(normalizedName);
+          continue;
+        }
+
+        // Mark as loading and add to processed
+        setLoadingImages((prev) => new Set(prev).add(item.id));
+        processedFoodNames.add(normalizedName);
+
+        try {
+          // Queue system handles rate limiting
+          const imageUri = await imageGenerationService.generateFoodImage(item.foodName, "thumbnail");
+          if (imageUri) {
+            setGeneratedImages((prev) => new Map(prev).set(item.id, imageUri));
+            // Save to history for persistence
+            searchHistoryService.updateGeneratedImageUrl(item.id, imageUri);
+            // Also update other history items with the same food name
+            searchHistoryService.updateImageForSameFood(item.foodName, imageUri);
+          }
+        } catch (error) {
+          console.log("Failed to generate image for:", item.foodName);
+        } finally {
+          setLoadingImages((prev) => {
+            const newSet = new Set(prev);
+            newSet.delete(item.id);
+            return newSet;
+          });
+        }
+      }
+    };
+
+    if (history.length > 0) {
+      generateMissingImages();
+    }
+  }, [history]);
 
   const loadHistory = async () => {
     try {
@@ -28,10 +125,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       ]);
       setHistory(historyData);
       setStats(statsData);
-      setVisibleItems(5); // Reset to show only 5 items initially
     } catch (error) {
       console.error("Failed to load history:", error);
-      Alert.alert("History Load Error", "Failed to load search history. Please try again later.", [{ text: "OK" }]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -46,46 +141,12 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const onRefresh = () => {
     setRefreshing(true);
-    setVisibleItems(5); // Reset to show only 5 items initially
     loadHistory();
   };
 
-  const handleDeleteItem = (item: SearchHistoryItem) => {
-    Alert.alert(t("home.deleteSearch"), t("home.deleteConfirm", { foodName: item.foodName }), [
-      { text: t("home.cancel"), style: "cancel" },
-      {
-        text: t("home.delete"),
-        style: "destructive",
-        onPress: async () => {
-          await searchHistoryService.deleteSearchItem(item.id);
-          loadHistory();
-        },
-      },
-    ]);
-  };
-
-  const handleClearAll = () => {
-    if (history.length === 0) return;
-
-    Alert.alert(t("home.clearAllHistory"), t("home.clearAllConfirm"), [
-      { text: t("home.cancel"), style: "cancel" },
-      {
-        text: t("home.clearAll"),
-        style: "destructive",
-        onPress: async () => {
-          await searchHistoryService.clearAllHistory();
-          loadHistory();
-        },
-      },
-    ]);
-  };
-
-  const handleFindMore = () => {
-    setSearchModalVisible(true);
-  };
-
   const handleHistoryItemSelect = (selectedItem: SearchHistoryItem) => {
-    // Navigate to Results screen
+    // Get the generated image from state or persisted value
+    const generatedImg = generatedImages.get(selectedItem.id) || selectedItem.generatedImageUrl;
     navigation.navigate("Results", {
       calories: selectedItem.calories,
       weight: selectedItem.weight,
@@ -94,291 +155,242 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       imageUri: selectedItem.imageUri,
       searchText: selectedItem.searchText,
       nutritionData: selectedItem.nutritionData,
+      generatedImageUrl: generatedImg || undefined,
     });
   };
 
-  const handleBackToTop = () => {
-    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  const getSafetyStatus = (item: SearchHistoryItem) => {
+    if (!item.nutritionData?.renalDiet) {
+      return { status: "safe", label: t("home.safeToEat"), color: "#22C55E" };
+    }
+    const safety = item.nutritionData.renalDiet.overallSafetyFlag?.toLowerCase();
+    if (safety === "avoid" || safety === "high") {
+      const concern = item.nutritionData.renalDiet.primaryConcerns?.[0] || t("home.highRisk");
+      return { status: "avoid", label: concern, color: "#EF4444" };
+    }
+    if (safety === "caution" || safety === "moderate") {
+      return { status: "caution", label: t("home.limitPortion"), color: "#F59E0B" };
+    }
+    return { status: "safe", label: t("home.safeToEat"), color: "#22C55E" };
   };
 
-  const renderHistoryItem = (item: SearchHistoryItem) => (
-    <Card
-      key={item.id}
-      style={styles.historyCard}
-      onPress={() =>
-        navigation.navigate("Results", {
-          calories: item.calories,
-          weight: item.weight,
-          confidence: item.confidence || 0,
-          summary: item.summary,
-          imageUri: item.imageUri,
-          searchText: item.searchText,
-          nutritionData: item.nutritionData,
-        })
-      }
-    >
-      <View style={styles.cardContent}>
-        <View style={styles.imageContainer}>
-          {item.imageUri ? (
-            <Image source={{ uri: item.imageUri }} style={styles.foodImage} />
+  const renderRecentScanCard = (item: SearchHistoryItem, index: number) => {
+    const safety = getSafetyStatus(item);
+    // Priority: camera image > persisted generated > state generated
+    const imageSource = item.imageUri || item.generatedImageUrl || generatedImages.get(item.id);
+    const isGenerating = loadingImages.has(item.id);
+
+    return (
+      <TouchableOpacity
+        key={item.id}
+        style={styles.recentCard}
+        onPress={() => handleHistoryItemSelect(item)}
+        activeOpacity={0.8}
+      >
+        <View style={styles.recentImageContainer}>
+          <View style={[styles.safetyDot, { backgroundColor: safety.color }]} />
+          {imageSource ? (
+            <Image source={{ uri: imageSource }} style={styles.recentImage} />
+          ) : isGenerating ? (
+            <View style={[styles.recentImage, styles.imagePlaceholder]}>
+              <ActivityIndicator size="small" color="#4CAF50" />
+            </View>
           ) : (
-            <View style={[styles.foodImage, styles.placeholderImage]}>
-              <Text style={styles.placeholderIcon}>{item.searchText ? "📝" : "🖼️"}</Text>
+            <View style={[styles.recentImage, styles.imagePlaceholder]}>
+              <Ionicons name="restaurant" size={32} color="#9CA3AF" />
             </View>
           )}
         </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.foodName} numberOfLines={1}>
-            {item.foodName}
-          </Text>
-          <View style={styles.nutritionRow}>
-            <Text style={styles.calories}>🔥 {item.calories} cal</Text>
-            <Text style={styles.weight}>⚖️ {item.weight}g</Text>
-          </View>
-          <Text style={styles.timestamp} appearance="hint" category="c1">
-            {searchHistoryService.formatTimestamp(item.timestamp)}
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => handleDeleteItem(item)}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Text style={styles.deleteIcon}>🗑️</Text>
-        </TouchableOpacity>
-      </View>
-    </Card>
-  );
-
-  const renderStatCard = (value: number, label: string, icon: string, color: string) => (
-    <LinearGradient
-      colors={[color + "15", color + "08"]}
-      style={styles.statCard}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-    >
-      <View style={styles.statIconContainer}>
-        <Text style={[styles.statIcon, { color }]}>{icon}</Text>
-      </View>
-      <Text style={[styles.statNumber, { color }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </LinearGradient>
-  );
+        <Text style={styles.recentFoodName} numberOfLines={1}>
+          {item.foodName}
+        </Text>
+        <Text style={[styles.recentSafetyLabel, { color: safety.color }]}>{safety.label}</Text>
+      </TouchableOpacity>
+    );
+  };
 
   if (loading) {
     return (
       <Layout style={styles.container}>
-        <LinearGradient
-          colors={["#E8F5E8", "#F0F8F0", "#FFFFFF"]}
-          style={styles.gradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-        >
-          <View style={styles.loadingContainer}>
-            <View style={styles.loadingAnimation}>
-              <Spinner size="large" status="success" />
-            </View>
-            <Text style={styles.loadingText}>{t("home.loadingHistory")}</Text>
-            <Text style={styles.loadingSubtitle}>{t("home.loadingHistorySubtitle")}</Text>
-          </View>
-        </LinearGradient>
+        <View style={styles.loadingContainer}>
+          <Spinner size="large" status="success" />
+          <Text style={styles.loadingText}>{t("home.loadingHistory")}</Text>
+        </View>
       </Layout>
     );
   }
 
   return (
     <Layout style={styles.container}>
-      <LinearGradient
-        colors={["#E8F5E8", "#F0F8F0", "#FFFFFF"]}
-        style={styles.gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.scrollView}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#4CAF50"]} tintColor="#4CAF50" />
+        }
       >
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.scrollView}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#4CAF50"]} tintColor="#4CAF50" />
-          }
-        >
-          {/* Header Section */}
-          <View style={styles.header}>
-            <LanguageSwitcher style={styles.languageSwitcher} />
-            <View style={styles.headerContent}>
-              <Text style={styles.welcomeText}>{t("home.welcomeTo")}</Text>
-              <Text style={styles.title}>{t("home.title")}</Text>
-              <Text style={styles.subtitle}>{t("home.subtitle")}</Text>
+        {/* Header Section */}
+        <View style={styles.header}>
+          <View style={styles.headerLeft}>
+            <View style={styles.avatarContainer}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>N</Text>
+              </View>
+              <View style={styles.onlineIndicator} />
+            </View>
+            <View style={styles.greetingContainer}>
+              <Text style={styles.greetingText}>{t("home.hello")}, Nishant 👋</Text>
+              <Text style={styles.subtitleText}>{t("home.subtitle")}</Text>
             </View>
           </View>
+          <LanguageSwitcher style={styles.languageSwitcher} />
+        </View>
 
-          {/* Quick Stats Section */}
-          <View style={styles.statsSection}>
-            <Text style={styles.sectionTitle}>{t("home.yourActivity")}</Text>
-            <View style={styles.statsContainer}>
-              {renderStatCard(stats.totalSearches, t("home.totalScans"), "📊", "#4CAF50")}
-              {renderStatCard(stats.thisWeek, t("home.thisWeek"), "📅", "#2196F3")}
-              {renderStatCard(stats.thisMonth, t("home.thisMonth"), "📈", "#9C27B0")}
+        {/* Stats Section */}
+        <View style={styles.statsSection}>
+          <View style={styles.statsRow}>
+            {/* Total Scans - Large Green Card */}
+            <View style={styles.totalScansCard}>
+              <Ionicons name="bar-chart" size={24} color="rgba(255,255,255,0.8)" />
+              <Text style={styles.totalScansLabel}>{t("home.totalScans").toUpperCase()}</Text>
+              <Text style={styles.totalScansValue}>{stats.totalSearches}</Text>
             </View>
-          </View>
-
-          {/* Quick Actions Section */}
-          <View style={styles.actionsSection}>
-            <Text style={styles.sectionTitle}>{t("home.quickActions")}</Text>
-            <View style={styles.actionButtons}>
-              <TouchableOpacity
-                style={[styles.actionButton, styles.primaryAction]}
-                onPress={() => navigation.navigate("Camera")}
-                activeOpacity={0.8}
-              >
-                <View style={styles.primaryActionContent}>
-                  <View style={styles.primaryActionIconContainer}>
-                    <Text style={styles.primaryActionIcon}>📷</Text>
-                  </View>
-                  <View style={styles.actionTextContainer}>
-                    <Text style={styles.primaryActionTitle}>{t("home.scanNewFood")}</Text>
-                    <Text style={styles.primaryActionSubtitle}>{t("home.scanNewFoodSubtitle")}</Text>
-                  </View>
-                  <Text style={styles.actionArrow}>→</Text>
+            {/* Right column with Week and Month */}
+            <View style={styles.statsRightColumn}>
+              <View style={styles.smallStatCard}>
+                <Text style={styles.smallStatLabel}>{t("home.thisWeek")}</Text>
+                <View style={styles.smallStatRow}>
+                  <Text style={styles.smallStatValue}>{stats.thisWeek}</Text>
+                  {stats.thisWeek > 0 && (
+                    <View style={styles.statBadge}>
+                      <Text style={styles.statBadgeText}>+{Math.min(stats.thisWeek, 9)}</Text>
+                    </View>
+                  )}
                 </View>
+              </View>
+              <View style={styles.smallStatCard}>
+                <Text style={styles.smallStatLabel}>{t("home.thisMonth")}</Text>
+                <Text style={styles.smallStatValue}>{stats.thisMonth}</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Quick Actions Section */}
+        <View style={styles.quickActionsSection}>
+          <Text style={styles.sectionTitle}>{t("home.quickActions")}</Text>
+
+          {/* Camera Scan - Full Width Primary Button */}
+          <TouchableOpacity
+            style={styles.cameraScanButton}
+            onPress={() => navigation.navigate("Camera")}
+            activeOpacity={0.9}
+          >
+            <View style={styles.cameraScanLeft}>
+              <View style={styles.cameraScanIconContainer}>
+                <Ionicons name="camera-outline" size={24} color="#4CAF50" />
+              </View>
+              <View>
+                <Text style={styles.cameraScanTitle}>{t("home.scanNewFood")}</Text>
+                <Text style={styles.cameraScanSubtitle}>{t("home.scanNewFoodSubtitle")}</Text>
+              </View>
+            </View>
+            <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          {/* 2x2 Grid */}
+          <View style={styles.actionGrid}>
+            {/* Text Search */}
+            <TouchableOpacity
+              style={styles.actionCard}
+              onPress={() => navigation.navigate("TextSearch")}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.actionIconContainer, { backgroundColor: "#E8F5E9" }]}>
+                <Ionicons name="search" size={24} color="#4CAF50" />
+              </View>
+              <Text style={styles.actionLabel}>{t("home.textSearch")}</Text>
+            </TouchableOpacity>
+
+            {/* Recipes */}
+            <TouchableOpacity
+              style={styles.actionCard}
+              onPress={() => navigation.navigate("RecipeSearch")}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.actionIconContainer, { backgroundColor: "#FFF3E0" }]}>
+                <MaterialCommunityIcons name="book-open-variant" size={24} color="#FF9800" />
+              </View>
+              <Text style={styles.actionLabel}>{t("home.recipeSearch")}</Text>
+            </TouchableOpacity>
+
+            {/* My Log */}
+            <TouchableOpacity
+              style={styles.actionCard}
+              onPress={() => navigation.navigate("FoodLog")}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.actionIconContainer, { backgroundColor: "#E3F2FD" }]}>
+                <MaterialCommunityIcons name="playlist-edit" size={24} color="#2196F3" />
+              </View>
+              <Text style={styles.actionLabel}>{t("home.foodLog")}</Text>
+            </TouchableOpacity>
+
+            {/* Reminders */}
+            <TouchableOpacity
+              style={styles.actionCard}
+              onPress={() => navigation.navigate("Reminders")}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.actionIconContainer, { backgroundColor: "#F3E5F5" }]}>
+                <Ionicons name="notifications" size={24} color="#9C27B0" />
+              </View>
+              <Text style={styles.actionLabel}>{t("home.reminders")}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Recent Scans Section */}
+        <View style={styles.recentScansSection}>
+          <View style={styles.recentScansHeader}>
+            <Text style={styles.sectionTitle}>{t("home.recentScans")}</Text>
+            {history.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchModalVisible(true)}>
+                <Text style={styles.viewAllText}>{t("home.viewAll")}</Text>
               </TouchableOpacity>
-
-              <View style={styles.secondaryActions}>
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.secondaryAction, styles.textSearchAction]}
-                  onPress={() => navigation.navigate("TextSearch")}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.secondaryActionContent}>
-                    <View style={[styles.secondaryActionIconContainer, styles.textSearchIcon]}>
-                      <Text style={styles.secondaryActionIcon}>🔍</Text>
-                    </View>
-                    <View style={styles.actionTextContainer}>
-                      <Text style={styles.secondaryActionTitle}>{t("home.textSearch")}</Text>
-                      <Text style={styles.secondaryActionSubtitle}>{t("home.textSearchSubtitle")}</Text>
-                    </View>
-                    <Text style={styles.secondaryActionArrow}>›</Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.secondaryAction, styles.recipeAction]}
-                  onPress={() => navigation.navigate("RecipeSearch")}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.secondaryActionContent}>
-                    <View style={[styles.secondaryActionIconContainer, styles.recipeIcon]}>
-                      <Text style={styles.secondaryActionIcon}>🍽️</Text>
-                    </View>
-                    <View style={styles.actionTextContainer}>
-                      <Text style={styles.secondaryActionTitle}>{t("home.recipeSearch")}</Text>
-                      <Text style={styles.secondaryActionSubtitle}>{t("home.recipeSearchSubtitle")}</Text>
-                    </View>
-                    <Text style={styles.secondaryActionArrow}>›</Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.secondaryAction, styles.logAction]}
-                  onPress={() => navigation.navigate("FoodLog")}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.secondaryActionContent}>
-                    <View style={[styles.secondaryActionIconContainer, styles.logIcon]}>
-                      <Text style={styles.secondaryActionIcon}>📝</Text>
-                    </View>
-                    <View style={styles.actionTextContainer}>
-                      <Text style={styles.secondaryActionTitle}>{t("home.foodLog")}</Text>
-                      <Text style={styles.secondaryActionSubtitle}>{t("home.foodLogSubtitle")}</Text>
-                    </View>
-                    <Text style={styles.secondaryActionArrow}>›</Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-
-          {/* Recent Scans Section */}
-          <View style={styles.historySection}>
-            <View style={styles.historySectionHeader}>
-              <Text style={styles.sectionTitle}>{t("home.recentScans")}</Text>
-              {history.length > 0 && (
-                <TouchableOpacity onPress={handleClearAll}>
-                  <Text style={styles.clearAllText}>{t("home.clearAll")}</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {history.length === 0 ? (
-              <View style={styles.emptyState}>
-                <View style={styles.emptyIconContainer}>
-                  <Text style={styles.emptyIcon}>🔍</Text>
-                </View>
-                <Text style={styles.emptyTitle}>{t("home.noScansYet")}</Text>
-                <Text style={styles.emptySubtitle}>{t("home.noScansSubtitle")}</Text>
-                <TouchableOpacity
-                  style={styles.getStartedButton}
-                  onPress={() => navigation.navigate("Camera")}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.getStartedText}>{t("home.getStarted")}</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.historyList}>
-                {history.slice(0, visibleItems).map(renderHistoryItem)}
-
-                {/* Find More Button */}
-                {history.length > visibleItems && (
-                  <View style={styles.loadMoreContainer}>
-                    <TouchableOpacity style={styles.loadMoreButton} onPress={handleFindMore} activeOpacity={0.8}>
-                      <Text style={styles.loadMoreText}>{t("home.findMore")}</Text>
-                      <Text style={styles.loadMoreSubtext}>
-                        {t("home.showingItems", { shown: visibleItems, total: history.length })}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* Back to Top Button */}
-                {visibleItems > 10 && (
-                  <View style={styles.backToTopContainer}>
-                    <TouchableOpacity style={styles.backToTopButton} onPress={handleBackToTop} activeOpacity={0.8}>
-                      <Text style={styles.backToTopText}>↑ {t("home.backToTop")}</Text>
-                    </TouchableOpacity>
-
-                    {/* Quick Actions Shortcut */}
-                    <TouchableOpacity
-                      style={styles.quickActionsShortcut}
-                      onPress={() => {
-                        handleBackToTop();
-                        // Small delay to ensure scroll completes
-                        setTimeout(() => {
-                          scrollViewRef.current?.scrollTo({ y: 300, animated: true });
-                        }, 300);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.quickActionsShortcutText}>⚡ {t("home.quickActions")}</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
             )}
           </View>
 
-          <View style={styles.bottomPadding} />
-        </ScrollView>
+          {history.length === 0 ? (
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIconContainer}>
+                <Ionicons name="search-outline" size={48} color="#9CA3AF" />
+              </View>
+              <Text style={styles.emptyTitle}>{t("home.noScansYet")}</Text>
+              <Text style={styles.emptySubtitle}>{t("home.noScansSubtitle")}</Text>
+            </View>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.recentScansScroll}
+            >
+              {history.slice(0, 10).map((item, index) => renderRecentScanCard(item, index))}
+            </ScrollView>
+          )}
+        </View>
 
-        <SearchHistoryModal
-          visible={searchModalVisible}
-          onClose={() => setSearchModalVisible(false)}
-          onItemSelect={handleHistoryItemSelect}
-          title={t("home.findMore")}
-        />
-      </LinearGradient>
+        <View style={styles.bottomPadding} />
+      </ScrollView>
+
+      <SearchHistoryModal
+        visible={searchModalVisible}
+        onClose={() => setSearchModalVisible(false)}
+        onItemSelect={handleHistoryItemSelect}
+        title={t("home.findMore")}
+      />
     </Layout>
   );
 };
@@ -386,20 +398,18 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  gradient: {
-    flex: 1,
+    backgroundColor: "#F6F7F6",
   },
   scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 20,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-  },
-  loadingAnimation: {
-    marginBottom: 20,
   },
   loadingText: {
     marginTop: 16,
@@ -407,406 +417,325 @@ const styles = StyleSheet.create({
     color: "#4CAF50",
     fontWeight: "500",
   },
-  loadingSubtitle: {
-    marginTop: 8,
-    fontSize: 14,
-    color: "#666",
-    textAlign: "center",
-  },
+
+  // Header
   header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingTop: 60,
     paddingHorizontal: 20,
-    paddingBottom: 30,
-    position: "relative",
+    paddingBottom: 20,
   },
-  headerContent: {
+  headerLeft: {
+    flexDirection: "row",
     alignItems: "center",
+  },
+  avatarContainer: {
+    position: "relative",
+    marginRight: 12,
+  },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#4CAF50",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "rgba(76, 175, 80, 0.2)",
+  },
+  avatarText: {
+    color: "#FFFFFF",
+    fontSize: 20,
+    fontWeight: "bold",
+  },
+  onlineIndicator: {
+    position: "absolute",
+    bottom: 2,
+    right: 2,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#4CAF50",
+    borderWidth: 2,
+    borderColor: "#F6F7F6",
+  },
+  greetingContainer: {
+    justifyContent: "center",
+  },
+  greetingText: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+  },
+  subtitleText: {
+    fontSize: 12,
+    color: "#607D62",
+    marginTop: 2,
   },
   languageSwitcher: {
-    position: "absolute",
-    top: 65,
-    right: 20,
-    zIndex: 1,
+    // Positioned via component
   },
-  welcomeText: {
-    fontSize: 16,
-    color: "#666",
-    marginBottom: 4,
-  },
-  title: {
-    fontSize: 36,
-    fontWeight: "bold",
-    color: "#2E7D32",
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 18,
-    color: "#4CAF50",
-    opacity: 0.9,
-  },
+
+  // Stats Section
   statsSection: {
     paddingHorizontal: 20,
-    marginBottom: 30,
+    marginBottom: 24,
   },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-    color: "#2E7D32",
-    marginBottom: 16,
-  },
-  statsContainer: {
+  statsRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     gap: 12,
   },
-  statCard: {
+  totalScansCard: {
     flex: 1,
+    backgroundColor: "#4CAF50",
     borderRadius: 16,
     padding: 16,
-    alignItems: "center",
-    elevation: 3,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    justifyContent: "space-between",
+    minHeight: 140,
+    shadowColor: "#4CAF50",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
   },
-  statIconContainer: {
-    marginBottom: 8,
+  totalScansLabel: {
+    color: "rgba(255,255,255,0.9)",
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 1,
+    marginTop: 8,
   },
-  statIcon: {
-    fontSize: 24,
-  },
-  statNumber: {
-    fontSize: 28,
+  totalScansValue: {
+    color: "#FFFFFF",
+    fontSize: 36,
     fontWeight: "bold",
-    marginBottom: 4,
   },
-  statLabel: {
-    fontSize: 12,
-    color: "#666",
-    textAlign: "center",
+  statsRightColumn: {
+    flex: 1,
+    gap: 12,
   },
-  actionsSection: {
-    paddingHorizontal: 20,
-    marginBottom: 30,
-  },
-  actionButtons: {
-    gap: 20,
-  },
-  actionButton: {
-    borderRadius: 16,
-    overflow: "hidden",
-  },
-  primaryAction: {
-    elevation: 4,
+  smallStatCard: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 14,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    backgroundColor: "#4CAF50",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
   },
-  primaryActionContent: {
+  smallStatLabel: {
+    color: "#607D62",
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  smallStatRow: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 20,
+    gap: 8,
   },
-  primaryActionIconContainer: {
-    width: 50,
-    height: 50,
-    borderRadius: 12,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 16,
-  },
-  primaryActionIcon: {
+  smallStatValue: {
+    color: "#111811",
     fontSize: 24,
-    color: "#FFFFFF",
-  },
-  actionTextContainer: {
-    flex: 1,
-  },
-  primaryActionTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#FFFFFF",
-    marginBottom: 2,
-  },
-  primaryActionSubtitle: {
-    fontSize: 14,
-    color: "rgba(255, 255, 255, 0.9)",
-  },
-  actionArrow: {
-    fontSize: 20,
-    color: "#FFFFFF",
     fontWeight: "bold",
   },
-  secondaryActions: {
-    gap: 16,
+  statBadge: {
+    backgroundColor: "rgba(76, 175, 80, 0.1)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
   },
-  secondaryAction: {
+  statBadgeText: {
+    color: "#4CAF50",
+    fontSize: 10,
+    fontWeight: "bold",
+  },
+
+  // Quick Actions
+  quickActionsSection: {
+    paddingHorizontal: 20,
+    marginBottom: 24,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+    marginBottom: 16,
+  },
+  cameraScanButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#4CAF50",
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: "#4CAF50",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  cameraScanLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  cameraScanIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.9)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  cameraScanTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "bold",
+  },
+  cameraScanSubtitle: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 12,
+    marginTop: 2,
+  },
+  actionGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  actionCard: {
+    width: (SCREEN_WIDTH - 52) / 2,
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
-    elevation: 3,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    padding: 16,
     borderWidth: 1,
-    borderColor: "#F0F0F0",
+    borderColor: "#E5E7EB",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
   },
-  secondaryActionContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 20,
-  },
-  secondaryActionIconContainer: {
-    width: 50,
-    height: 50,
+  actionIconContainer: {
+    width: 48,
+    height: 48,
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
-    marginRight: 16,
+    marginBottom: 12,
   },
-  textSearchAction: {
-    backgroundColor: "#FFF8F0",
-    borderColor: "#FFE0B2",
-  },
-  textSearchIcon: {
-    backgroundColor: "#FFF3E0",
-  },
-  recipeAction: {
-    backgroundColor: "#F3E5F5",
-    borderColor: "#CE93D8",
-  },
-  recipeIcon: {
-    backgroundColor: "#F8F5FF",
-  },
-  logAction: {
-    backgroundColor: "#E8F5E8",
-    borderColor: "#C8E6C9",
-  },
-  logIcon: {
-    backgroundColor: "#F0FFF0",
-  },
-  secondaryActionIcon: {
-    fontSize: 24,
-  },
-  secondaryActionTitle: {
-    fontSize: 16,
+  actionLabel: {
+    fontSize: 14,
     fontWeight: "600",
-    color: "#2E7D32",
-    marginBottom: 2,
+    color: "#111811",
   },
-  secondaryActionSubtitle: {
-    fontSize: 13,
-    color: "#666",
-  },
-  secondaryActionArrow: {
-    fontSize: 18,
-    color: "#4CAF50",
-    fontWeight: "bold",
-  },
-  historySection: {
-    paddingHorizontal: 20,
+
+  // Recent Scans
+  recentScansSection: {
     marginBottom: 20,
   },
-  historySectionHeader: {
+  recentScansHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    paddingHorizontal: 20,
     marginBottom: 16,
   },
-  clearAllText: {
-    color: "#FF6B6B",
+  viewAllText: {
+    color: "#4CAF50",
     fontSize: 14,
-    fontWeight: "500",
+    fontWeight: "600",
   },
-  historyList: {
-    paddingHorizontal: 0,
-    paddingBottom: 10,
+  recentScansScroll: {
+    paddingHorizontal: 20,
+    gap: 12,
   },
-  historyCard: {
-    borderRadius: 12,
-    elevation: 2,
+  recentCard: {
+    width: CARD_WIDTH,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 12,
+    marginRight: 12,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    marginBottom: 8,
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
   },
-  cardContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 10,
+  recentImageContainer: {
+    position: "relative",
+    marginBottom: 10,
   },
-  imageContainer: {
-    marginRight: 16,
+  safetyDot: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    zIndex: 1,
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
   },
-  foodImage: {
-    width: 60,
-    height: 60,
+  recentImage: {
+    width: "100%",
+    height: 90,
     borderRadius: 12,
+    backgroundColor: "#F3F4F6",
   },
-  placeholderImage: {
-    backgroundColor: "#F5F5F5",
+  imagePlaceholder: {
     justifyContent: "center",
     alignItems: "center",
   },
-  placeholderIcon: {
-    fontSize: 24,
-  },
-  infoContainer: {
-    flex: 1,
-  },
-  foodName: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#2E2E2E",
-    marginBottom: 6,
-  },
-  nutritionRow: {
-    flexDirection: "row",
-    alignItems: "center",
+  recentFoodName: {
+    fontSize: 14,
+    fontWeight: "bold",
+    color: "#111811",
     marginBottom: 4,
-    gap: 12,
   },
-  calories: {
-    fontSize: 14,
-    color: "#4CAF50",
-    fontWeight: "500",
-  },
-  weight: {
-    fontSize: 14,
-    color: "#666",
-    fontWeight: "500",
-  },
-  timestamp: {
+  recentSafetyLabel: {
     fontSize: 12,
-    color: "#8F9BB3",
+    fontWeight: "500",
   },
-  deleteButton: {
-    padding: 8,
-  },
-  deleteIcon: {
-    fontSize: 18,
-    color: "#FF6B6B",
-  },
+
+  // Empty State
   emptyState: {
     alignItems: "center",
-    paddingVertical: 60,
+    paddingVertical: 40,
     paddingHorizontal: 20,
   },
   emptyIconContainer: {
-    marginBottom: 20,
-  },
-  emptyIcon: {
-    fontSize: 64,
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: "#F3F4F6",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 16,
   },
   emptyTitle: {
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "600",
-    color: "#2E2E2E",
-    marginBottom: 12,
-    textAlign: "center",
+    color: "#374151",
+    marginBottom: 8,
   },
   emptySubtitle: {
-    fontSize: 16,
-    color: "#8F9BB3",
-    textAlign: "center",
-    lineHeight: 22,
-    marginBottom: 24,
-  },
-  getStartedButton: {
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-    borderRadius: 25,
-  },
-  getStartedText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  bottomPadding: {
-    height: 30,
-  },
-  loadMoreContainer: {
-    marginTop: 16,
-    marginBottom: 8,
-    paddingHorizontal: 20,
-  },
-  loadMoreButton: {
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 40,
-    paddingVertical: 12,
-    borderRadius: 25,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    width: "100%",
-  },
-  loadMoreText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  loadMoreSubtext: {
-    color: "rgba(255, 255, 255, 0.9)",
-    fontSize: 12,
-    textAlign: "center",
-    marginTop: 2,
-  },
-  backToTopContainer: {
-    marginTop: 16,
-    marginBottom: 8,
-    flexDirection: "row",
-    paddingHorizontal: 20,
-  },
-  backToTopButton: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#4CAF50",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 1,
-    flex: 1,
-    marginRight: 8,
-  },
-  backToTopText: {
-    color: "#4CAF50",
     fontSize: 14,
-    fontWeight: "600",
+    color: "#9CA3AF",
     textAlign: "center",
   },
-  quickActionsShortcut: {
-    backgroundColor: "#FFF3E0",
-    borderWidth: 1,
-    borderColor: "#FFB74D",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 18,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 1,
-    flex: 1,
-    marginLeft: 8,
-  },
-  quickActionsShortcutText: {
-    color: "#E65100",
-    fontSize: 13,
-    fontWeight: "600",
-    textAlign: "center",
+
+  bottomPadding: {
+    height: 20,
   },
 });
 

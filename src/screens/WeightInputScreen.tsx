@@ -33,11 +33,6 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       setWeight(estimate.weight.toString());
     } catch (error) {
       console.error("Weight estimation failed:", error);
-      Alert.alert(
-        "Weight Estimation Error",
-        "Failed to estimate weight. Please try again.",
-        [{ text: "OK" }]
-      );
       Alert.alert(t("weightInput.estimationFailed"), t("weightInput.enterManually"), [
         { text: t("weightInput.manualInput"), onPress: () => setUseAutoWeight(false) },
         { text: t("results.tryAgain"), onPress: estimateWeight },
@@ -91,12 +86,9 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       });
     } catch (error) {
       console.error("Error proceeding to analysis:", error);
-      Alert.alert(
-        "Analysis Error",
-        "Failed to proceed to analysis. Please try again.",
-        [{ text: "OK" }]
-      );
-      Alert.alert(t("common.error"), t("textSearch.analysisError"));
+      Alert.alert(t("weightInput.analysisError"), t("weightInput.failedToAnalyze"), [
+        { text: t("common.ok") },
+      ]);
     } finally {
       setIsProcessing(false);
     }

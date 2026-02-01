@@ -63,6 +63,7 @@ export interface NutritionData {
   };
   weight?: number;
   confidence?: number;
+  imageUrl?: string; // URL to a representative image for this food
 }
 
 export interface RecipeSearchResult {
@@ -81,6 +82,7 @@ export interface RecipeSearchResult {
     phosphorus: "low" | "moderate";
     sodium: "low" | "moderate";
   };
+  imageUrl?: string; // URL to a representative image for this recipe
 }
 
 export interface RecipeIngredient {
@@ -105,4 +107,5 @@ export interface RecipeDetails {
   tips: string[];
   storage: string;
   variations: string[];
+  kidneyFriendlyScore?: number; // Score out of 10, 10 being most kidney-friendly
 }

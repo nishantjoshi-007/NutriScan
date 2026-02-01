@@ -7,10 +7,12 @@ export const config = {
     apiKey: process.env.EXPO_PUBLIC_GEMINI_API,
 
     // API endpoint (usually doesn't need to change)
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
+    imageUrl: "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-fast-generate-001:predict",
 
     // Model settings
-    model: "gemini-2.0-flash",
+    model: "gemini-flash-lite-latest",
+    imageGenerationModel: "models/imagen-4.0-fast-generate-001",
     temperature: 0.4, // Lower = more consistent results
   },
 

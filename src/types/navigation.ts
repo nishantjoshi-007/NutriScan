@@ -28,14 +28,17 @@ export type RootStackParamList = {
     };
     nutritionData: any;
     searchText?: string;
+    generatedImageUrl?: string; // AI-generated image to persist and reuse
   };
   FoodLog: undefined;
   RecipeSearch: undefined;
   RecipeDetails: {
     recipeName: string;
     servings?: number;
+    imageUrl?: string; // Pre-generated image from recipe list
   };
   TextSearch: undefined;
+  Reminders: undefined;
 };
 
 // Navigation prop types for each screen
@@ -58,6 +61,8 @@ export type RecipeDetailsScreenNavigationProp = StackNavigationProp<RootStackPar
 export type RecipeDetailsScreenRouteProp = RouteProp<RootStackParamList, "RecipeDetails">;
 
 export type TextSearchScreenNavigationProp = StackNavigationProp<RootStackParamList, "TextSearch">;
+
+export type RemindersScreenNavigationProp = StackNavigationProp<RootStackParamList, "Reminders">;
 
 // Screen props interfaces
 export interface HomeScreenProps {
@@ -94,4 +99,8 @@ export interface RecipeDetailsScreenProps {
 
 export interface TextSearchScreenProps {
   navigation: TextSearchScreenNavigationProp;
+}
+
+export interface RemindersScreenProps {
+  navigation: RemindersScreenNavigationProp;
 }

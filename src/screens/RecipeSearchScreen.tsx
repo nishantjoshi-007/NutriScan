@@ -1,46 +1,76 @@
-import React, { useState } from "react";
-import { View, StyleSheet, ScrollView, TouchableOpacity, Alert, SafeAreaView } from "react-native";
-import { Layout, Text, Input, Button, Card, Spinner } from "@ui-kitten/components";
+import React, { useState, useEffect } from "react";
+import {
+  View,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  TextInput,
+  Image,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+} from "react-native";
+import { Text } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
+import { useNavigation } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import GeminiService from "../services/geminiService";
 import { RecipeSearchResult } from "../types/nutrition";
-import { RecipeSearchScreenProps } from "../types/navigation";
+import { RecipeSearchScreenNavigationProp } from "../types/navigation";
+import imageGenerationService from "../services/imageGenerationService";
 
-export default function RecipeSearchScreen({ navigation }: RecipeSearchScreenProps) {
+export default function RecipeSearchScreen() {
+  const navigation = useNavigation<RecipeSearchScreenNavigationProp>();
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState("");
   const [recipes, setRecipes] = useState<RecipeSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
+  const [favorites, setFavorites] = useState<Set<number>>(new Set());
+  const [recipeImages, setRecipeImages] = useState<Map<string, string>>(new Map());
+  const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
 
-  const searchRecipes = async () => {
-    if (!searchQuery.trim()) {
-      Alert.alert(t("recipeSearch.missingQuery"), t("recipeSearch.enterSearchQuery"));
-      return;
+  // Generate images for recipes when they change
+  useEffect(() => {
+    const generateImages = async () => {
+      for (const recipe of recipes) {
+        if (!recipeImages.has(recipe.name) && !loadingImages.has(recipe.name)) {
+          // Mark as loading
+          setLoadingImages((prev) => new Set(prev).add(recipe.name));
+
+          try {
+            const imageUri = await imageGenerationService.generateFoodImage(recipe.name, "list");
+            if (imageUri) {
+              setRecipeImages((prev) => new Map(prev).set(recipe.name, imageUri));
+            }
+          } catch (error) {
+            console.log("Failed to generate image for recipe:", recipe.name);
+          } finally {
+            setLoadingImages((prev) => {
+              const newSet = new Set(prev);
+              newSet.delete(recipe.name);
+              return newSet;
+            });
+          }
+        }
+      }
+    };
+    if (recipes.length > 0) {
+      generateImages();
     }
+  }, [recipes]);
 
-    setIsSearching(true);
-
-    try {
-      const results = await GeminiService.searchRenalFriendlyRecipes(searchQuery.trim());
-      setRecipes(results);
-    } catch (error) {
-      console.error("Error searching recipes:", error);
-      Alert.alert(
-        "Recipe Search Error",
-        "Failed to search recipes. Please try again.",
-        [{ text: "OK" }]
-      );
-      Alert.alert(t("recipeSearch.searchFailed"), t("recipeSearch.tryAgain"));
-    } finally {
-      setIsSearching(false);
-    }
+  // Helper to get recipe image - returns null if not available
+  const getRecipeImage = (recipe: RecipeSearchResult): string | null => {
+    return recipeImages.get(recipe.name) || null;
   };
 
-  const openRecipeDetails = (recipe: RecipeSearchResult) => {
-    navigation.navigate("RecipeDetails", {
-      recipeName: recipe.name,
-      servings: recipe.servings,
-    });
+  // Check if image is loading for a recipe
+  const isImageLoading = (recipe: RecipeSearchResult): boolean => {
+    return loadingImages.has(recipe.name);
   };
 
   const quickSearchSuggestions = [
@@ -54,391 +84,606 @@ export default function RecipeSearchScreen({ navigation }: RecipeSearchScreenPro
     "Punjabi vegetarian",
   ];
 
-  const getDifficultyColor = (difficulty: string) => {
-    switch (difficulty) {
-      case "easy":
-        return "#4CAF50";
-      case "medium":
-        return "#FF9800";
-      case "hard":
-        return "#F44336";
-      default:
-        return "#666";
+  const searchRecipes = async (query?: string) => {
+    const searchTerm = query || searchQuery;
+    if (!searchTerm.trim()) {
+      Alert.alert(t("recipeSearch.missingQuery"), t("recipeSearch.enterSearchQuery"));
+      return;
+    }
+
+    setIsSearching(true);
+
+    try {
+      const results = await GeminiService.searchRenalFriendlyRecipes(searchTerm.trim());
+      setRecipes(results);
+    } catch (error) {
+      console.error("Error searching recipes:", error);
+      Alert.alert(t("recipeSearch.searchFailed"), t("recipeSearch.tryAgain"));
+    } finally {
+      setIsSearching(false);
     }
   };
 
-  const getRenalFriendlinessColor = (level: string) => {
-    switch (level) {
-      case "excellent":
-        return "#4CAF50";
-      case "good":
-        return "#8BC34A";
-      case "fair":
-        return "#FFC107";
-      default:
-        return "#666";
+  const handleFilterPress = (filter: string) => {
+    if (selectedFilter === filter) {
+      setSelectedFilter(null);
+      setSearchQuery("");
+    } else {
+      setSelectedFilter(filter);
+      setSearchQuery(filter);
+      searchRecipes(filter);
     }
+  };
+
+  const toggleFavorite = (index: number) => {
+    setFavorites((prev) => {
+      const newFavorites = new Set(prev);
+      if (newFavorites.has(index)) {
+        newFavorites.delete(index);
+      } else {
+        newFavorites.add(index);
+      }
+      return newFavorites;
+    });
+  };
+
+  const openRecipeDetails = (recipe: RecipeSearchResult) => {
+    // Pass the already generated image to avoid regenerating
+    const existingImage = recipeImages.get(recipe.name);
+    navigation.navigate("RecipeDetails", {
+      recipeName: recipe.name,
+      servings: recipe.servings,
+      imageUrl: existingImage || undefined,
+    });
+  };
+
+  const getBadgeStyle = (renalFriendliness: string) => {
+    switch (renalFriendliness) {
+      case "excellent":
+        return { bg: "#DCFCE7", text: "#166534", label: t("recipeSearch.excellentChoice") };
+      case "good":
+        return { bg: "#FEF3C7", text: "#92400E", label: t("recipeSearch.moderation") };
+      case "fair":
+        return { bg: "#FEE2E2", text: "#991B1B", label: t("recipeSearch.limitIntake") };
+      default:
+        return { bg: "#E5E7EB", text: "#374151", label: t("recipeSearch.unknown") };
+    }
+  };
+
+  const getNutrientLevel = (level: string) => {
+    switch (level) {
+      case "low":
+        return { color: "#22C55E", label: t("recipeSearch.low") };
+      case "medium":
+        return { color: "#F59E0B", label: t("recipeSearch.moderate") };
+      case "high":
+        return { color: "#EF4444", label: t("results.high") };
+      default:
+        return { color: "#6B7280", label: level };
+    }
+  };
+
+  const handleGoBack = () => {
+    navigation.goBack();
   };
 
   return (
-    <Layout style={styles.container} level="1">
-      <ScrollView
-        style={styles.scrollView}
-        showsVerticalScrollIndicator={true}
-        automaticallyAdjustKeyboardInsets={true}
-      >
-        <Layout style={styles.content} level="1">
-          {/* Help Text */}
-          <Layout style={styles.helpSection} level="1">
-            <Text style={styles.helpTitle} category="s1" status="basic">
-              {t("recipeSearch.tipsTitle")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("recipeSearch.tip1")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("recipeSearch.tip2")}
-            </Text>
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              {t("recipeSearch.tip3")}
-            </Text>
-          </Layout>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={handleGoBack}>
+            <Ionicons name="chevron-back" size={24} color="#111811" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t("recipeSearch.findRecipes")}</Text>
+          <View style={styles.headerSpacer} />
+        </View>
 
-          {/* Search Input */}
-          <Layout style={styles.searchSection} level="1">
-            <Text style={styles.sectionTitle} category="s1" status="basic">
-              {t("recipeSearch.recipeDescription")}
-            </Text>
-            <Input
+        {/* Search Bar */}
+        <View style={styles.searchContainer}>
+          <View style={styles.searchInputContainer}>
+            <Ionicons name="search" size={20} color="#9CA3AF" style={styles.searchIcon} />
+            <TextInput
               style={styles.searchInput}
+              placeholder={t("recipeSearch.searchInputPlaceholder")}
+              placeholderTextColor="#9CA3AF"
               value={searchQuery}
               onChangeText={setSearchQuery}
-              placeholder={t("recipeSearch.searchPlaceholder")}
-              size="large"
-              status="primary"
-              multiline={true}
-              textStyle={styles.multilineText}
+              onSubmitEditing={() => searchRecipes()}
+              returnKeyType="search"
             />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery("")} style={styles.clearButton}>
+                <Ionicons name="close-circle" size={20} color="#9CA3AF" />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
 
-            {/* Quick Search Suggestions */}
-            <Text style={styles.quickSelectLabel} category="s1" status="basic">
-              {t("recipeSearch.quickSuggestions")}
-            </Text>
-            <Layout style={styles.suggestionContainer} level="1">
-              {quickSearchSuggestions.map((suggestion, index) => (
-                <Button
-                  key={index}
-                  style={styles.suggestionButton}
-                  status={searchQuery === suggestion ? "primary" : "basic"}
-                  appearance={searchQuery === suggestion ? "filled" : "outline"}
-                  size="small"
-                  onPress={() => setSearchQuery(suggestion)}
-                >
-                  {suggestion}
-                </Button>
-              ))}
-            </Layout>
+        {/* Filter Chips */}
+        <View style={styles.filtersContainer}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersScroll}>
+            {quickSearchSuggestions.map((filter, index) => (
+              <TouchableOpacity
+                key={index}
+                style={[styles.filterChip, selectedFilter === filter && styles.filterChipActive]}
+                onPress={() => handleFilterPress(filter)}
+              >
+                <Text style={[styles.filterChipText, selectedFilter === filter && styles.filterChipTextActive]}>
+                  {filter}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
 
-            {/* Search Button */}
-            <Button
-              style={styles.searchButton}
-              status="primary"
-              size="large"
-              onPress={searchRecipes}
-              disabled={!searchQuery.trim() || isSearching}
-              accessoryLeft={isSearching ? () => <Spinner size="small" status="control" /> : undefined}
-            >
-              {isSearching ? t("recipeSearch.searching") : t("recipeSearch.searchButton")}
-            </Button>
-          </Layout>
+        {/* Content */}
+        <ScrollView
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.contentContainer}
+          keyboardShouldPersistTaps="handled"
+        >
+          {isSearching ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color="#4CAF50" />
+              <Text style={styles.loadingText}>{t("recipeSearch.findingRecipes")}</Text>
+            </View>
+          ) : recipes.length > 0 ? (
+            <>
+              <Text style={styles.resultsCount}>{t("recipeSearch.recipesFound", { count: recipes.length })}</Text>
+              {recipes.map((recipe, index) => {
+                const badge = getBadgeStyle(recipe.renalFriendliness);
+                const potassium = getNutrientLevel(recipe.estimatedNutrition.potassium);
+                const phosphorus = getNutrientLevel(recipe.estimatedNutrition.phosphorus);
+                const sodium = getNutrientLevel(recipe.estimatedNutrition.sodium);
 
-          {/* Results */}
-          {recipes.length > 0 && (
-            <Layout style={styles.resultsSection} level="1">
-              <Text style={styles.resultsTitle} category="h6">
-                {t("recipeSearch.resultsTitle")} ({recipes.length})
+                return (
+                  <TouchableOpacity
+                    key={index}
+                    style={styles.recipeCard}
+                    onPress={() => openRecipeDetails(recipe)}
+                    activeOpacity={0.9}
+                  >
+                    {/* Recipe Image */}
+                    <View style={styles.imageContainer}>
+                      {getRecipeImage(recipe) ? (
+                        <Image source={{ uri: getRecipeImage(recipe)! }} style={styles.recipeImage} resizeMode="cover" />
+                      ) : isImageLoading(recipe) ? (
+                        <View style={[styles.recipeImage, styles.imagePlaceholder]}>
+                          <ActivityIndicator size="large" color="#4CAF50" />
+                        </View>
+                      ) : (
+                        <View style={[styles.recipeImage, styles.imagePlaceholder]}>
+                          <Ionicons name="restaurant" size={48} color="#9CA3AF" />
+                        </View>
+                      )}
+                      {/* Favorite Button */}
+                      <TouchableOpacity style={styles.favoriteButton} onPress={() => toggleFavorite(index)}>
+                        <Ionicons
+                          name={favorites.has(index) ? "heart" : "heart-outline"}
+                          size={22}
+                          color={favorites.has(index) ? "#EF4444" : "#FFFFFF"}
+                        />
+                      </TouchableOpacity>
+                      {/* Cooking Time */}
+                      <View style={styles.cookingTimeBadge}>
+                        <Ionicons name="time-outline" size={14} color="#FFFFFF" />
+                        <Text style={styles.cookingTimeText}>{recipe.cookingTime}</Text>
+                      </View>
+                    </View>
+
+                    {/* Recipe Info */}
+                    <View style={styles.recipeInfo}>
+                      <Text style={styles.recipeName} numberOfLines={2}>
+                        {recipe.name}
+                      </Text>
+
+                      {/* Badge and Servings Row */}
+                      <View style={styles.badgeRow}>
+                        <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
+                          <Text style={[styles.statusBadgeText, { color: badge.text }]}>{badge.label}</Text>
+                        </View>
+                        <View style={styles.servingsContainer}>
+                          <Ionicons name="people-outline" size={14} color="#6B7280" />
+                          <Text style={styles.servingsText}>{recipe.servings} {t("recipeSearch.servings")}</Text>
+                        </View>
+                      </View>
+
+                      {/* Nutrient Grid */}
+                      <View style={styles.nutrientGrid}>
+                        <View style={styles.nutrientItem}>
+                          <Text style={styles.nutrientLabel}>{t("results.potassium")}</Text>
+                          <Text style={[styles.nutrientValue, { color: potassium.color }]}>{potassium.label}</Text>
+                        </View>
+                        <View style={styles.nutrientDivider} />
+                        <View style={styles.nutrientItem}>
+                          <Text style={styles.nutrientLabel}>{t("results.phosphorus")}</Text>
+                          <Text style={[styles.nutrientValue, { color: phosphorus.color }]}>{phosphorus.label}</Text>
+                        </View>
+                        <View style={styles.nutrientDivider} />
+                        <View style={styles.nutrientItem}>
+                          <Text style={styles.nutrientLabel}>{t("results.sodium")}</Text>
+                          <Text style={[styles.nutrientValue, { color: sodium.color }]}>{sodium.label}</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          ) : (
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIconContainer}>
+                <Ionicons name="restaurant-outline" size={48} color="#9CA3AF" />
+              </View>
+              <Text style={styles.emptyTitle}>{t("recipeSearch.discoverTitle")}</Text>
+              <Text style={styles.emptySubtitle}>
+                {t("recipeSearch.discoverSubtitle")}
               </Text>
 
-              {recipes.map((recipe, index) => (
-                <Card key={index} style={styles.recipeCard} onPress={() => openRecipeDetails(recipe)}>
-                  <Layout style={styles.recipeHeader} level="1">
-                    <Text style={styles.recipeName} category="h6">
-                      {recipe.name}
-                    </Text>
-                    <Layout style={styles.recipeBadges} level="1">
-                      {/* <Layout
-                        style={[styles.badge, { backgroundColor: getDifficultyColor(recipe.difficulty) + "20" }]}
-                        level="1"
-                      >
-                        <Text style={[styles.badgeText, { color: getDifficultyColor(recipe.difficulty) }]}>
-                          {t(`recipeSearch.${recipe.difficulty}`)}
-                        </Text>
-                      </Layout> */}
-                      <Layout
-                        style={[
-                          styles.badge,
-                          { backgroundColor: getRenalFriendlinessColor(recipe.renalFriendliness) + "20" },
-                        ]}
-                        level="1"
-                      >
-                        <Text
-                          style={[styles.badgeText, { color: getRenalFriendlinessColor(recipe.renalFriendliness) }]}
-                        >
-                          {t(`recipeSearch.${recipe.renalFriendliness}`)}
-                        </Text>
-                      </Layout>
-                    </Layout>
-                  </Layout>
-
-                  <Text style={styles.recipeDescription} category="s1" appearance="hint">
-                    {recipe.description}
-                  </Text>
-
-                  <Layout style={styles.recipeInfo} level="1">
-                    <Layout style={styles.infoItem} level="1">
-                      <Text style={styles.infoIcon}>⏱️</Text>
-                      <Text style={styles.infoText} category="c1">
-                        {recipe.cookingTime}
-                      </Text>
-                    </Layout>
-                    <Layout style={styles.infoItem} level="1">
-                      <Text style={styles.infoIcon}>👥</Text>
-                      <Text style={styles.infoText} category="c1">
-                        {recipe.servings} {t("recipeSearch.servings")}
-                      </Text>
-                    </Layout>
-                    <Layout style={styles.infoItem} level="1">
-                      <Text style={styles.infoIcon}>🍽️</Text>
-                      <Text style={styles.infoText} category="c1">
-                        {recipe.cuisineType}
-                      </Text>
-                    </Layout>
-                  </Layout>
-
-                  <Layout style={styles.nutritionPreview} level="1">
-                    <Text style={styles.nutritionTitle} category="s2">
-                      {t("recipeSearch.nutritionPreview")}:
-                    </Text>
-                    <Layout style={styles.nutritionTags} level="1">
-                      <Layout style={[styles.nutritionTag, { backgroundColor: "#E8F5E8" }]} level="1">
-                        <Text style={[styles.nutritionTagText, { color: "#4CAF50" }]}>
-                          🍌 K: {t(`recipeSearch.${recipe.estimatedNutrition.potassium}`)}
-                        </Text>
-                      </Layout>
-                      <Layout style={[styles.nutritionTag, { backgroundColor: "#FFF3E0" }]} level="1">
-                        <Text style={[styles.nutritionTagText, { color: "#FF9800" }]}>
-                          🦴 P: {t(`recipeSearch.${recipe.estimatedNutrition.phosphorus}`)}
-                        </Text>
-                      </Layout>
-                      <Layout style={[styles.nutritionTag, { backgroundColor: "#E3F2FD" }]} level="1">
-                        <Text style={[styles.nutritionTagText, { color: "#2196F3" }]}>
-                          🧂 Na: {t(`recipeSearch.${recipe.estimatedNutrition.sodium}`)}
-                        </Text>
-                      </Layout>
-                    </Layout>
-                  </Layout>
-
-                  {recipe.keyBenefits.length > 0 && (
-                    <Layout style={styles.benefitsContainer} level="1">
-                      <Text style={styles.benefitsTitle} category="s2">
-                        {t("recipeSearch.keyBenefits")}:
-                      </Text>
-                      <Layout style={styles.benefitsList} level="1">
-                        {recipe.keyBenefits.slice(0, 2).map((benefit, benefitIndex) => (
-                          <Text key={benefitIndex} style={styles.benefitItem} category="c1">
-                            • {benefit}
-                          </Text>
-                        ))}
-                      </Layout>
-                    </Layout>
-                  )}
-                </Card>
-              ))}
-            </Layout>
+              {/* Tips Card */}
+              <View style={styles.tipsCard}>
+                <View style={styles.tipHeader}>
+                  <Ionicons name="bulb-outline" size={20} color="#4CAF50" />
+                  <Text style={styles.tipHeaderText}>{t("recipeSearch.searchTips")}</Text>
+                </View>
+                <View style={styles.tipItem}>
+                  <Text style={styles.tipBullet}>•</Text>
+                  <Text style={styles.tipText}>{t("recipeSearch.searchTip1")}</Text>
+                </View>
+                <View style={styles.tipItem}>
+                  <Text style={styles.tipBullet}>•</Text>
+                  <Text style={styles.tipText}>{t("recipeSearch.searchTip2")}</Text>
+                </View>
+                <View style={styles.tipItem}>
+                  <Text style={styles.tipBullet}>•</Text>
+                  <Text style={styles.tipText}>{t("recipeSearch.searchTip3")}</Text>
+                </View>
+              </View>
+            </View>
           )}
-        </Layout>
-      </ScrollView>
-    </Layout>
+
+          {/* Bottom Padding for floating button */}
+          <View style={{ height: 100 }} />
+        </ScrollView>
+
+        {/* Floating Search Button */}
+        <View style={styles.footer}>
+          <TouchableOpacity
+            style={[styles.searchButton, (!searchQuery.trim() || isSearching) && styles.searchButtonDisabled]}
+            onPress={() => searchRecipes()}
+            disabled={!searchQuery.trim() || isSearching}
+            activeOpacity={0.9}
+          >
+            {isSearching ? (
+              <ActivityIndicator size="small" color="#0e1b0e" />
+            ) : (
+              <Ionicons name="search" size={22} color="#0e1b0e" />
+            )}
+            <Text style={styles.searchButtonText}>
+              {isSearching ? t("recipeSearch.searching") : t("recipeSearch.searchRecipes")}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: "#F6F7F6",
   },
-  scrollView: {
+  flex: {
     flex: 1,
   },
-  content: {
-    padding: 20,
-  },
-  headerCard: {
-    marginBottom: 20,
-  },
-  headerContent: {
+  header: {
+    flexDirection: "row",
     alignItems: "center",
-    padding: 10,
-  },
-  headerIcon: {
-    fontSize: 48,
-    marginBottom: 10,
-  },
-  title: {
-    textAlign: "center",
-    marginBottom: 8,
-  },
-  subtitle: {
-    textAlign: "center",
-  },
-  searchSection: {
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    marginBottom: 8,
-    fontWeight: "600",
-  },
-  searchInput: {
-    marginBottom: 16,
-    minHeight: 80,
-  },
-  multilineText: {
-    minHeight: 60,
-    textAlignVertical: "top",
-  },
-  quickSelectLabel: {
-    marginBottom: 12,
-    fontWeight: "600",
-  },
-  suggestionContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  suggestionButton: {
-    marginBottom: 8,
-    marginRight: 4,
-  },
-  searchButton: {
-    marginBottom: 16,
-  },
-  resultsSection: {
-    marginBottom: 24,
-  },
-  resultsTitle: {
-    marginBottom: 16,
-    color: "#333",
-    fontWeight: "bold",
-  },
-  recipeCard: {
-    marginBottom: 16,
-    padding: 0,
-  },
-  recipeHeader: {
-    flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 8,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 12,
   },
-  recipeName: {
-    flex: 1,
-    marginRight: 8,
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
   },
-  recipeBadges: {
-    flexDirection: "row",
-    gap: 6,
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
   },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+  headerSpacer: {
+    width: 40,
   },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: "600",
-    textTransform: "uppercase",
+  searchContainer: {
+    paddingHorizontal: 20,
+    marginBottom: 16,
   },
-  recipeDescription: {
-    marginBottom: 12,
-    lineHeight: 18,
-  },
-  recipeInfo: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    marginBottom: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  infoItem: {
+  searchInputContainer: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 7,
-    borderRadius: 8,
-    backgroundColor: "rgba(255, 254, 207, 1)",
-  },
-  infoIcon: {
-    fontSize: 14,
-    marginRight: 4,
-  },
-  infoText: {
-    fontSize: 12,
-    color: "#666",
-  },
-  nutritionPreview: {
-    marginBottom: 12,
-  },
-  nutritionTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    marginBottom: 6,
-    color: "#333",
-  },
-  nutritionTags: {
-    flexDirection: "row",
-    gap: 6,
-    flexWrap: "wrap",
-  },
-  nutritionTag: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  nutritionTagText: {
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  benefitsContainer: {
-    marginTop: 8,
-  },
-  benefitsTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    marginBottom: 4,
-    color: "#333",
-  },
-  benefitsList: {
-    marginLeft: 8,
-  },
-  benefitItem: {
-    fontSize: 12,
-    color: "#666",
-    marginBottom: 2,
-  },
-  helpSection: {
-    padding: 16,
-    backgroundColor: "rgba(76, 175, 80, 0.1)",
+    backgroundColor: "#FFFFFF",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(76, 175, 80, 0.2)",
-    marginBottom: 18,
+    borderColor: "#D0E7D1",
+    paddingHorizontal: 14,
+    height: 48,
   },
-  helpTitle: {
-    marginBottom: 8,
+  searchIcon: {
+    marginRight: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+    color: "#111811",
+  },
+  clearButton: {
+    padding: 4,
+  },
+  filtersContainer: {
+    marginBottom: 16,
+  },
+  filtersScroll: {
+    paddingHorizontal: 20,
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    marginRight: 8,
+  },
+  filterChipActive: {
+    backgroundColor: "#4CAF50",
+    borderColor: "#4CAF50",
+  },
+  filterChipText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#374151",
+  },
+  filterChipTextActive: {
+    color: "#FFFFFF",
+  },
+  content: {
+    flex: 1,
+  },
+  contentContainer: {
+    paddingHorizontal: 20,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingTop: 100,
+  },
+  loadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: "#6B7280",
+  },
+  resultsCount: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#6B7280",
+    marginBottom: 16,
+  },
+  recipeCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    marginBottom: 16,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  imageContainer: {
+    position: "relative",
+    height: 180,
+  },
+  recipeImage: {
+    width: "100%",
+    height: "100%",
+    backgroundColor: "#F3F4F6",
+  },
+  imagePlaceholder: {
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  favoriteButton: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(0, 0, 0, 0.3)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  cookingTimeBadge: {
+    position: "absolute",
+    bottom: 12,
+    left: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    gap: 4,
+  },
+  cookingTimeText: {
+    fontSize: 12,
     fontWeight: "600",
-    color: "#2E7D32",
+    color: "#FFFFFF",
   },
-  helpText: {
+  recipeInfo: {
+    padding: 16,
+  },
+  recipeName: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+    marginBottom: 12,
+    lineHeight: 24,
+  },
+  badgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+  },
+  statusBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  statusBadgeText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  servingsContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  servingsText: {
+    fontSize: 14,
+    color: "#6B7280",
+  },
+  nutrientGrid: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F9FAFB",
+    borderRadius: 12,
+    padding: 12,
+  },
+  nutrientItem: {
+    flex: 1,
+    alignItems: "center",
+  },
+  nutrientLabel: {
+    fontSize: 11,
+    color: "#6B7280",
     marginBottom: 4,
-    lineHeight: 18,
+  },
+  nutrientValue: {
+    fontSize: 14,
+    fontWeight: "bold",
+  },
+  nutrientDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: "#E5E7EB",
+  },
+  emptyState: {
+    alignItems: "center",
+    paddingTop: 40,
+    paddingHorizontal: 20,
+  },
+  emptyIconContainer: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: "#F3F4F6",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 20,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: "bold",
+    color: "#111811",
+    marginBottom: 8,
+    textAlign: "center",
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    color: "#6B7280",
+    textAlign: "center",
+    lineHeight: 22,
+    marginBottom: 24,
+  },
+  tipsCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    width: "100%",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  tipHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  tipHeaderText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#111811",
+  },
+  tipItem: {
+    flexDirection: "row",
+    marginBottom: 8,
+  },
+  tipBullet: {
+    fontSize: 14,
+    color: "#4CAF50",
+    marginRight: 8,
+    fontWeight: "bold",
+  },
+  tipText: {
+    flex: 1,
+    fontSize: 14,
+    color: "#6B7280",
+    lineHeight: 20,
+  },
+  footer: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingBottom: 32,
+    paddingTop: 16,
+    backgroundColor: "transparent",
+  },
+  searchButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#30E837",
+    borderRadius: 12,
+    height: 56,
+    shadowColor: "#22C55E",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  searchButtonDisabled: {
+    backgroundColor: "#86EFAC",
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  searchButtonText: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#0e1b0e",
   },
 });

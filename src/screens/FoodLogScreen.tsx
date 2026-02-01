@@ -1,126 +1,103 @@
-import React, { useState, useCallback, useLayoutEffect } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
   Alert,
-  SafeAreaView,
   RefreshControl,
-  Text,
+  Dimensions,
+  Platform,
 } from "react-native";
+import { Text, Spinner } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
-import { useFocusEffect } from "@react-navigation/native";
-import { DailyFoodLog, FoodLogEntry, FoodLogCardProps, DailyLogCardProps } from "../types/foodLog";
-import { FoodLogScreenProps } from "../types/navigation";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import DateTimePicker, { DateTimePickerEvent } from "@react-native-community/datetimepicker";
+import { FoodLogEntry, DailyFoodLog } from "../types/foodLog";
+import { StackNavigationProp } from "@react-navigation/stack";
+import { RootStackParamList } from "../types/navigation";
 import foodLogService from "../services/foodLogService";
-import searchHistoryService from "../services/searchHistoryService";
 import GeminiService from "../services/geminiService";
-import SearchHistoryModal from "../components/SearchHistoryModal";
+import AddFoodModal from "../components/AddFoodModal";
+import imageGenerationService from "../services/imageGenerationService";
+import searchHistoryService from "../services/searchHistoryService";
 
-export default function FoodLogScreen({ navigation }: FoodLogScreenProps) {
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
+
+// CKD Daily Limits
+const DAILY_LIMITS = {
+  calories: 1800,
+  potassium: 2000,
+  phosphorus: 800,
+  sodium: 1500,
+};
+
+// Helper to get week dates
+const getWeekDates = (baseDate: Date) => {
+  const start = new Date(baseDate);
+  const day = start.getDay();
+  const diff = start.getDate() - day + (day === 0 ? -6 : 1); // Adjust for Monday start
+  start.setDate(diff);
+
+  const dates = [];
+  for (let i = 0; i < 7; i++) {
+    const date = new Date(start);
+    date.setDate(start.getDate() + i);
+    dates.push(date);
+  }
+  return dates;
+};
+
+// Helper to categorize meals by time
+const getMealType = (timestamp: number): "breakfast" | "lunch" | "dinner" | "snack" => {
+  const hours = new Date(timestamp).getHours();
+  if (hours >= 5 && hours < 11) return "breakfast";
+  if (hours >= 11 && hours < 16) return "lunch";
+  if (hours >= 16 && hours < 21) return "dinner";
+  return "snack";
+};
+
+// Group entries by meal
+const groupEntriesByMeal = (entries: FoodLogEntry[]) => {
+  const grouped = {
+    breakfast: [] as FoodLogEntry[],
+    lunch: [] as FoodLogEntry[],
+    dinner: [] as FoodLogEntry[],
+    snack: [] as FoodLogEntry[],
+  };
+
+  entries.forEach((entry) => {
+    const mealType = getMealType(entry.timestamp);
+    grouped[mealType].push(entry);
+  });
+
+  return grouped;
+};
+
+type FoodLogNavigationProp = StackNavigationProp<RootStackParamList>;
+
+export default function FoodLogScreen() {
+  const navigation = useNavigation<FoodLogNavigationProp>();
   const { t } = useTranslation();
-  const [dailyLogs, setDailyLogs] = useState<DailyFoodLog[]>([]);
+  const insets = useSafeAreaInsets();
+  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [weekDates, setWeekDates] = useState(getWeekDates(new Date()));
+  const [dailyLog, setDailyLog] = useState<DailyFoodLog | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [analyzingFood, setAnalyzingFood] = useState(false);
-  const [searchModalVisible, setSearchModalVisible] = useState(false);
+  const [addModalVisible, setAddModalVisible] = useState(false);
+  const [showDatePicker, setShowDatePicker] = useState(false);
 
-  const FoodLogCard: React.FC<FoodLogCardProps> = ({ entry, onPress, onDelete }) => (
-    <View style={styles.foodLogCardContainer}>
-      <TouchableOpacity style={styles.foodLogCard} onPress={onPress}>
-        <View style={styles.cardContent}>
-          <View style={styles.foodInfo}>
-            <Text style={styles.foodName}>{entry.foodName}</Text>
-            <Text style={styles.foodWeight}>
-              {entry.weight} {t("foodLog.grams")}
-            </Text>
-          </View>
-
-          <View style={styles.nutrientsContainer}>
-            <View style={styles.nutrientItem}>
-              <Text style={styles.nutrientLabel}>{t("foodLog.potassiumShort")}</Text>
-              <Text style={[styles.nutrientValue, styles.potassiumValue]}>
-                {entry.potassium} {t("foodLog.milligrams")}
-              </Text>
-            </View>
-            <View style={styles.nutrientItem}>
-              <Text style={styles.nutrientLabel}>{t("foodLog.phosphorusShort")}</Text>
-              <Text style={[styles.nutrientValue, styles.phosphorusValue]}>
-                {entry.phosphorus} {t("foodLog.milligrams")}
-              </Text>
-            </View>
-            <View style={styles.nutrientItem}>
-              <Text style={styles.nutrientLabel}>{t("foodLog.sodiumShort")}</Text>
-              <Text style={[styles.nutrientValue, styles.sodiumValue]}>
-                {entry.sodium} {t("foodLog.milligrams")}
-              </Text>
-            </View>
-          </View>
-        </View>
-      </TouchableOpacity>
-
-      <TouchableOpacity style={styles.deleteButton} onPress={onDelete}>
-        <Text style={styles.deleteIcon}>✕</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  const DailyLogCard: React.FC<DailyLogCardProps> = ({ dailyLog, onEntryPress, onEntryDelete }) => {
-    const totalCalories = dailyLog.totalNutrients.calories;
-    const totalPotassium = dailyLog.totalNutrients.potassium;
-    const totalPhosphorus = dailyLog.totalNutrients.phosphorus;
-    const totalSodium = dailyLog.totalNutrients.sodium;
-
-    return (
-      <View style={styles.dailyLogCard}>
-        <View style={styles.dailyHeader}>
-          <Text style={styles.dateText}>{foodLogService.formatDate(dailyLog.date, t)}</Text>
-          <View style={styles.dailyTotals}>
-            <Text style={styles.totalCalories}>
-              {totalCalories} {t("foodLog.cal")}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.dailyNutrients}>
-          <Text style={styles.dailyNutrient}>
-            {t("foodLog.potassiumShort")} {totalPotassium} {t("foodLog.milligrams")}
-          </Text>
-          <Text style={styles.dailyNutrient}>
-            {t("foodLog.phosphorusShort")} {totalPhosphorus} {t("foodLog.milligrams")}
-          </Text>
-          <Text style={styles.dailyNutrient}>
-            {t("foodLog.sodiumShort")} {totalSodium} {t("foodLog.milligrams")}
-          </Text>
-        </View>
-
-        <View style={styles.entriesContainer}>
-          {dailyLog.entries.map((entry) => (
-            <FoodLogCard
-              key={entry.id}
-              entry={entry}
-              onPress={() => onEntryPress(entry)}
-              onDelete={() => onEntryDelete(entry.id)}
-            />
-          ))}
-        </View>
-      </View>
-    );
-  };
-
-  const loadFoodLogs = async () => {
+  const loadFoodLogForDate = async (date: Date) => {
     try {
-      const logs = await foodLogService.getDailyFoodLogs();
-      setDailyLogs(logs);
+      const dateStr = date.toISOString().split("T")[0];
+      const log = await foodLogService.getFoodLogForDate(dateStr);
+      setDailyLog(log);
     } catch (error) {
-      console.error("Failed to load food logs:", error);
-      Alert.alert(
-        "Food Log Error",
-        "Failed to load food logs. Please try again later.",
-        [{ text: "OK" }]
-      );
-      Alert.alert(t("common.error"), t("foodLog.failedToLoadLogs"));
+      console.error("Failed to load food log:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -129,455 +106,617 @@ export default function FoodLogScreen({ navigation }: FoodLogScreenProps) {
 
   useFocusEffect(
     useCallback(() => {
-      loadFoodLogs();
-    }, [t])
+      loadFoodLogForDate(selectedDate);
+    }, [selectedDate])
   );
-
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <TouchableOpacity style={styles.headerButton} onPress={handleAddPress}>
-          <Text style={styles.headerButtonText}>+</Text>
-        </TouchableOpacity>
-      ),
-    });
-  }, [navigation]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadFoodLogs();
+    loadFoodLogForDate(selectedDate);
   };
 
-  const handleEntryPress = async (entry: FoodLogEntry) => {
-    try {
-      const fullNutritionData = await foodLogService.getFullNutritionData(entry);
+  const handleDateSelect = (date: Date) => {
+    setSelectedDate(date);
+    setWeekDates(getWeekDates(date));
+    setLoading(true);
+  };
 
-      if (fullNutritionData) {
-        // Navigate to Results screen with full nutrition data
-        navigation.navigate("Results", {
-          imageUri: "", // No image available for food log entries
-          calories: entry.calories, // Use actual calories from the entry
-          weight: entry.weight,
-          confidence: 1, // Assume high confidence for logged items
-          summary: {
-            macros: fullNutritionData.macros,
-            vitamins: [], // We'll populate this if needed
-            minerals: [], // We'll populate this if needed
-            warnings: fullNutritionData.renalDiet.warnings,
-            tips: [fullNutritionData.renalDiet.modifications],
-          },
-          nutritionData: fullNutritionData,
-          searchText: entry.foodName,
-        });
-      } else {
-        // Show basic info if no full data available
-        Alert.alert(
-          entry.foodName,
-          `${t("foodLog.weight")} ${entry.weight}${t("foodLog.grams")}\n${t("foodLog.calories")} ${
-            entry.calories
-          } ${t("foodLog.cal")}\n${t("foodLog.potassium")} ${entry.potassium}${t("foodLog.milligrams")}\n${t(
-            "foodLog.phosphorus"
-          )} ${entry.phosphorus}${t("foodLog.milligrams")}\n${t("foodLog.sodium")} ${entry.sodium}${t(
-            "foodLog.milligrams"
-          )}`,
-          [{ text: t("common.ok") }]
-        );
-      }
-    } catch (error) {
-      console.error("Failed to get nutrition data:", error);
-      Alert.alert(
-        "Nutrition Data Error",
-        "Failed to get nutrition data. Please try again later.",
-        [{ text: "OK" }]
-      );
-      Alert.alert(t("common.error"), t("foodLog.failedToLoadNutrition"));
+  const handleDatePickerChange = (event: DateTimePickerEvent, date?: Date) => {
+    setShowDatePicker(Platform.OS === "ios");
+    if (date) {
+      setSelectedDate(date);
+      setWeekDates(getWeekDates(date));
+      setLoading(true);
     }
   };
 
-  const handleEntryDelete = (entryId: string) => {
-    Alert.alert(t("foodLog.deleteEntry"), t("foodLog.deleteEntryConfirm"), [
-      { text: t("home.cancel"), style: "cancel" },
-      {
-        text: t("common.delete"),
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await foodLogService.deleteFoodEntry(entryId);
-            loadFoodLogs(); // Refresh the list
-          } catch (error) {
-            console.error("Failed to delete entry:", error);
-            Alert.alert(
-              "Delete Error",
-              "Failed to delete entry. Please try again.",
-              [{ text: "OK" }]
-            );
-            Alert.alert(t("common.error"), t("foodLog.failedToDeleteEntry"));
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleAddPress = () => {
-    Alert.alert(t("foodLog.addFoodEntry"), t("foodLog.howToAddFood"), [
-      { text: t("foodLog.fromHistory"), onPress: handleAddFromHistory },
-      { text: t("foodLog.manualEntry"), onPress: handleManualEntry },
-      { text: t("home.cancel"), style: "cancel" },
-    ]);
-  };
-
-  const handleManualEntry = () => {
-    Alert.prompt(t("foodLog.addFoodManually"), t("foodLog.enterFoodName"), [
-      { text: t("home.cancel"), style: "cancel" },
-      {
-        text: t("foodLog.next"),
-        onPress: (foodName) => {
-          if (foodName && foodName.trim()) {
-            handleDateSelection(foodName.trim());
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleDateSelection = (foodName: string) => {
-    const today = new Date();
-    const yesterday = new Date(Date.now() - 86400000);
-
-    Alert.alert(t("foodLog.selectDate"), t("foodLog.whenDidYouEat"), [
-      { text: t("foodLog.today"), onPress: () => handleWeightEntry(foodName, today.toISOString().split("T")[0]) },
-      {
-        text: t("foodLog.yesterday"),
-        onPress: () => handleWeightEntry(foodName, yesterday.toISOString().split("T")[0]),
-      },
-      { text: t("home.cancel"), style: "cancel" },
-    ]);
-  };
-
-  const handleAddFromHistory = async () => {
-    try {
-      const history = await searchHistoryService.getSearchHistory();
-      if (history.length === 0) {
-        Alert.alert(t("foodLog.noHistory"), t("foodLog.noHistoryMessage"));
-        return;
-      }
-
-      setSearchModalVisible(true);
-    } catch (error) {
-      console.error("Failed to load history:", error);
-      Alert.alert(
-        "History Load Error",
-        "Failed to load search history. Please try again later.",
-        [{ text: "OK" }]
-      );
-      Alert.alert(t("common.error"), t("foodLog.failedToLoadHistory"));
+  const handleGoBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
     }
   };
 
-  const handleHistoryItemSelect = (selectedItem: any) => {
-    // Ask for date selection
-    const today = new Date().toISOString().split("T")[0];
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split("T")[0];
-
-    Alert.alert(t("foodLog.selectDate"), t("foodLog.whenDidYouEat"), [
-      {
-        text: t("foodLog.today"),
-        onPress: () => handleWeightEntry(selectedItem.foodName, today),
-      },
-      {
-        text: t("foodLog.yesterday"),
-        onPress: () => handleWeightEntry(selectedItem.foodName, yesterday),
-      },
-      { text: t("home.cancel"), style: "cancel" },
-    ]);
+  const handlePrevWeek = () => {
+    const newDate = new Date(weekDates[0]);
+    newDate.setDate(newDate.getDate() - 7);
+    setWeekDates(getWeekDates(newDate));
   };
 
-  const handleWeightEntry = (foodName: string, selectedDate: string) => {
-    Alert.prompt(
-      t("foodLog.addFoodManually"),
-      `${t("foodLog.enterWeightFor")} "${foodName}" (${t("foodLog.weightExample")}):`,
-      [
-        { text: t("home.cancel"), style: "cancel" },
-        {
-          text: t("foodLog.add"),
-          onPress: (weightInput) => {
-            if (weightInput && weightInput.trim()) {
-              handleAddManualFood(foodName, weightInput.trim(), selectedDate);
-            }
-          },
-        },
-      ]
-    );
+  const handleNextWeek = () => {
+    const newDate = new Date(weekDates[0]);
+    newDate.setDate(newDate.getDate() + 7);
+    setWeekDates(getWeekDates(newDate));
   };
 
-  const handleAddManualFood = async (foodName: string, weightInput: string, selectedDate?: string) => {
+  const handleAddFood = async (foodDescription: string, portion: number, unit: string) => {
     try {
-      // Parse weight input (e.g., "150g", "200ml", "150")
-      const weightMatch = weightInput.match(/^(\d+(?:\.\d+)?)\s*(g|ml)?$/i);
-      if (!weightMatch) {
-        Alert.alert(t("foodLog.invalidInput"), t("foodLog.enterWeightFormat"));
-        return;
-      }
-
-      const weight = parseFloat(weightMatch[1]);
-      const unit = weightMatch[2]?.toLowerCase() || "g"; // Default to grams if no unit specified
-
-      if (isNaN(weight) || weight <= 0) {
-        Alert.alert(t("foodLog.invalidInput"), t("foodLog.enterValidWeight"));
-        return;
-      }
-
-      // Set loading state
       setAnalyzingFood(true);
 
+      // Convert portion to grams/ml based on unit
+      let weightInGrams = portion;
+      switch (unit) {
+        case "g":
+          weightInGrams = portion;
+          break;
+        case "ml":
+          weightInGrams = portion; // Treat ml as grams for simplicity (water density)
+          break;
+        case "kg":
+          weightInGrams = portion * 1000;
+          break;
+        case "L":
+          weightInGrams = portion * 1000;
+          break;
+        case "oz":
+          weightInGrams = portion * 28.35;
+          break;
+        case "cup":
+          weightInGrams = portion * 240;
+          break;
+        case "tbsp":
+          weightInGrams = portion * 15;
+          break;
+        case "tsp":
+          weightInGrams = portion * 5;
+          break;
+        case "piece":
+          weightInGrams = portion * 50; // Approximate
+          break;
+        default:
+          weightInGrams = portion;
+      }
+
       // Analyze food using Gemini
-      const nutritionData = await GeminiService.analyzeFoodFromText(foodName, weight, unit);
-
-      // Create search history entry
-      const historyItem = {
-        imageUri: "", // No image for manual entry
-        weight,
-        foodName,
-        calories: nutritionData.calories,
-        confidence: nutritionData.confidence || 0.8,
-        searchText: foodName,
-        nutritionData: {
-          macros: nutritionData.macros,
-          vitamins: nutritionData.vitamins,
-          minerals: nutritionData.minerals,
-          renalDiet: nutritionData.renalDiet,
-        },
-        summary: {
-          macros: nutritionData.macros,
-          vitamins: [], // We'll populate if needed
-          minerals: [], // We'll populate if needed
-          warnings: nutritionData.renalDiet.warnings,
-          tips: [nutritionData.renalDiet.modifications],
-        },
-      };
-
-      // Save to history
-      await searchHistoryService.saveSearch(historyItem);
+      const nutritionData = await GeminiService.analyzeFoodFromText(foodDescription, weightInGrams, "g");
 
       // Create food log entry
       const entry: Omit<FoodLogEntry, "id" | "timestamp"> = {
-        date: selectedDate || new Date().toISOString().split("T")[0],
-        foodName,
-        weight,
+        date: selectedDate.toISOString().split("T")[0],
+        foodName: foodDescription,
+        weight: weightInGrams,
         calories: nutritionData.calories,
         potassium: nutritionData.minerals.potassium,
         phosphorus: nutritionData.minerals.phosphorus,
         sodium: nutritionData.minerals.sodium,
-        nutritionDataId: "", // Will be set after saving to history
       };
 
       await foodLogService.addFoodEntry(entry);
-
-      // Get the newly added entry to get its ID
-      const allEntries = await foodLogService.getAllFoodLog();
-      const newEntry = allEntries[allEntries.length - 1];
-
-      // Update the entry with the history item ID
-      const historyItems = await searchHistoryService.getSearchHistory();
-      const latestHistoryItem = historyItems[0]; // Most recent
-      if (latestHistoryItem && latestHistoryItem.foodName === foodName) {
-        await foodLogService.updateFoodEntry(newEntry.id, {
-          nutritionDataId: latestHistoryItem.id,
-        });
-      }
-
-      loadFoodLogs();
-      Alert.alert(
-        t("common.success"),
-        `${foodName} (${weight}${unit}) ${t("foodLog.addedToLog")} ${
-          selectedDate ? foodLogService.formatDate(selectedDate, t) : t("foodLog.today").toLowerCase()
-        } ${t("foodLog.log")}`
-      );
+      setAddModalVisible(false);
+      loadFoodLogForDate(selectedDate);
+      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodDescription }));
     } catch (error) {
-      console.error("Failed to add manual food:", error);
-      Alert.alert(
-        "Add Food Error",
-        "Failed to add manual food. Please try again.",
-        [{ text: "OK" }]
-      );
+      console.error("Failed to add food:", error);
       Alert.alert(t("common.error"), t("foodLog.failedToAnalyze"));
     } finally {
       setAnalyzingFood(false);
     }
   };
 
-  const handleClearAll = () => {
-    if (dailyLogs.length === 0) return;
+  const handleEntryPress = async (entry: FoodLogEntry) => {
+    try {
+      const fullNutritionData = await foodLogService.getFullNutritionData(entry);
+      if (fullNutritionData) {
+        // Try to find a cached image for this food (from any style or history)
+        let cachedImage = await imageGenerationService.findAnyCachedImage(entry.foodName);
+        if (!cachedImage) {
+          // Check search history for a generated image
+          cachedImage = await searchHistoryService.findGeneratedImageForFood(entry.foodName);
+        }
 
-    Alert.alert(t("foodLog.clearAllLogs"), t("foodLog.clearAllConfirm"), [
+        navigation.navigate("Results", {
+          imageUri: "",
+          calories: entry.calories,
+          weight: entry.weight,
+          confidence: 1,
+          summary: {
+            macros: fullNutritionData.macros,
+            vitamins: [],
+            minerals: [],
+            warnings: fullNutritionData.renalDiet.warnings,
+            tips: [fullNutritionData.renalDiet.modifications],
+          },
+          nutritionData: fullNutritionData,
+          searchText: entry.foodName,
+          generatedImageUrl: cachedImage || undefined,
+        });
+      }
+    } catch (error) {
+      console.error("Failed to get nutrition data:", error);
+    }
+  };
+
+  const handleEntryDelete = (entryId: string, foodName: string) => {
+    Alert.alert(t("foodLog.deleteEntry"), t("foodLog.deleteFromLog", { food: foodName }), [
       { text: t("home.cancel"), style: "cancel" },
       {
-        text: t("foodLog.clearAll"),
+        text: t("home.delete"),
         style: "destructive",
         onPress: async () => {
           try {
-            await foodLogService.clearAllFoodLog();
-            loadFoodLogs();
+            await foodLogService.deleteFoodEntry(entryId);
+            loadFoodLogForDate(selectedDate);
           } catch (error) {
-            console.error("Failed to clear logs:", error);
-            Alert.alert(
-              "Clear Logs Error",
-              "Failed to clear logs. Please try again.",
-              [{ text: "OK" }]
-            );
-            Alert.alert(t("common.error"), t("foodLog.failedToClearLogs"));
+            console.error("Failed to delete entry:", error);
           }
         },
       },
     ]);
   };
 
-  if (loading) {
+  const formatMonthYear = (date: Date) => {
+    return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  };
+
+  const isToday = (date: Date) => {
+    const today = new Date();
+    return date.toDateString() === today.toDateString();
+  };
+
+  const isSelected = (date: Date) => {
+    return date.toDateString() === selectedDate.toDateString();
+  };
+
+  const dayNames = ["M", "T", "W", "T", "F", "S", "S"];
+
+  const totals = dailyLog?.totalNutrients || { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 };
+  const groupedEntries = dailyLog ? groupEntriesByMeal(dailyLog.entries) : { breakfast: [], lunch: [], dinner: [], snack: [] };
+
+  const getProgressPercentage = (value: number, limit: number) => Math.min((value / limit) * 100, 100);
+
+  const renderSummaryCard = (
+    label: string,
+    value: number,
+    limit: number,
+    unit: string,
+    icon: string,
+    color: string
+  ) => (
+    <View style={styles.summaryCard}>
+      <View style={styles.summaryCardHeader}>
+        <Text style={styles.summaryLabel}>{label}</Text>
+        <Ionicons name={icon as any} size={18} color={color} />
+      </View>
+      <View style={styles.summaryValueRow}>
+        <Text style={[styles.summaryValue, { color: label === "Potassium" ? "#F97316" : "#111811" }]}>{value.toLocaleString()}</Text>
+        <Text style={styles.summaryLimit}>/ {limit.toLocaleString()}</Text>
+      </View>
+      <Text style={[styles.summaryUnit, { color: label === "Calories" ? "#4CAF50" : "#607D62" }]}>{unit}</Text>
+      <View style={styles.progressBarBg}>
+        <View style={[styles.progressBar, { width: `${getProgressPercentage(value, limit)}%`, backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+
+  const renderMealSection = (title: string, entries: FoodLogEntry[], totalCalories: number) => {
+    const hasMeals = entries.length > 0;
+
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.centerContent}>
+      <View style={styles.mealSection}>
+        <View style={styles.mealHeader}>
+          <Text style={styles.mealTitle}>{title}</Text>
+          {hasMeals && <Text style={styles.mealCalories}>{totalCalories} kcal</Text>}
+        </View>
+
+        {hasMeals ? (
+          entries.map((entry) => (
+            <TouchableOpacity key={entry.id} style={styles.foodCard} onPress={() => handleEntryPress(entry)} activeOpacity={0.8}>
+              <View style={styles.foodImageContainer}>
+                <View style={styles.foodImagePlaceholder}>
+                  <Ionicons name="restaurant-outline" size={24} color="#9CA3AF" />
+                </View>
+              </View>
+              <View style={styles.foodInfo}>
+                <Text style={styles.foodName} numberOfLines={1}>{entry.foodName}</Text>
+                <View style={styles.foodMeta}>
+                  {entry.phosphorus < 100 && (
+                    <View style={styles.tagLowPhos}>
+                      <Text style={styles.tagLowPhosText}>{t("foodLog.lowPhos")}</Text>
+                    </View>
+                  )}
+                  {entry.potassium < 200 && entry.phosphorus < 150 && (
+                    <View style={styles.tagSafe}>
+                      <Text style={styles.tagSafeText}>{t("foodLog.safe")}</Text>
+                    </View>
+                  )}
+                  <Text style={styles.foodTime}>
+                    {new Date(entry.timestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })}
+                  </Text>
+                  <Text style={styles.foodDot}>•</Text>
+                  <Text style={styles.foodWeight}>{entry.weight}g</Text>
+                </View>
+              </View>
+              <View style={styles.foodCaloriesContainer}>
+                <Text style={styles.foodCalories}>{entry.calories}</Text>
+                <Text style={styles.foodCaloriesUnit}>kcal</Text>
+              </View>
+              <TouchableOpacity style={styles.deleteBtn} onPress={() => handleEntryDelete(entry.id, entry.foodName)}>
+                <Ionicons name="close" size={16} color="#9CA3AF" />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          ))
+        ) : (
+          <View style={styles.emptyMealCard}>
+            <View style={styles.emptyMealIcon}>
+              <Ionicons name="restaurant-outline" size={24} color="#9CA3AF" />
+            </View>
+            <View>
+              <Text style={styles.emptyMealText}>{t("foodLog.noMealLogged", { meal: title.toLowerCase() })}</Text>
+              <TouchableOpacity onPress={() => setAddModalVisible(true)}>
+                <Text style={styles.emptyMealAction}>{t("foodLog.scanYourMeal")}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  if (loading && !refreshing) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.headerBtn} onPress={handleGoBack}>
+            <Ionicons name="chevron-back" size={24} color="#111811" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t("foodLog.title")}</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <View style={styles.loadingContent}>
+          <Spinner size="large" status="success" />
           <Text style={styles.loadingText}>{t("foodLog.loadingFoodLogs")}</Text>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.headerBtn} onPress={handleGoBack}>
+          <Ionicons name="chevron-back" size={24} color="#111811" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>{t("foodLog.title")}</Text>
+        <TouchableOpacity style={styles.headerBtn} onPress={() => setShowDatePicker(true)}>
+          <Ionicons name="calendar-outline" size={24} color="#111811" />
+        </TouchableOpacity>
+      </View>
+
+      {/* Date Picker */}
+      {showDatePicker && (
+        <DateTimePicker
+          value={selectedDate}
+          mode="date"
+          display={Platform.OS === "ios" ? "spinner" : "default"}
+          onChange={handleDatePickerChange}
+        />
+      )}
+
+      {/* Week Navigator */}
+      <View style={styles.weekNavigator}>
+        <View style={styles.monthRow}>
+          <TouchableOpacity style={styles.navArrow} onPress={handlePrevWeek}>
+            <Ionicons name="chevron-back" size={20} color="#111811" />
+          </TouchableOpacity>
+          <Text style={styles.monthText}>{formatMonthYear(weekDates[3])}</Text>
+          <TouchableOpacity style={styles.navArrow} onPress={handleNextWeek}>
+            <Ionicons name="chevron-forward" size={20} color="#111811" />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.weekRow}>
+          {weekDates.map((date, index) => (
+            <TouchableOpacity key={index} style={styles.dayColumn} onPress={() => handleDateSelect(date)}>
+              <Text style={[styles.dayName, isSelected(date) && styles.dayNameActive]}>{dayNames[index]}</Text>
+              <View style={[styles.dayNumber, isSelected(date) && styles.dayNumberActive]}>
+                <Text style={[styles.dayNumberText, isSelected(date) && styles.dayNumberTextActive]}>
+                  {date.getDate()}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <ScrollView
+        style={styles.scrollView}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#4CAF50"]} />}
+      >
+        {/* Daily Summary */}
+        <View style={styles.summarySection}>
+          <Text style={styles.sectionTitle}>{t("foodLog.dailySummary")}</Text>
+          <View style={styles.summaryGrid}>
+            {renderSummaryCard(t("results.calories"), totals.calories, DAILY_LIMITS.calories, t("foodLog.kcal"), "flame-outline", "#4CAF50")}
+            {renderSummaryCard(t("results.potassium"), totals.potassium, DAILY_LIMITS.potassium, t("foodLog.milligrams"), "heart-outline", "#F97316")}
+            {renderSummaryCard(t("results.phosphorus"), totals.phosphorus, DAILY_LIMITS.phosphorus, t("foodLog.milligrams"), "water-outline", "#4CAF50")}
+            {renderSummaryCard(t("results.sodium"), totals.sodium, DAILY_LIMITS.sodium, t("foodLog.milligrams"), "ellipse-outline", "#4CAF50")}
+          </View>
+        </View>
+
+        {/* Meal Sections */}
+        {renderMealSection(t("foodLog.breakfast"), groupedEntries.breakfast, groupedEntries.breakfast.reduce((sum, e) => sum + e.calories, 0))}
+        {renderMealSection(t("foodLog.lunch"), groupedEntries.lunch, groupedEntries.lunch.reduce((sum, e) => sum + e.calories, 0))}
+        {renderMealSection(t("foodLog.dinner"), groupedEntries.dinner, groupedEntries.dinner.reduce((sum, e) => sum + e.calories, 0))}
+        {groupedEntries.snack.length > 0 && renderMealSection(t("foodLog.snacks"), groupedEntries.snack, groupedEntries.snack.reduce((sum, e) => sum + e.calories, 0))}
+
+        <View style={styles.bottomPadding} />
+      </ScrollView>
+
+      {/* Floating Action Button */}
+      <TouchableOpacity style={styles.fab} onPress={() => setAddModalVisible(true)} activeOpacity={0.9}>
+        <Ionicons name="add" size={28} color="#FFFFFF" />
+      </TouchableOpacity>
+
+      {/* Add Food Modal */}
+      <AddFoodModal
+        visible={addModalVisible}
+        onClose={() => setAddModalVisible(false)}
+        onSubmit={handleAddFood}
+        loading={analyzingFood}
+      />
+
+      {/* Analyzing Overlay */}
       {analyzingFood && (
-        <View style={styles.loadingOverlay}>
-          <View style={styles.loadingContent}>
-            <Text style={styles.loadingSpinner}>🔄</Text>
-            <Text style={styles.loadingTitle}>{t("foodLog.analyzingFood")}</Text>
-            <Text style={styles.loadingSubtitle}>{t("foodLog.gettingNutritionInfo")}</Text>
+        <View style={styles.analyzingOverlay}>
+          <View style={styles.analyzingContent}>
+            <Spinner size="large" status="success" />
+            <Text style={styles.analyzingText}>{t("foodLog.analyzingFood")}</Text>
+            <Text style={styles.analyzingSubtext}>{t("foodLog.gettingNutritionInfo")}</Text>
           </View>
         </View>
       )}
-
-      {/* Search History Modal */}
-      <SearchHistoryModal
-        visible={searchModalVisible}
-        onClose={() => setSearchModalVisible(false)}
-        onItemSelect={handleHistoryItemSelect}
-        title={t("foodLog.addFromHistory")}
-        initialItems={5}
-      />
-
-      {dailyLogs.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Text style={styles.emptyIcon}>📝</Text>
-          <Text style={styles.emptyTitle}>{t("foodLog.noFoodLoggedYet")}</Text>
-          <Text style={styles.emptySubtitle}>{t("foodLog.startLoggingMessage")}</Text>
-          <TouchableOpacity style={styles.emptyAddButton} onPress={handleAddPress}>
-            <Text style={styles.emptyAddButtonText}>{t("foodLog.addYourFirstFood")}</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <ScrollView
-          style={styles.scrollView}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        >
-          {dailyLogs.map((dailyLog) => (
-            <DailyLogCard
-              key={dailyLog.date}
-              dailyLog={dailyLog}
-              onEntryPress={handleEntryPress}
-              onEntryDelete={handleEntryDelete}
-            />
-          ))}
-          <View style={styles.bottomPadding} />
-        </ScrollView>
-      )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F5F7FA",
+    backgroundColor: "#F6F7F6",
   },
-  centerContent: {
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#F6F7F6",
+  },
+  loadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: "#607D62",
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 12,
+    backgroundColor: "#F6F7F6",
+  },
+  headerBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  headerSpacer: {
+    width: 40,
+  },
+  loadingContent: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
   },
-  loadingText: {
-    fontSize: 16,
-    color: "#666",
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: "bold",
+    color: "#111811",
   },
-  headerButton: {
-    marginRight: 16,
-    padding: 8,
+  headerAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#4CAF50",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "rgba(76, 175, 80, 0.3)",
   },
-  headerButtonText: {
-    fontSize: 24,
-    color: "#fff",
+  avatarText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "bold",
+  },
+  weekNavigator: {
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    backgroundColor: "#F6F7F6",
+  },
+  monthRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+    paddingHorizontal: 8,
+  },
+  navArrow: {
+    padding: 4,
+  },
+  monthText: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+  },
+  weekRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  dayColumn: {
+    alignItems: "center",
+    gap: 8,
+  },
+  dayName: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#607D62",
+  },
+  dayNameActive: {
+    color: "#4CAF50",
+    fontWeight: "bold",
+  },
+  dayNumber: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  dayNumberActive: {
+    backgroundColor: "#4CAF50",
+    shadowColor: "#4CAF50",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  dayNumberText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#111811",
+  },
+  dayNumberTextActive: {
+    color: "#FFFFFF",
     fontWeight: "bold",
   },
   scrollView: {
     flex: 1,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
   },
-  dailyLogCard: {
-    backgroundColor: "#fff",
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#111811",
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  summarySection: {
+    marginBottom: 24,
+  },
+  summaryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  summaryCard: {
+    width: (SCREEN_WIDTH - 44) / 2,
+    backgroundColor: "#FFFFFF",
     borderRadius: 16,
-    marginTop: 16,
     padding: 16,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.05)",
   },
-  dailyHeader: {
+  summaryCardHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 8,
   },
-  dateText: {
+  summaryLabel: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#607D62",
+  },
+  summaryValueRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 4,
+  },
+  summaryValue: {
+    fontSize: 24,
+    fontWeight: "bold",
+  },
+  summaryLimit: {
+    fontSize: 12,
+    color: "#9CA3AF",
+  },
+  summaryUnit: {
+    fontSize: 12,
+    fontWeight: "500",
+    marginTop: 2,
+  },
+  progressBarBg: {
+    height: 6,
+    backgroundColor: "#F3F4F6",
+    borderRadius: 3,
+    marginTop: 8,
+    overflow: "hidden",
+  },
+  progressBar: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  mealSection: {
+    marginBottom: 20,
+  },
+  mealHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  mealTitle: {
     fontSize: 18,
     fontWeight: "bold",
-    color: "#2E7D32",
+    color: "#111811",
   },
-  dailyTotals: {
-    alignItems: "flex-end",
+  mealCalories: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#607D62",
   },
-  totalCalories: {
-    fontSize: 16,
-    color: "#FF6B6B",
-    fontWeight: "bold",
-  },
-  dailyNutrients: {
+  foodCard: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    backgroundColor: "#F8F9FA",
-    borderRadius: 8,
-    padding: 8,
-    marginBottom: 12,
-  },
-  dailyNutrient: {
-    fontSize: 12,
-    color: "#666",
-    fontWeight: "600",
-  },
-  entriesContainer: {
-    gap: 8,
-  },
-  foodLogCardContainer: {
-    position: "relative",
-    marginBottom: 8,
-  },
-  foodLogCard: {
-    backgroundColor: "#F8F9FA",
-    borderRadius: 12,
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
     padding: 12,
-    paddingRight: 22,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.05)",
   },
-  cardContent: {
-    flexDirection: "row",
+  foodImageContainer: {
+    marginRight: 12,
+  },
+  foodImagePlaceholder: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    backgroundColor: "#FEF3C7",
+    justifyContent: "center",
     alignItems: "center",
   },
   foodInfo: {
@@ -585,106 +724,118 @@ const styles = StyleSheet.create({
   },
   foodName: {
     fontSize: 16,
-    fontWeight: "600",
-    color: "#2E2E2E",
-    marginBottom: 2,
+    fontWeight: "bold",
+    color: "#111811",
+    marginBottom: 4,
+  },
+  foodMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  tagLowPhos: {
+    backgroundColor: "#DCFCE7",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  tagLowPhosText: {
+    fontSize: 10,
+    fontWeight: "bold",
+    color: "#15803D",
+    letterSpacing: 0.5,
+  },
+  tagSafe: {
+    backgroundColor: "rgba(76, 175, 80, 0.2)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  tagSafeText: {
+    fontSize: 10,
+    fontWeight: "bold",
+    color: "#4CAF50",
+    letterSpacing: 0.5,
+  },
+  foodTime: {
+    fontSize: 12,
+    color: "#9CA3AF",
+  },
+  foodDot: {
+    fontSize: 12,
+    color: "#9CA3AF",
   },
   foodWeight: {
     fontSize: 12,
-    color: "#666",
+    color: "#9CA3AF",
   },
-  nutrientsContainer: {
-    flexDirection: "row",
-    gap: 12,
-    marginRight: 10,
+  foodCaloriesContainer: {
+    alignItems: "flex-end",
+    marginRight: 8,
   },
-  nutrientItem: {
-    alignItems: "center",
+  foodCalories: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#111811",
   },
-  nutrientLabel: {
+  foodCaloriesUnit: {
     fontSize: 10,
-    color: "#666",
-    fontWeight: "bold",
-    marginBottom: 2,
+    color: "#9CA3AF",
   },
-  nutrientValue: {
-    fontSize: 12,
-    fontWeight: "bold",
-    textAlign: "center",
-    flexWrap: "wrap",
-    maxWidth: 50,
+  deleteBtn: {
+    padding: 4,
   },
-  potassiumValue: {
-    color: "#FF6B6B",
+  emptyMealCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 24,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: "rgba(0,0,0,0.1)",
+    gap: 16,
   },
-  phosphorusValue: {
-    color: "#4ECDC4",
-  },
-  sodiumValue: {
-    color: "#FFA726",
-  },
-  deleteButton: {
-    position: "absolute",
-    bottom: 8,
-    right: 8,
-    backgroundColor: "#FFEBEE",
-    borderRadius: 12,
-    padding: 6,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-  },
-  deleteIcon: {
-    fontSize: 12,
-    color: "#D32F2F",
-    fontWeight: "bold",
-  },
-  emptyState: {
-    flex: 1,
+  emptyMealIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#F3F4F6",
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 40,
   },
-  emptyIcon: {
-    fontSize: 64,
-    marginBottom: 16,
+  emptyMealText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#607D62",
   },
-  emptyTitle: {
-    fontSize: 20,
+  emptyMealAction: {
+    fontSize: 14,
     fontWeight: "bold",
-    color: "#2E2E2E",
-    marginBottom: 8,
-    textAlign: "center",
-  },
-  emptySubtitle: {
-    fontSize: 16,
-    color: "#666",
-    textAlign: "center",
-    marginBottom: 24,
-    lineHeight: 22,
-  },
-  emptyAddButton: {
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 24,
-  },
-  emptyAddButtonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "bold",
+    color: "#4CAF50",
+    marginTop: 4,
   },
   bottomPadding: {
     height: 20,
   },
-  loadingSubtitle: {
-    fontSize: 16,
-    color: "#666",
-    textAlign: "center",
+  fab: {
+    position: "absolute",
+    bottom: 100,
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "#4CAF50",
+    justifyContent: "center",
+    alignItems: "center",
+    shadowColor: "#4CAF50",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 6,
   },
-  loadingOverlay: {
+  analyzingOverlay: {
     position: "absolute",
     top: 0,
     left: 0,
@@ -695,25 +846,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     zIndex: 1000,
   },
-  loadingContent: {
-    backgroundColor: "#fff",
+  analyzingContent: {
+    backgroundColor: "#FFFFFF",
     borderRadius: 16,
-    padding: 24,
+    padding: 32,
     alignItems: "center",
-    elevation: 10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
   },
-  loadingSpinner: {
-    fontSize: 48,
-    marginBottom: 16,
-  },
-  loadingTitle: {
-    fontSize: 20,
+  analyzingText: {
+    fontSize: 18,
     fontWeight: "bold",
-    color: "#333",
-    marginBottom: 8,
+    color: "#111811",
+    marginTop: 16,
+  },
+  analyzingSubtext: {
+    fontSize: 14,
+    color: "#607D62",
+    marginTop: 8,
   },
 });

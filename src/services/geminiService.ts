@@ -61,17 +61,14 @@ export class GeminiService {
   private async getTodayNutritionContext(): Promise<DailyNutritionContext> {
     try {
       const today = new Date().toISOString().split("T")[0];
-      const todayEntries = await foodLogService.getFoodLogForDate(today);
+      const todayLog = await foodLogService.getFoodLogForDate(today);
 
-      const currentIntake = todayEntries.reduce(
-        (totals, entry) => ({
-          calories: totals.calories + (entry.calories || 0),
-          potassium: totals.potassium + entry.potassium,
-          phosphorus: totals.phosphorus + entry.phosphorus,
-          sodium: totals.sodium + entry.sodium,
-        }),
-        { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 }
-      );
+      const currentIntake = {
+        calories: todayLog.totalNutrients.calories,
+        potassium: todayLog.totalNutrients.potassium,
+        phosphorus: todayLog.totalNutrients.phosphorus,
+        sodium: todayLog.totalNutrients.sodium,
+      };
 
       const remaining = {
         calories: Math.max(0, this.CKD_DAILY_LIMITS.calories - currentIntake.calories),
@@ -401,11 +398,11 @@ Example calculation logic:
           "weight": ${weight},
           "confidence": number_between_0_and_1
         }
-        
+
         IMPORTANT GUIDELINES FOR KIDNEY DISEASE ASSESSMENT:
         1. Even if individual nutrients (K, P, Na) are low/moderate, flag food as 'caution' or 'avoid' if:
            - High oxalate content (>50mg) - kidney stone risk
-           - High purine content (>150mg) - gout/kidney stone risk  
+           - High purine content (>150mg) - gout/kidney stone risk
            - Processed foods with additives harmful to kidneys
            - High acid load foods that burden kidney function
            - Foods that interfere with kidney medications
@@ -414,7 +411,7 @@ Example calculation logic:
         3. 'primaryConcerns' should list the TOP 2-3 reasons for the safety classification
         4. Be conservative - if unsure, err on side of caution for kidney patients
         5. Consider cumulative effects and food processing methods
-        
+
         Be as accurate as possible based on the food description and the specified weight/volume. For liquids, consider density and typical nutritional content per ml. Provide vitamin amounts in IU or mg as appropriate, minerals in mg, and comprehensive renal diet analysis with focus on:
         - Antioxidants beneficial for kidney health (lycopene, anthocyanins, quercetin, etc.)
         - Recommended portion sizes for kidney patients (if restrictions apply)
@@ -643,12 +640,12 @@ Respond in this exact JSON format:
             "estimatedNutrition": {
               "calories": estimated_calories_per_serving,
               "potassium": "low",
-              "phosphorus": "low", 
+              "phosphorus": "low",
               "sodium": "low"
             }
           }
         ]
-        
+
         ONLY include recipes that a nephrologist would approve for CKD patients. Do not include any recipes with high-potassium or high-phosphorus ingredients.
       `;
 
@@ -810,9 +807,19 @@ Respond in this exact JSON format:
           "variations": [
             "variation_1_for_different_dietary_needs",
             "variation_2_for_different_dietary_needs"
-          ]
+          ],
+          "kidneyFriendlyScore": number_from_1_to_10
         }
-        
+
+        IMPORTANT FOR kidneyFriendlyScore:
+        - This is a score from 1-10 rating how kidney-friendly this recipe is
+        - 10 = Extremely kidney-friendly (very low K, P, Na, appropriate protein, uses kidney-protective ingredients)
+        - 7-9 = Very good for kidney patients (low in most concerning nutrients)
+        - 5-6 = Moderate - acceptable but may need portion control
+        - 3-4 = Use with caution - has some concerning nutrients
+        - 1-2 = Not recommended for CKD patients
+        - Consider: potassium, phosphorus, sodium levels, protein content, use of kidney-protective ingredients, cooking methods that reduce harmful nutrients
+
         IMPORTANT: Ensure nutrition analysis follows the same comprehensive kidney assessment guidelines as food analysis. Be conservative and detailed in renal diet recommendations.
       `;
 
