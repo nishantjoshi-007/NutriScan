@@ -20,6 +20,9 @@ import { RecipeDetailsScreenProps } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { LEVEL_PRESENTATION, kidneyScore, nutrientLevel, overallSafety } from "../utils/safety";
+import SafetyBadge from "../components/SafetyBadge";
+import MedicalDisclaimer from "../components/MedicalDisclaimer";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const HERO_HEIGHT = 320;
@@ -95,7 +98,6 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       imageUri: "",
       weight: 100,
       calories: recipeDetails.nutritionPerServing.calories,
-      confidence: 1,
       searchText: `Recipe: ${recipeDetails.name}`,
       nutritionData: recipeDetails.nutritionPerServing,
       summary: {
@@ -108,26 +110,6 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       // Pass the recipe image to avoid regenerating
       generatedImageUrl: recipeImage || undefined,
     });
-  };
-
-  const getSafetyInfo = () => {
-    if (!recipeDetails) return { isSafe: true, label: "Safe" };
-    const flag = recipeDetails.nutritionPerServing.renalDiet.overallSafetyFlag || "safe";
-    if (flag === "safe") return { isSafe: true, label: t("recipeDetails.renalSafe") };
-    if (flag === "caution") return { isSafe: false, label: t("recipeDetails.useCaution") };
-    return { isSafe: false, label: t("recipeDetails.avoid") };
-  };
-
-  const getLevelLabel = (level: "low" | "moderate" | "high") => {
-    if (level === "low") return t("recipeDetails.low");
-    if (level === "moderate") return t("recipeDetails.moderate");
-    return t("recipeDetails.high");
-  };
-
-  const getLevelColor = (level: "low" | "moderate" | "high") => {
-    if (level === "low") return "#22C55E";
-    if (level === "moderate") return "#F59E0B";
-    return "#EF4444";
   };
 
   if (isLoading) {
@@ -160,8 +142,19 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
     );
   }
 
-  const safetyInfo = getSafetyInfo();
+  // Never defaults to "safe": a missing or malformed renalDiet is shown as "unknown".
+  const safetyStatus = overallSafety(recipeDetails.nutritionPerServing?.renalDiet);
+  const score = kidneyScore(recipeDetails.kidneyFriendlyScore);
   const nutrition = recipeDetails.nutritionPerServing;
+  const mineralCards = [
+    { symbol: "K", level: nutrientLevel(nutrition.renalDiet, "potassiumLevel"), value: nutrition.minerals?.potassium },
+    {
+      symbol: "P",
+      level: nutrientLevel(nutrition.renalDiet, "phosphorusLevel"),
+      value: nutrition.minerals?.phosphorus,
+    },
+    { symbol: "Na", level: nutrientLevel(nutrition.renalDiet, "sodiumLevel"), value: nutrition.minerals?.sodium },
+  ] as const;
   const displayedIngredients = showAllIngredients ? recipeDetails.ingredients : recipeDetails.ingredients.slice(0, 4);
 
   return (
@@ -201,13 +194,8 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
             <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
           </TouchableOpacity>
 
-          {/* Safety Badge */}
-          {safetyInfo.isSafe && (
-            <View style={styles.safetyBadge}>
-              <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-              <Text style={styles.safetyBadgeText}>{safetyInfo.label}</Text>
-            </View>
-          )}
+          {/* Safety Badge: shown for every status, including caution, avoid and unknown */}
+          <SafetyBadge status={safetyStatus} style={styles.safetyBadge} testID="recipe-safety-badge" />
         </View>
 
         {/* Main Content */}
@@ -226,63 +214,36 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
                   {recipeDetails.servings} {t("recipeDetails.servings")}
                 </Text>
               </View>
-              <View style={styles.kidneyScoreItem}>
-                <Ionicons name="fitness" size={18} color="#4CAF50" />
-                <Text style={styles.kidneyScoreText}>{recipeDetails.kidneyFriendlyScore || 8}/10</Text>
+              <View style={[styles.kidneyScoreItem, score === null && styles.kidneyScoreItemUnknown]}>
+                <Ionicons
+                  name={score === null ? "help-circle" : "fitness"}
+                  size={18}
+                  color={score === null ? "#6B7280" : "#4CAF50"}
+                />
+                <Text style={[styles.kidneyScoreText, score === null && styles.kidneyScoreTextUnknown]}>
+                  {score === null ? t("safety.scoreUnknown") : `${score}/10`}
+                </Text>
               </View>
             </View>
           </View>
 
-          {/* Renal Safety Cards */}
+          {/* Renal Safety Cards: level colour always paired with icon + text */}
           <View style={styles.safetyCardsContainer}>
-            {/* Potassium */}
-            <View style={styles.safetyCard}>
-              <View
-                style={[
-                  styles.mineralBadge,
-                  { backgroundColor: getLevelColor(nutrition.renalDiet.potassiumLevel) + "20" },
-                ]}
-              >
-                <Text style={[styles.mineralSymbol, { color: getLevelColor(nutrition.renalDiet.potassiumLevel) }]}>
-                  K
+            {mineralCards.map(({ symbol, level, value }) => (
+              <View key={symbol} style={styles.safetyCard}>
+                <View style={[styles.mineralBadge, { backgroundColor: LEVEL_PRESENTATION[level].bgColor }]}>
+                  <Text style={[styles.mineralSymbol, { color: LEVEL_PRESENTATION[level].color }]}>{symbol}</Text>
+                </View>
+                <SafetyBadge kind="level" status={level} variant="inline" size="sm" style={styles.mineralLevel} />
+                <Text style={styles.mineralValue}>
+                  {typeof value === "number" ? `${value}mg` : t("safety.notAvailable")}
                 </Text>
               </View>
-              <Text style={styles.mineralLevel}>{getLevelLabel(nutrition.renalDiet.potassiumLevel)}</Text>
-              <Text style={styles.mineralValue}>{nutrition.minerals.potassium}mg</Text>
-            </View>
-
-            {/* Phosphorus */}
-            <View style={styles.safetyCard}>
-              <View
-                style={[
-                  styles.mineralBadge,
-                  { backgroundColor: getLevelColor(nutrition.renalDiet.phosphorusLevel) + "20" },
-                ]}
-              >
-                <Text style={[styles.mineralSymbol, { color: getLevelColor(nutrition.renalDiet.phosphorusLevel) }]}>
-                  P
-                </Text>
-              </View>
-              <Text style={styles.mineralLevel}>{getLevelLabel(nutrition.renalDiet.phosphorusLevel)}</Text>
-              <Text style={styles.mineralValue}>{nutrition.minerals.phosphorus}mg</Text>
-            </View>
-
-            {/* Sodium */}
-            <View style={styles.safetyCard}>
-              <View
-                style={[
-                  styles.mineralBadge,
-                  { backgroundColor: getLevelColor(nutrition.renalDiet.sodiumLevel) + "20" },
-                ]}
-              >
-                <Text style={[styles.mineralSymbol, { color: getLevelColor(nutrition.renalDiet.sodiumLevel) }]}>
-                  Na
-                </Text>
-              </View>
-              <Text style={styles.mineralLevel}>{getLevelLabel(nutrition.renalDiet.sodiumLevel)}</Text>
-              <Text style={styles.mineralValue}>{nutrition.minerals.sodium}mg</Text>
-            </View>
+            ))}
           </View>
+
+          {/* Medical disclaimer: once, next to the safety overview */}
+          <MedicalDisclaimer style={styles.disclaimer} />
 
           {/* Renal Modifications Box */}
           {recipeDetails.renalModifications && recipeDetails.renalModifications.length > 0 && (
@@ -391,9 +352,6 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
               </View>
             )}
           </View>
-
-          {/* Disclaimer */}
-          <Text style={styles.disclaimer}>{t("recipeDetails.disclaimer")}</Text>
         </View>
       </ScrollView>
 
@@ -525,23 +483,11 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 24,
     left: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    gap: 6,
-    shadowColor: "#4CAF50",
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 4,
-  },
-  safetyBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "bold",
   },
 
   // Content
@@ -595,6 +541,12 @@ const styles = StyleSheet.create({
     color: "#4CAF50",
     fontWeight: "bold",
   },
+  kidneyScoreItemUnknown: {
+    backgroundColor: "#F3F4F6",
+  },
+  kidneyScoreTextUnknown: {
+    color: "#6B7280",
+  },
 
   // Safety Cards
   safetyCardsContainer: {
@@ -629,10 +581,8 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
   mineralLevel: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 2,
+    alignSelf: "center",
+    marginBottom: 4,
   },
   mineralValue: {
     fontSize: 12,
@@ -827,11 +777,6 @@ const styles = StyleSheet.create({
 
   // Disclaimer
   disclaimer: {
-    fontSize: 12,
-    color: "#9CA3AF",
-    textAlign: "center",
-    lineHeight: 18,
-    paddingHorizontal: 16,
     marginBottom: 20,
   },
 

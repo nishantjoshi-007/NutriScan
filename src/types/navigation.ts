@@ -18,7 +18,8 @@ export type RootStackParamList = {
     imageUri: string;
     calories: number;
     weight: number;
-    confidence: number;
+    /** 0–1 model confidence. Omit when the data was not scored; screens must not invent a value. */
+    confidence?: number;
     summary: {
       macros: any;
       vitamins: any[];

@@ -24,16 +24,10 @@ import AddFoodModal from "../components/AddFoodModal";
 import imageGenerationService from "../services/imageGenerationService";
 import searchHistoryService from "../services/searchHistoryService";
 import { logger } from "../utils/logger";
+import { CKD_DAILY_LIMITS, percentOfLimit } from "../constants/ckdLimits";
+import MedicalDisclaimer from "../components/MedicalDisclaimer";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
-
-// CKD Daily Limits
-const DAILY_LIMITS = {
-  calories: 1800,
-  potassium: 2000,
-  phosphorus: 800,
-  sodium: 1500,
-};
 
 // Helper to get week dates
 const getWeekDates = (baseDate: Date) => {
@@ -228,7 +222,6 @@ export default function FoodLogScreen() {
           imageUri: "",
           calories: entry.calories,
           weight: entry.weight,
-          confidence: 1,
           summary: {
             macros: fullNutritionData.macros,
             vitamins: [],
@@ -284,8 +277,6 @@ export default function FoodLogScreen() {
     ? groupEntriesByMeal(dailyLog.entries)
     : { breakfast: [], lunch: [], dinner: [], snack: [] };
 
-  const getProgressPercentage = (value: number, limit: number) => Math.min((value / limit) * 100, 100);
-
   const renderSummaryCard = (
     label: string,
     value: number,
@@ -293,26 +284,27 @@ export default function FoodLogScreen() {
     unit: string,
     icon: string,
     color: string
-  ) => (
-    <View style={styles.summaryCard}>
-      <View style={styles.summaryCardHeader}>
-        <Text style={styles.summaryLabel}>{label}</Text>
-        <Ionicons name={icon as any} size={18} color={color} />
+  ) => {
+    const percent = percentOfLimit(value, limit);
+    return (
+      <View style={styles.summaryCard}>
+        <View style={styles.summaryCardHeader}>
+          <Text style={styles.summaryLabel}>{label}</Text>
+          <Ionicons name={icon as any} size={18} color={color} />
+        </View>
+        <View style={styles.summaryValueRow}>
+          <Text style={[styles.summaryValue, { color: label === "Potassium" ? "#F97316" : "#111811" }]}>
+            {percent === null ? t("safety.notAvailable") : value.toLocaleString()}
+          </Text>
+          <Text style={styles.summaryLimit}>/ {limit.toLocaleString()}</Text>
+        </View>
+        <Text style={[styles.summaryUnit, { color: label === "Calories" ? "#4CAF50" : "#607D62" }]}>{unit}</Text>
+        <View style={styles.progressBarBg}>
+          {percent !== null && <View style={[styles.progressBar, { width: `${percent}%`, backgroundColor: color }]} />}
+        </View>
       </View>
-      <View style={styles.summaryValueRow}>
-        <Text style={[styles.summaryValue, { color: label === "Potassium" ? "#F97316" : "#111811" }]}>
-          {value.toLocaleString()}
-        </Text>
-        <Text style={styles.summaryLimit}>/ {limit.toLocaleString()}</Text>
-      </View>
-      <Text style={[styles.summaryUnit, { color: label === "Calories" ? "#4CAF50" : "#607D62" }]}>{unit}</Text>
-      <View style={styles.progressBarBg}>
-        <View
-          style={[styles.progressBar, { width: `${getProgressPercentage(value, limit)}%`, backgroundColor: color }]}
-        />
-      </View>
-    </View>
-  );
+    );
+  };
 
   const renderMealSection = (title: string, entries: FoodLogEntry[], totalCalories: number) => {
     const hasMeals = entries.length > 0;
@@ -477,7 +469,7 @@ export default function FoodLogScreen() {
             {renderSummaryCard(
               t("results.calories"),
               totals.calories,
-              DAILY_LIMITS.calories,
+              CKD_DAILY_LIMITS.calories,
               t("foodLog.kcal"),
               "flame-outline",
               "#4CAF50"
@@ -485,7 +477,7 @@ export default function FoodLogScreen() {
             {renderSummaryCard(
               t("results.potassium"),
               totals.potassium,
-              DAILY_LIMITS.potassium,
+              CKD_DAILY_LIMITS.potassium,
               t("foodLog.milligrams"),
               "heart-outline",
               "#F97316"
@@ -493,7 +485,7 @@ export default function FoodLogScreen() {
             {renderSummaryCard(
               t("results.phosphorus"),
               totals.phosphorus,
-              DAILY_LIMITS.phosphorus,
+              CKD_DAILY_LIMITS.phosphorus,
               t("foodLog.milligrams"),
               "water-outline",
               "#4CAF50"
@@ -501,12 +493,13 @@ export default function FoodLogScreen() {
             {renderSummaryCard(
               t("results.sodium"),
               totals.sodium,
-              DAILY_LIMITS.sodium,
+              CKD_DAILY_LIMITS.sodium,
               t("foodLog.milligrams"),
               "ellipse-outline",
               "#4CAF50"
             )}
           </View>
+          <MedicalDisclaimer variant="compact" />
         </View>
 
         {/* Meal Sections */}

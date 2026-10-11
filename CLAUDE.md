@@ -37,6 +37,9 @@ vars, exhaustive-deps, import/no-named-as-default, and the React Compiler hook r
 `react-hooks/immutability|set-state-in-effect|refs` downgraded to warn in `eslint.config.js`)
 that Phases 5–6 remove; do not add new ones. Restore those three rules to error and enable
 the React Compiler once Phase 5 lands. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
+Screen tests use @testing-library/react-native 14: `render` **and** `fireEvent` are async
+(`await render(...)`, `await fireEvent.press(...)`); `jest.mock` factories cannot reference
+imported bindings (use `require` inside) and out-of-scope fns must be named `mock*`.
 
 ## Stack facts that matter
 
@@ -116,12 +119,15 @@ legacy-format migration branch in `getSearchHistory`.
 
 ## Medical safety rules
 
-These override convenience. They came out of the 2026-10 audit and are being enforced
-through `plan.md` Phase 3 and 4.
+These override convenience. They came out of the 2026-10 audit; Phase 3 enforced them in the
+screens and Phase 4 adds the validation layer.
 
 - **Never default to "safe".** If `renalDiet`, a level, a score or a confidence is missing
   or fails validation, show an explicit _unknown_ state (grey, neutral copy). Do not fall
-  back to `"safe"`, `"low"`, a score of 8, or confidence 1.
+  back to `"safe"`, `"low"`, a score of 8, or confidence 1. Use `src/utils/safety.ts`
+  (`overallSafety`, `nutrientLevel`, `acidLoad`, `confidencePercent`, `fluidContentPercent`,
+  `kidneyScore`, `dialysisFriendly`) and render with `<SafetyBadge>`; never hand-roll a
+  status → colour switch in a screen.
 - Safety is never colour-only: pair every coloured dot or level with text or an icon.
 - Potassium, phosphorus and sodium are the headline nutrients; keep them prominent.
 - Units are explicit in UI and prompts: mg for minerals, kcal for energy, g for macros;
@@ -130,7 +136,8 @@ through `plan.md` Phase 3 and 4.
   Use the shared local-date helper once it exists; do not add new `toISOString().split`.
 - Model output is untrusted input: parse through the zod schemas (once added) and treat
   parse failure as _unknown_, not as a crash and not as a default.
-- Daily CKD limits live in one place (being consolidated); never hardcode 2000 / 800 again.
+- Daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`, `percentOfLimit`);
+  never hardcode 2000 / 800 / 1500 in a screen or prompt again.
 
 ## Conventions
 

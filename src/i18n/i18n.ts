@@ -46,7 +46,7 @@ i18n
       },
     },
     fallbackLng: "en",
-    debug: __DEV__,
+    debug: __DEV__ && typeof jest === "undefined",
     interpolation: {
       escapeValue: false,
     },

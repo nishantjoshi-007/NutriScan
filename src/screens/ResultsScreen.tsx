@@ -23,28 +23,55 @@ import foodLogService from "../services/foodLogService";
 import imageGenerationService from "../services/imageGenerationService";
 import * as FileSystem from "expo-file-system/legacy";
 import { logger } from "../utils/logger";
+import SafetyBadge from "../components/SafetyBadge";
+import MedicalDisclaimer from "../components/MedicalDisclaimer";
+import { CKD_DAILY_LIMITS, percentOfLimit } from "../constants/ckdLimits";
+import {
+  ACID_LOAD_LABEL_KEYS,
+  LEVEL_PRESENTATION,
+  SAFETY_PRESENTATION,
+  acidLoad,
+  confidencePercent,
+  dialysisFriendly,
+  fluidContentPercent,
+  nutrientLevel,
+  overallSafety,
+} from "../utils/safety";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
-// Daily limits for CKD patients
-const DAILY_LIMITS = {
-  potassium: 2000,
-  phosphorus: 800,
-  sodium: 1500,
+const UNKNOWN_COLOR = LEVEL_PRESENTATION.unknown.color;
+
+/** Ring colour for the daily-limit gauges; null (not available) is grey. */
+const gaugeColor = (percent: number | null): string =>
+  percent === null ? UNKNOWN_COLOR : percent > 60 ? LEVEL_PRESENTATION.moderate.color : "#4CAF50";
+
+/** Threshold-based level for oxalates / purines. A missing number is unknown, never "low". */
+const thresholdLevel = (value: unknown, highAbove: number): "low" | "high" | "unknown" => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "unknown";
+  return value > highAbove ? "high" : "low";
 };
 
-// Circular Progress Component with SVG
+const thresholdLabel = (t: (key: string) => string, value: unknown, highAbove: number): string => {
+  const level = thresholdLevel(value, highAbove);
+  const text = t(LEVEL_PRESENTATION[level].labelKey);
+  return level === "unknown" ? text : `${text} (${value as number}mg)`;
+};
+
+// Circular Progress Component with SVG. `percentage` null = value not available: empty grey ring, no "0%".
 const CircularProgress: React.FC<{
-  percentage: number;
-  value: number;
+  percentage: number | null;
+  value: number | null | undefined;
   label: string;
   color: string;
 }> = ({ percentage, value, label, color }) => {
+  const { t } = useTranslation();
   const size = 64;
   const strokeWidth = 6;
   const radius = (size - strokeWidth) / 2;
   const circumference = radius * 2 * Math.PI;
-  const strokeDashoffset = circumference - (percentage / 100) * circumference;
+  const strokeDashoffset = circumference - ((percentage ?? 0) / 100) * circumference;
+  const ringColor = percentage === null ? UNKNOWN_COLOR : color;
 
   return (
     <View style={styles.circularContainer}>
@@ -64,7 +91,7 @@ const CircularProgress: React.FC<{
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={color}
+            stroke={ringColor}
             strokeWidth={strokeWidth}
             fill="transparent"
             strokeDasharray={circumference}
@@ -74,12 +101,18 @@ const CircularProgress: React.FC<{
           />
         </Svg>
         <View style={styles.circularInner}>
-          <Text style={styles.circularPercentage}>{Math.round(percentage)}%</Text>
+          {percentage === null ? (
+            <Ionicons name="help-circle-outline" size={18} color={UNKNOWN_COLOR} />
+          ) : (
+            <Text style={styles.circularPercentage}>{Math.round(percentage)}%</Text>
+          )}
         </View>
       </View>
       <View style={styles.circularLabels}>
         <Text style={styles.circularLabelText}>{label.toUpperCase()}</Text>
-        <Text style={[styles.circularValue, { color }]}>{value}mg</Text>
+        <Text style={[styles.circularValue, { color: ringColor }]}>
+          {percentage === null ? t("safety.notAvailable") : `${value}mg`}
+        </Text>
       </View>
     </View>
   );
@@ -93,7 +126,6 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
     weight,
     calories,
     confidence,
-    summary,
     nutritionData: savedNutritionData,
     searchText,
     generatedImageUrl: passedGeneratedImageUrl,
@@ -162,66 +194,22 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   useEffect(() => {
     if (savedNutritionData) {
       // Use the food name from searchText or extract from saved data
-      const foodName = searchText || savedNutritionData.food || t("results.previousAnalysis");
+      const saved = savedNutritionData as Partial<NutritionData>;
+      const foodName = searchText || saved.food || t("results.previousAnalysis");
+      // Legacy history items may lack whole blocks. Missing numeric blocks render as "not available";
+      // a missing renalDiet (or one without a flag) renders as "unknown". Never invent "safe" here.
+      const savedRenalDiet = (saved.renalDiet ?? {}) as Partial<NutritionData["renalDiet"]>;
       const historyData: NutritionData = {
         food: foodName,
         calories,
         confidence,
-        macros: savedNutritionData.macros,
-        vitamins: savedNutritionData.vitamins,
-        minerals: savedNutritionData.minerals,
+        macros: saved.macros ?? ({} as NutritionData["macros"]),
+        vitamins: saved.vitamins ?? ({} as NutritionData["vitamins"]),
+        minerals: saved.minerals ?? ({} as NutritionData["minerals"]),
         renalDiet: {
-          ...savedNutritionData.renalDiet,
-          overallSafetyFlag:
-            (savedNutritionData.renalDiet as any).overallSafetyFlag ||
-            (savedNutritionData.renalDiet.suitableForKidneyDisease ? "safe" : "caution"),
-          primaryConcerns: (savedNutritionData.renalDiet as any).primaryConcerns || [],
-        },
-      };
-      setNutritionData(historyData);
-      setIsLoading(false);
-    } else if (calories > 0 && confidence > 0 && summary && summary.macros.protein > 0) {
-      const foodName = searchText || t("results.previousAnalysis");
-      const historyData: NutritionData = {
-        food: foodName,
-        calories,
-        confidence,
-        macros: summary.macros,
-        vitamins: {
-          vitaminA: 0,
-          vitaminC: 0,
-          vitaminD: 0,
-          vitaminE: 0,
-          vitaminK: 0,
-          vitaminB1: 0,
-          vitaminB2: 0,
-          vitaminB3: 0,
-          vitaminB6: 0,
-          vitaminB12: 0,
-          folate: 0,
-        },
-        minerals: {
-          calcium: 0,
-          iron: 0,
-          magnesium: 0,
-          phosphorus: 0,
-          potassium: 0,
-          sodium: 0,
-          zinc: 0,
-          selenium: 0,
-        },
-        renalDiet: {
-          suitableForKidneyDisease: true,
-          overallSafetyFlag: "safe",
-          primaryConcerns: [],
-          potassiumLevel: "low",
-          phosphorusLevel: "low",
-          sodiumLevel: "low",
-          proteinLevel: "moderate",
-          recommendation: "Previous analysis data - detailed information may be limited",
-          warnings: summary.warnings || [],
-          modifications: summary.tips?.join(". ") || "",
-        },
+          ...savedRenalDiet,
+          primaryConcerns: savedRenalDiet.primaryConcerns ?? [],
+        } as NutritionData["renalDiet"],
       };
       setNutritionData(historyData);
       setIsLoading(false);
@@ -351,6 +339,13 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
 
   const handleAddToLog = async () => {
     if (!nutritionData) return;
+    // Never write unknown values into the daily totals: a legacy or partial item has no minerals.
+    const { potassium, phosphorus, sodium } = nutritionData.minerals ?? {};
+    const { calories } = nutritionData;
+    if (![calories, potassium, phosphorus, sodium].every((v) => typeof v === "number" && Number.isFinite(v))) {
+      Alert.alert(t("common.error"), t("foodLog.incompleteNutrition"));
+      return;
+    }
 
     try {
       setAddingToLog(true);
@@ -391,31 +386,6 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   const retryAnalysis = () => {
     analyzeFood();
   };
-
-  const getSafetyStatus = () => {
-    if (!nutritionData) return { status: "safe", label: t("results.safe"), color: "#22C55E", bgColor: "#DCFCE7" };
-
-    const safety = String(
-      nutritionData.renalDiet.overallSafetyFlag ||
-        (nutritionData.renalDiet.suitableForKidneyDisease ? "safe" : "caution")
-    );
-
-    if (safety === "avoid" || safety === "high") {
-      return { status: "avoid", label: t("results.avoid"), color: "#EF4444", bgColor: "#FEE2E2" };
-    }
-    if (safety === "caution" || safety === "moderate") {
-      return { status: "caution", label: t("results.useCaution"), color: "#F59E0B", bgColor: "#FEF3C7" };
-    }
-    return { status: "safe", label: t("results.safe"), color: "#22C55E", bgColor: "#DCFCE7" };
-  };
-
-  const getLevelText = (level: string) => {
-    if (level === "high") return { text: t("results.high"), color: "#EF4444" };
-    if (level === "moderate") return { text: t("results.moderate"), color: "#F59E0B" };
-    return { text: t("results.low"), color: "#22C55E" };
-  };
-
-  const getPercentage = (value: number, limit: number) => Math.min((value / limit) * 100, 100);
 
   if (isLoading) {
     return (
@@ -460,10 +430,25 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
     );
   }
 
-  const safetyStatus = getSafetyStatus();
-  const potassiumPercentage = getPercentage(nutritionData.minerals.potassium, DAILY_LIMITS.potassium);
-  const phosphorusPercentage = getPercentage(nutritionData.minerals.phosphorus, DAILY_LIMITS.phosphorus);
-  const sodiumPercentage = getPercentage(nutritionData.minerals.sodium, DAILY_LIMITS.sodium);
+  const renalDiet = nutritionData.renalDiet;
+  const safetyStatus = overallSafety(renalDiet);
+  const safetyPresentation = SAFETY_PRESENTATION[safetyStatus];
+  const confidencePct = confidencePercent(nutritionData.confidence);
+  const potassiumPercentage = percentOfLimit(nutritionData.minerals?.potassium, CKD_DAILY_LIMITS.potassium);
+  const phosphorusPercentage = percentOfLimit(nutritionData.minerals?.phosphorus, CKD_DAILY_LIMITS.phosphorus);
+  const sodiumPercentage = percentOfLimit(nutritionData.minerals?.sodium, CKD_DAILY_LIMITS.sodium);
+  const acidLoadStatus = acidLoad(renalDiet);
+  const dialysisStatus = dialysisFriendly(renalDiet);
+  const dialysisKey = dialysisStatus === null ? "unknown" : dialysisStatus ? "yes" : "no";
+  const fluidPct = fluidContentPercent(renalDiet.kidneySpecificInfo?.fluidContent);
+  const primaryConcern = renalDiet.primaryConcerns?.[0];
+  const recommendationLead = renalDiet.recommendation?.split(".")[0];
+  const nutrientLevelRows = [
+    { key: "potassiumLevel", labelKey: "results.potassium" },
+    { key: "phosphorusLevel", labelKey: "results.phosphorus" },
+    { key: "sodiumLevel", labelKey: "results.sodium" },
+    { key: "proteinLevel", labelKey: "results.protein" },
+  ] as const;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -542,73 +527,37 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
           )}
         </View>
 
-        {/* Confidence Badge */}
-        {nutritionData.confidence !== undefined && nutritionData.confidence > 0 && (
+        {/* Confidence Badge: only when the model actually scored this result */}
+        {confidencePct !== null && (
           <View style={styles.confidenceSection}>
             <View style={styles.confidenceBadge}>
-              <Text style={styles.confidenceText}>
-                {Math.round((nutritionData.confidence || 0) * 100)}% {t("results.confident")}
-              </Text>
+              <Text style={styles.confidenceText}>{t("safety.confidence", { percent: confidencePct })}</Text>
             </View>
           </View>
         )}
 
+        <MedicalDisclaimer style={styles.disclaimerBanner} />
+
         {/* Renal Diet Assessment Card */}
         <View style={styles.section}>
-          <View style={[styles.renalCard, { backgroundColor: safetyStatus.bgColor }]}>
-            <View style={[styles.cautionBadge, { backgroundColor: `${safetyStatus.color}20` }]}>
-              <Ionicons
-                name={safetyStatus.status === "safe" ? "checkmark-circle" : "warning"}
-                size={16}
-                color={safetyStatus.color}
-              />
-              <Text style={[styles.cautionBadgeText, { color: safetyStatus.color }]}>{safetyStatus.label}</Text>
-            </View>
+          <View style={[styles.renalCard, { backgroundColor: safetyPresentation.bgColor }]}>
+            <SafetyBadge status={safetyStatus} variant="pill" size="sm" style={styles.cautionBadge} />
 
             <Text style={styles.renalLabel}>{t("results.renalDiet").toUpperCase()}</Text>
             <Text style={styles.renalTitle}>
-              {nutritionData.renalDiet.primaryConcerns && nutritionData.renalDiet.primaryConcerns.length > 0
-                ? nutritionData.renalDiet.primaryConcerns[0]
-                : safetyStatus.status === "safe"
-                  ? "Safe for Kidney Diet"
-                  : nutritionData.renalDiet.recommendation?.split(".")[0]}
+              {primaryConcern || recommendationLead || t(safetyPresentation.labelKey)}
             </Text>
-            <Text style={styles.renalDescription}>{nutritionData.renalDiet.recommendation}</Text>
+            {safetyStatus === "unknown" && <Text style={styles.renalDescription}>{t("safety.unknownHint")}</Text>}
+            {!!renalDiet.recommendation && <Text style={styles.renalDescription}>{renalDiet.recommendation}</Text>}
 
             {/* Nutrient Levels */}
             <View style={styles.levelTagsContainer}>
-              <View style={styles.levelTag}>
-                <Text style={styles.levelTagLabel}>{t("results.potassium")}: </Text>
-                <Text
-                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.potassiumLevel).color }]}
-                >
-                  {getLevelText(nutritionData.renalDiet.potassiumLevel).text}
-                </Text>
-              </View>
-              <View style={styles.levelTag}>
-                <Text style={styles.levelTagLabel}>{t("results.phosphorus")}: </Text>
-                <Text
-                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.phosphorusLevel).color }]}
-                >
-                  {getLevelText(nutritionData.renalDiet.phosphorusLevel).text}
-                </Text>
-              </View>
-              <View style={styles.levelTag}>
-                <Text style={styles.levelTagLabel}>{t("results.sodium")}: </Text>
-                <Text
-                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.sodiumLevel).color }]}
-                >
-                  {getLevelText(nutritionData.renalDiet.sodiumLevel).text}
-                </Text>
-              </View>
-              <View style={styles.levelTag}>
-                <Text style={styles.levelTagLabel}>{t("results.protein")}: </Text>
-                <Text
-                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.proteinLevel).color }]}
-                >
-                  {getLevelText(nutritionData.renalDiet.proteinLevel).text}
-                </Text>
-              </View>
+              {nutrientLevelRows.map(({ key, labelKey }) => (
+                <View key={key} style={styles.levelTag}>
+                  <Text style={styles.levelTagLabel}>{t(labelKey)}: </Text>
+                  <SafetyBadge kind="level" status={nutrientLevel(renalDiet, key)} variant="inline" size="sm" />
+                </View>
+              ))}
             </View>
 
             {/* Warnings */}
@@ -661,19 +610,19 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
               percentage={potassiumPercentage}
               value={nutritionData.minerals.potassium}
               label={t("results.potassium")}
-              color={potassiumPercentage > 60 ? "#F59E0B" : "#4CAF50"}
+              color={gaugeColor(potassiumPercentage)}
             />
             <CircularProgress
               percentage={phosphorusPercentage}
               value={nutritionData.minerals.phosphorus}
               label={t("results.phosphorus")}
-              color={phosphorusPercentage > 60 ? "#F59E0B" : "#4CAF50"}
+              color={gaugeColor(phosphorusPercentage)}
             />
             <CircularProgress
               percentage={sodiumPercentage}
               value={nutritionData.minerals.sodium}
               label={t("results.sodium")}
-              color={sodiumPercentage > 60 ? "#EAB308" : "#4CAF50"}
+              color={gaugeColor(sodiumPercentage)}
             />
           </View>
         </View>
@@ -730,54 +679,38 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
                 <Text style={styles.cardTitle}>{t("results.kidneySpecificInfo")}</Text>
               </View>
               <View style={styles.kidneyInfoGrid}>
-                <View style={[styles.kidneyInfoCard, styles.kidneyInfoBlue]}>
+                <View style={[styles.kidneyInfoCard, { backgroundColor: LEVEL_PRESENTATION[acidLoadStatus].bgColor }]}>
                   <Text style={styles.kidneyInfoLabel}>{t("results.acidLoad").toUpperCase()}</Text>
-                  <View style={styles.kidneyInfoValueRow}>
-                    <Text style={styles.kidneyInfoValue}>
-                      {nutritionData.renalDiet.kidneySpecificInfo.acidLoad || "Low"}
-                    </Text>
-                    <View
-                      style={[
-                        styles.alkalineBadge,
-                        {
-                          backgroundColor:
-                            nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#DBEAFE" : "#FEE2E2",
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.alkalineBadgeText,
-                          {
-                            color:
-                              nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#1D4ED8" : "#DC2626",
-                          },
-                        ]}
-                      >
-                        {nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "Alkaline" : "Acidic"}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.kidneyInfoSubtext}>PRAL Score</Text>
+                  <SafetyBadge
+                    kind="level"
+                    status={acidLoadStatus}
+                    variant="inline"
+                    label={t(ACID_LOAD_LABEL_KEYS[acidLoadStatus])}
+                  />
                 </View>
-                <View style={[styles.kidneyInfoCard, styles.kidneyInfoGreen]}>
+                <View
+                  style={[
+                    styles.kidneyInfoCard,
+                    {
+                      backgroundColor:
+                        SAFETY_PRESENTATION[dialysisStatus === null ? "unknown" : dialysisStatus ? "safe" : "caution"]
+                          .bgColor,
+                    },
+                  ]}
+                >
                   <Text style={styles.kidneyInfoLabel}>{t("results.dialysisFriendly").toUpperCase()}</Text>
-                  <View style={styles.kidneyInfoValueRow}>
-                    <Text style={styles.kidneyInfoValue}>
-                      {nutritionData.renalDiet.kidneySpecificInfo.isDialysisFriendly ? t("common.yes") : t("common.no")}
-                    </Text>
-                    {nutritionData.renalDiet.kidneySpecificInfo.isDialysisFriendly && (
-                      <Ionicons name="checkmark-circle" size={16} color="#22C55E" />
-                    )}
-                  </View>
-                  <Text style={styles.kidneyInfoSubtext}>With binders</Text>
+                  <SafetyBadge
+                    status={dialysisStatus === null ? "unknown" : dialysisStatus ? "safe" : "caution"}
+                    variant="inline"
+                    label={t(`safety.dialysis.${dialysisKey}`)}
+                  />
                 </View>
                 <View style={[styles.kidneyInfoCardFull, styles.kidneyInfoGray]}>
                   <View style={styles.fluidContentRow}>
                     <View>
                       <Text style={styles.kidneyInfoLabel}>{t("results.fluidContent").toUpperCase()}</Text>
                       <Text style={styles.kidneyInfoValueLarge}>
-                        ~{nutritionData.renalDiet.kidneySpecificInfo.fluidContent || 0}%
+                        {fluidPct === null ? t("safety.notAvailable") : `~${fluidPct}%`}
                       </Text>
                     </View>
                     <Ionicons name="water" size={32} color="#93C5FD" />
@@ -849,33 +782,24 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
               {nutritionData.renalDiet.additionalMinerals && (
                 <>
                   <View style={[styles.nutrientRow, styles.warningRow]}>
-                    <View style={styles.nutrientLabelRow}>
-                      <Text style={[styles.nutrientLabel, { color: "#92400E" }]}>{t("results.oxalates")}</Text>
-                      {nutritionData.renalDiet.additionalMinerals.oxalates > 50 && (
-                        <Ionicons name="warning" size={14} color="#F59E0B" />
-                      )}
-                    </View>
-                    <Text
-                      style={[
-                        styles.nutrientValue,
-                        { color: nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "#B45309" : "#22C55E" },
-                      ]}
-                    >
-                      {nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "High" : "Low"} (
-                      {nutritionData.renalDiet.additionalMinerals.oxalates}mg)
-                    </Text>
+                    <Text style={[styles.nutrientLabel, { color: "#92400E" }]}>{t("results.oxalates")}</Text>
+                    <SafetyBadge
+                      kind="level"
+                      status={thresholdLevel(nutritionData.renalDiet.additionalMinerals.oxalates, 50)}
+                      variant="inline"
+                      size="sm"
+                      label={thresholdLabel(t, nutritionData.renalDiet.additionalMinerals.oxalates, 50)}
+                    />
                   </View>
                   <View style={styles.nutrientRow}>
                     <Text style={styles.nutrientLabel}>{t("results.purines")}</Text>
-                    <Text
-                      style={[
-                        styles.nutrientValue,
-                        { color: nutritionData.renalDiet.additionalMinerals.purines > 100 ? "#EF4444" : "#22C55E" },
-                      ]}
-                    >
-                      {nutritionData.renalDiet.additionalMinerals.purines > 100 ? "High" : "Low"} (
-                      {nutritionData.renalDiet.additionalMinerals.purines}mg)
-                    </Text>
+                    <SafetyBadge
+                      kind="level"
+                      status={thresholdLevel(nutritionData.renalDiet.additionalMinerals.purines, 100)}
+                      variant="inline"
+                      size="sm"
+                      label={thresholdLabel(t, nutritionData.renalDiet.additionalMinerals.purines, 100)}
+                    />
                   </View>
                   <View style={styles.nutrientRow}>
                     <Text style={styles.nutrientLabel}>{t("results.chloride")}</Text>
@@ -969,11 +893,6 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
               </View>
             </View>
           </View>
-        </View>
-
-        {/* Disclaimer */}
-        <View style={styles.disclaimerSection}>
-          <Text style={styles.disclaimerText}>{t("results.disclaimer")}</Text>
         </View>
 
         <View style={{ height: 120 }} />
@@ -1211,18 +1130,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 16,
     right: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  cautionBadgeText: {
-    fontSize: 11,
-    fontWeight: "bold",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
   },
   renalLabel: {
     fontSize: 10,
@@ -1253,6 +1160,7 @@ const styles = StyleSheet.create({
   },
   levelTag: {
     flexDirection: "row",
+    alignItems: "center",
     backgroundColor: "rgba(255,255,255,0.6)",
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -1261,10 +1169,6 @@ const styles = StyleSheet.create({
   levelTagLabel: {
     fontSize: 12,
     color: "#374151",
-  },
-  levelTagValue: {
-    fontSize: 12,
-    fontWeight: "bold",
   },
   warningsContainer: {
     marginTop: 12,
@@ -1512,15 +1416,6 @@ const styles = StyleSheet.create({
     color: "#9CA3AF",
     marginTop: 2,
   },
-  alkalineBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 20,
-  },
-  alkalineBadgeText: {
-    fontSize: 10,
-    fontWeight: "bold",
-  },
   fluidContentRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1631,15 +1526,9 @@ const styles = StyleSheet.create({
   },
 
   // Disclaimer
-  disclaimerSection: {
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-  },
-  disclaimerText: {
-    fontSize: 12,
-    color: "#9CA3AF",
-    textAlign: "center",
-    lineHeight: 18,
+  disclaimerBanner: {
+    marginHorizontal: 16,
+    marginBottom: 16,
   },
 
   // Bottom Buttons

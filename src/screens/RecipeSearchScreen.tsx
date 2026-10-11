@@ -21,6 +21,8 @@ import { RecipeSearchResult } from "../types/nutrition";
 import { RecipeSearchScreenNavigationProp } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
+import { LEVEL_PRESENTATION, normalizeLevel } from "../utils/safety";
+import SafetyBadge from "../components/SafetyBadge";
 
 export default function RecipeSearchScreen() {
   const navigation = useNavigation<RecipeSearchScreenNavigationProp>();
@@ -151,17 +153,11 @@ export default function RecipeSearchScreen() {
     }
   };
 
-  const getNutrientLevel = (level: string) => {
-    switch (level) {
-      case "low":
-        return { color: "#22C55E", label: t("recipeSearch.low") };
-      case "medium":
-        return { color: "#F59E0B", label: t("recipeSearch.moderate") };
-      case "high":
-        return { color: "#EF4444", label: t("results.high") };
-      default:
-        return { color: "#6B7280", label: level };
-    }
+  // Levels come from the model as low | moderate | high (older responses said "medium").
+  // normalizeLevel maps anything else to "unknown" so a missing value is never shown as low.
+  const getNutrientLevel = (level: unknown) => {
+    const status = normalizeLevel(level);
+    return { status, color: LEVEL_PRESENTATION[status].color, label: t(LEVEL_PRESENTATION[status].labelKey) };
   };
 
   const handleGoBack = () => {
@@ -301,17 +297,17 @@ export default function RecipeSearchScreen() {
                       <View style={styles.nutrientGrid}>
                         <View style={styles.nutrientItem}>
                           <Text style={styles.nutrientLabel}>{t("results.potassium")}</Text>
-                          <Text style={[styles.nutrientValue, { color: potassium.color }]}>{potassium.label}</Text>
+                          <SafetyBadge kind="level" status={potassium.status} variant="inline" size="sm" />
                         </View>
                         <View style={styles.nutrientDivider} />
                         <View style={styles.nutrientItem}>
                           <Text style={styles.nutrientLabel}>{t("results.phosphorus")}</Text>
-                          <Text style={[styles.nutrientValue, { color: phosphorus.color }]}>{phosphorus.label}</Text>
+                          <SafetyBadge kind="level" status={phosphorus.status} variant="inline" size="sm" />
                         </View>
                         <View style={styles.nutrientDivider} />
                         <View style={styles.nutrientItem}>
                           <Text style={styles.nutrientLabel}>{t("results.sodium")}</Text>
-                          <Text style={[styles.nutrientValue, { color: sodium.color }]}>{sodium.label}</Text>
+                          <SafetyBadge kind="level" status={sodium.status} variant="inline" size="sm" />
                         </View>
                       </View>
                     </View>

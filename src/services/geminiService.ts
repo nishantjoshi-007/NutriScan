@@ -6,6 +6,7 @@ import { config } from "../config";
 import i18n from "../i18n/i18n";
 import foodLogService from "./foodLogService";
 import { logger } from "../utils/logger";
+import { CKD_DAILY_LIMITS, DailyLimits } from "../constants/ckdLimits";
 
 /**
  * Enhanced Gemini Service with Personalized Portion Recommendations
@@ -41,13 +42,8 @@ const GEMINI_API_URL = config.gemini.baseUrl;
 export class GeminiService {
   private static instance: GeminiService;
 
-  // Daily recommended limits for CKD patients (can be made configurable)
-  private readonly CKD_DAILY_LIMITS = {
-    calories: 2000, // kcal (can vary based on age, weight, activity)
-    potassium: 2000, // mg (2-3g typical for CKD stage 3-4)
-    phosphorus: 800, // mg (800-1000mg typical for CKD)
-    sodium: 2000, // mg (2g or less for CKD)
-  };
+  // Daily limits for CKD patients; seeded from the shared constant and overridable per patient via setDailyLimits()
+  private dailyLimits: DailyLimits = { ...CKD_DAILY_LIMITS };
 
   public static getInstance(): GeminiService {
     if (!GeminiService.instance) {
@@ -72,15 +68,15 @@ export class GeminiService {
       };
 
       const remaining = {
-        calories: Math.max(0, this.CKD_DAILY_LIMITS.calories - currentIntake.calories),
-        potassium: Math.max(0, this.CKD_DAILY_LIMITS.potassium - currentIntake.potassium),
-        phosphorus: Math.max(0, this.CKD_DAILY_LIMITS.phosphorus - currentIntake.phosphorus),
-        sodium: Math.max(0, this.CKD_DAILY_LIMITS.sodium - currentIntake.sodium),
+        calories: Math.max(0, this.dailyLimits.calories - currentIntake.calories),
+        potassium: Math.max(0, this.dailyLimits.potassium - currentIntake.potassium),
+        phosphorus: Math.max(0, this.dailyLimits.phosphorus - currentIntake.phosphorus),
+        sodium: Math.max(0, this.dailyLimits.sodium - currentIntake.sodium),
       };
 
       return {
         currentIntake,
-        recommendedLimits: this.CKD_DAILY_LIMITS,
+        recommendedLimits: this.dailyLimits,
         remaining,
       };
     } catch (error) {
@@ -88,8 +84,8 @@ export class GeminiService {
       // Return default context if unable to get food log data
       return {
         currentIntake: { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 },
-        recommendedLimits: this.CKD_DAILY_LIMITS,
-        remaining: this.CKD_DAILY_LIMITS,
+        recommendedLimits: this.dailyLimits,
+        remaining: this.dailyLimits,
       };
     }
   }
@@ -581,16 +577,16 @@ Respond in this exact JSON format:
   /**
    * Update daily limits for CKD recommendations (optional customization)
    */
-  public setDailyLimits(limits: Partial<typeof this.CKD_DAILY_LIMITS>): void {
-    Object.assign(this.CKD_DAILY_LIMITS, limits);
-    logger.debug("Updated daily limits:", this.CKD_DAILY_LIMITS);
+  public setDailyLimits(limits: Partial<DailyLimits>): void {
+    this.dailyLimits = { ...this.dailyLimits, ...limits };
+    logger.debug("Updated daily limits:", this.dailyLimits);
   }
 
   /**
    * Get current daily limits
    */
-  public getDailyLimits() {
-    return { ...this.CKD_DAILY_LIMITS };
+  public getDailyLimits(): DailyLimits {
+    return { ...this.dailyLimits };
   }
 
   /**

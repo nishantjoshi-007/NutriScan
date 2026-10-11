@@ -21,6 +21,8 @@ import SearchHistoryModal from "../components/SearchHistoryModal";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SAFETY_PRESENTATION, SafetyStatus, overallSafety } from "../utils/safety";
+import SafetyBadge from "../components/SafetyBadge";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const CARD_WIDTH = 140;
@@ -153,7 +155,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     navigation.navigate("Results", {
       calories: selectedItem.calories,
       weight: selectedItem.weight,
-      confidence: selectedItem.confidence || 0,
+      confidence: selectedItem.confidence,
       summary: selectedItem.summary,
       imageUri: selectedItem.imageUri,
       searchText: selectedItem.searchText,
@@ -162,19 +164,15 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     });
   };
 
-  const getSafetyStatus = (item: SearchHistoryItem) => {
-    if (!item.nutritionData?.renalDiet) {
-      return { status: "safe", label: t("home.safeToEat"), color: "#22C55E" };
+  // Missing renalDiet is "unknown" (grey, "Not assessed"), never "safe".
+  const getSafetyStatus = (item: SearchHistoryItem): { status: SafetyStatus; label: string; color: string } => {
+    const status = overallSafety(item.nutritionData?.renalDiet);
+    const color = SAFETY_PRESENTATION[status].color;
+    if (status === "avoid") {
+      const concern = item.nutritionData?.renalDiet?.primaryConcerns?.[0];
+      return { status, label: concern || t("safety.avoid"), color };
     }
-    const safety = item.nutritionData.renalDiet.overallSafetyFlag?.toLowerCase();
-    if (safety === "avoid" || safety === "high") {
-      const concern = item.nutritionData.renalDiet.primaryConcerns?.[0] || t("home.highRisk");
-      return { status: "avoid", label: concern, color: "#EF4444" };
-    }
-    if (safety === "caution" || safety === "moderate") {
-      return { status: "caution", label: t("home.limitPortion"), color: "#F59E0B" };
-    }
-    return { status: "safe", label: t("home.safeToEat"), color: "#22C55E" };
+    return { status, label: t(SAFETY_PRESENTATION[status].labelKey), color };
   };
 
   const renderRecentScanCard = (item: SearchHistoryItem, index: number) => {
@@ -191,7 +189,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         activeOpacity={0.8}
       >
         <View style={styles.recentImageContainer}>
-          <View style={[styles.safetyDot, { backgroundColor: safety.color }]} />
           {imageSource ? (
             <Image source={{ uri: imageSource }} style={styles.recentImage} />
           ) : isGenerating ? (
@@ -207,7 +204,12 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         <Text style={styles.recentFoodName} numberOfLines={1}>
           {item.foodName}
         </Text>
-        <Text style={[styles.recentSafetyLabel, { color: safety.color }]}>{safety.label}</Text>
+        <View style={styles.recentSafetyRow}>
+          <SafetyBadge status={safety.status} variant="dot" size="sm" label={safety.label} />
+          <Text style={[styles.recentSafetyLabel, { color: safety.color }]} numberOfLines={1}>
+            {safety.label}
+          </Text>
+        </View>
       </TouchableOpacity>
     );
   };
@@ -678,17 +680,6 @@ const styles = StyleSheet.create({
     position: "relative",
     marginBottom: 10,
   },
-  safetyDot: {
-    position: "absolute",
-    top: 8,
-    right: 8,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    zIndex: 1,
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-  },
   recentImage: {
     width: "100%",
     height: 90,
@@ -705,9 +696,15 @@ const styles = StyleSheet.create({
     color: "#111811",
     marginBottom: 4,
   },
+  recentSafetyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
   recentSafetyLabel: {
     fontSize: 12,
     fontWeight: "500",
+    flexShrink: 1,
   },
 
   // Empty State

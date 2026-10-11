@@ -387,7 +387,8 @@
     "noMealLogged": "No {{meal}} logged yet",
     "scanYourMeal": "Scan your meal",
     "addedSuccess": "{{food}} added to your log!",
-    "deleteFromLog": "Delete \"{{food}}\" from your log?"
+    "deleteFromLog": "Delete \"{{food}}\" from your log?",
+    "incompleteNutrition": "This item has no nutrient values to log. Analyse it again first."
   },
   "reminders": {
     "title": "Reminders",
@@ -465,5 +466,34 @@
   "searchHistory": {
     "historyLoadError": "History Load Error",
     "failedToLoadHistory": "Failed to load search history. Please try again later."
+  },
+  "safety": {
+    "safe": "Safe",
+    "caution": "Use with caution",
+    "avoid": "Avoid",
+    "unknown": "Not assessed",
+    "unknownHint": "The analysis did not return this. Do not assume it is safe.",
+    "notAvailable": "Not available",
+    "scoreUnknown": "Score not available",
+    "level": {
+      "low": "Low",
+      "moderate": "Moderate",
+      "high": "High",
+      "unknown": "Not assessed"
+    },
+    "acidLoad": {
+      "low": "Low (alkaline)",
+      "moderate": "Moderate",
+      "high": "High (acidic)",
+      "unknown": "Not assessed"
+    },
+    "dialysis": {
+      "yes": "Dialysis friendly",
+      "no": "Not dialysis friendly",
+      "unknown": "Dialysis suitability not assessed"
+    },
+    "confidence": "{{percent}}% confidence",
+    "disclaimerTitle": "Not medical advice",
+    "disclaimerBody": "NutriScan estimates nutrition with AI and the values can be wrong. Check portions and limits with your nephrologist or renal dietitian before changing your diet."
   }
 }
