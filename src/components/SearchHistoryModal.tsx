@@ -13,6 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { SearchHistoryItem } from "../types/searchHistory";
 import searchHistoryService from "../services/searchHistoryService";
+import { logger } from "../utils/logger";
 
 interface SearchHistoryModalProps {
   visible: boolean;
@@ -47,8 +48,10 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
       setFilteredHistoryItems(history.slice(0, initialItems));
       setSearchQuery("");
     } catch (error) {
-      console.error("Failed to load history:", error);
-      Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [{ text: t("common.ok") }]);
+      logger.error("Failed to load history:", error);
+      Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [
+        { text: t("common.ok") },
+      ]);
     }
   };
 

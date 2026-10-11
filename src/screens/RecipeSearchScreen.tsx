@@ -20,6 +20,7 @@ import GeminiService from "../services/geminiService";
 import { RecipeSearchResult } from "../types/nutrition";
 import { RecipeSearchScreenNavigationProp } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
+import { logger } from "../utils/logger";
 
 export default function RecipeSearchScreen() {
   const navigation = useNavigation<RecipeSearchScreenNavigationProp>();
@@ -47,7 +48,7 @@ export default function RecipeSearchScreen() {
               setRecipeImages((prev) => new Map(prev).set(recipe.name, imageUri));
             }
           } catch (error) {
-            console.log("Failed to generate image for recipe:", recipe.name);
+            logger.debug("Failed to generate image for recipe:", recipe.name);
           } finally {
             setLoadingImages((prev) => {
               const newSet = new Set(prev);
@@ -97,7 +98,7 @@ export default function RecipeSearchScreen() {
       const results = await GeminiService.searchRenalFriendlyRecipes(searchTerm.trim());
       setRecipes(results);
     } catch (error) {
-      console.error("Error searching recipes:", error);
+      logger.error("Error searching recipes:", error);
       Alert.alert(t("recipeSearch.searchFailed"), t("recipeSearch.tryAgain"));
     } finally {
       setIsSearching(false);
@@ -248,7 +249,11 @@ export default function RecipeSearchScreen() {
                     {/* Recipe Image */}
                     <View style={styles.imageContainer}>
                       {getRecipeImage(recipe) ? (
-                        <Image source={{ uri: getRecipeImage(recipe)! }} style={styles.recipeImage} resizeMode="cover" />
+                        <Image
+                          source={{ uri: getRecipeImage(recipe)! }}
+                          style={styles.recipeImage}
+                          resizeMode="cover"
+                        />
                       ) : isImageLoading(recipe) ? (
                         <View style={[styles.recipeImage, styles.imagePlaceholder]}>
                           <ActivityIndicator size="large" color="#4CAF50" />
@@ -286,7 +291,9 @@ export default function RecipeSearchScreen() {
                         </View>
                         <View style={styles.servingsContainer}>
                           <Ionicons name="people-outline" size={14} color="#6B7280" />
-                          <Text style={styles.servingsText}>{recipe.servings} {t("recipeSearch.servings")}</Text>
+                          <Text style={styles.servingsText}>
+                            {recipe.servings} {t("recipeSearch.servings")}
+                          </Text>
                         </View>
                       </View>
 
@@ -318,9 +325,7 @@ export default function RecipeSearchScreen() {
                 <Ionicons name="restaurant-outline" size={48} color="#9CA3AF" />
               </View>
               <Text style={styles.emptyTitle}>{t("recipeSearch.discoverTitle")}</Text>
-              <Text style={styles.emptySubtitle}>
-                {t("recipeSearch.discoverSubtitle")}
-              </Text>
+              <Text style={styles.emptySubtitle}>{t("recipeSearch.discoverSubtitle")}</Text>
 
               {/* Tips Card */}
               <View style={styles.tipsCard}>

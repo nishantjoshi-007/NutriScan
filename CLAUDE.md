@@ -1,0 +1,197 @@
+# NutriScan
+
+Expo / React Native app for people with chronic kidney disease (CKD). Scans or
+describes food, asks Gemini for nutrition plus a renal-diet assessment, keeps a
+daily food log and health reminders. English and Gujarati. Private app for family:
+no backend, no auth, everything in AsyncStorage on the device.
+
+**It is a health app.** Wrong output can hurt someone. See "Medical safety rules".
+
+## Expo has changed — do not trust your training data
+
+Expo ships breaking changes every SDK release. Before touching any Expo, EAS or
+React Native API:
+
+1. Read the `expo` major version in `package.json` (currently **53**; an upgrade to 57 is planned).
+2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
+3. Otherwise fetch `https://docs.expo.dev/llms.txt` and follow its links. Never answer from memory.
+
+## Commands
+
+```bash
+npm install                     # Node 24, npm (no bun/yarn/pnpm lockfiles)
+npx expo start                  # dev server; press a / i for emulator, or scan with Expo Go
+npx expo install <pkg>          # ALWAYS use instead of npm add — resolves SDK-compatible versions
+npx expo install --fix          # fix incompatible package versions
+npm run typecheck               # tsc --noEmit (strict, must stay clean)
+npm run lint                    # expo lint (eslint-config-expo flat + prettier); lint:fix to auto-fix
+npm run format                  # prettier --write . ; format:check in CI
+npm test                        # jest (jest-expo preset, AsyncStorage mocked in jest.setup.js)
+npm run check                   # typecheck + lint + test, what CI runs
+npx expo-doctor                 # dependency / config diagnostics
+npx eas-cli build --profile development   # dev client build (eas.json profiles: development, preview, production)
+```
+
+Run `npm run check` before declaring any task done. Lint currently has ~35 warnings
+(unused vars, exhaustive-deps, import/no-named-as-default) that Phases 5–6 remove; do
+not add new ones. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
+
+## Stack facts that matter
+
+- Expo SDK 53, React Native 0.79, React 19, **New Architecture enabled**, TypeScript strict.
+- **Managed / CNG**: there are no `ios/` or `android/` folders. Never create or edit them;
+  configure native behaviour in `app.json` and config plugins.
+- **Navigation is `@react-navigation/stack`, not Expo Router.** Screens are registered in
+  `App.tsx`; params are typed in `src/types/navigation.ts`. Do not migrate to Expo Router
+  unless the plan says so.
+- UI: `@ui-kitten/components` with `src/theme/greenTheme.ts`, but only WeightInputScreen
+  really uses it; the rest is plain `StyleSheet` with inline hex colours. A token file and
+  shared components are planned (Phase 6). Do not add a third styling approach.
+- AI: Google Gemini via raw `axios` POST (`gemini-flash-lite-latest`) and Imagen 4 Fast for
+  food images. No SDK, no response validation yet (zod planned, Phase 4).
+- i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
+  each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
+- Native modules in use: expo-camera, expo-image-picker, expo-file-system, expo-notifications,
+  @react-native-community/datetimepicker. Anything new with native code needs a dev build
+  (`eas build --profile development`), Expo Go will not load it.
+- EAS project is linked (`extra.eas.projectId` in `app.json`). Android builds are APK,
+  internal distribution.
+
+## Architecture
+
+```
+App.tsx                     # providers (SafeArea, UI Kitten, NavigationContainer) + stack
+index.ts                    # registerRootComponent
+src/
+  screens/                  # one file per route (Home, Camera, WeightInput, TextSearch,
+                            #   Results, RecipeSearch, RecipeDetails, FoodLog, Reminders)
+  components/               # AddFoodModal, AddReminderModal, SearchHistoryModal, LanguageSwitcher
+  services/                 # singletons, default-exported instances
+    geminiService.ts        #   all prompts + Gemini calls (food, text, weight, recipes)
+    imageGenerationService.ts #  Imagen calls, disk cache + serial queue
+    searchHistoryService.ts #   AsyncStorage, last 50 analyses
+    foodLogService.ts       #   AsyncStorage, daily entries + totals
+    reminderService.ts      #   AsyncStorage + expo-notifications scheduling
+    volumeEstimationService.ts # thin wrapper over geminiService.estimateWeightFromImage
+  types/                    # nutrition.ts is the core shape; navigation.ts the param list
+  i18n/                     # i18n.ts + locales/
+  theme/greenTheme.ts       # UI Kitten theme overrides
+  config/index.ts           # API URLs, model names, limits, a colour set (one of several)
+  constants/images.ts       # legacy, returns null everywhere
+assets/                     # icon, adaptive-icon, splash
+```
+
+**Data flow.** Camera → WeightInput (Gemini weight estimate or manual) → Results.
+TextSearch → Results. Results calls `analyzeFood` / `analyzeFoodFromText`, saves to
+search history, optionally adds to the food log. RecipeSearch → RecipeDetails → Results
+(per-serving nutrition). Every analysis prompt is prefixed with today's food-log totals so
+Gemini can suggest a portion within the remaining daily K / P / Na allowance.
+
+**AsyncStorage keys** (treat as a schema; changing shape needs a migration):
+`@NutriScan:SearchHistory`, `@NutriScan:FoodLog`, `@nutriscan_reminders`,
+`@NutriScan:GeneratedImageCache`, `user-language`. Search history already carries a
+legacy-format migration branch in `getSearchHistory`.
+
+## Environment
+
+- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev. Being `EXPO_PUBLIC_`, it is
+  embedded in the JS bundle and extractable from the APK; a proxy is under consideration
+  (plan Phase 4).
+- EAS builds read it from EAS environment variables: each `eas.json` profile sets
+  `environment` (development / preview / production). **One key is shared by all three**
+  (private app, no per-env keys). Set it once:
+  `eas env:create --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`.
+  Never put the key in `eas.json`.
+- `.github/workflows/check.yml` runs typecheck, lint, format:check and tests on push / PR.
+
+## Medical safety rules
+
+These override convenience. They came out of the 2026-10 audit and are being enforced
+through `plan.md` Phase 3 and 4.
+
+- **Never default to "safe".** If `renalDiet`, a level, a score or a confidence is missing
+  or fails validation, show an explicit _unknown_ state (grey, neutral copy). Do not fall
+  back to `"safe"`, `"low"`, a score of 8, or confidence 1.
+- Safety is never colour-only: pair every coloured dot or level with text or an icon.
+- Potassium, phosphorus and sodium are the headline nutrients; keep them prominent.
+- Units are explicit in UI and prompts: mg for minerals, kcal for energy, g for macros;
+  vitamins per-field (mg / mcg / IU) once pinned in Phase 4. Never mix.
+- Dates for the food log are the **device's local day**, never `toISOString()` (UTC).
+  Use the shared local-date helper once it exists; do not add new `toISOString().split`.
+- Model output is untrusted input: parse through the zod schemas (once added) and treat
+  parse failure as _unknown_, not as a crash and not as a default.
+- Daily CKD limits live in one place (being consolidated); never hardcode 2000 / 800 again.
+
+## Conventions
+
+- Every user-facing string goes through `t("namespace.key")`; add the key to **both**
+  `en.json` and `gu.json` in the same change. Namespaces: `common`, `home`, `camera`,
+  `weightInput`, `textSearch`, `results`, `recipeSearch`, `recipeDetails`, `foodLog`,
+  `addFoodModal`, `reminders`, `searchHistory`, `language`, `ai`.
+- Services never call `Alert.alert`; they throw, screens decide what to show (existing
+  violations are being removed).
+- Prefer editing an existing screen's shared component over adding another inline copy of
+  the header / footer CTA / nutrient row; if no shared component exists yet, create it in
+  `src/components/` and use it from at least two places.
+- Use `useSafeAreaInsets()` for top and bottom spacing (Android edge-to-edge is on);
+  do not hardcode status-bar or nav-bar paddings.
+- Prompts live only in `geminiService.ts`; the JSON shape they ask for must match
+  `src/types/nutrition.ts` exactly (and the zod schema once it exists).
+- Keep `package.json` `version` and `app.json` `expo.version` in sync.
+- No `console.*` in app code (ESLint `no-console` is an error). Use `logger` from
+  `src/utils/logger`: `debug`/`info` are dev-only no-ops, `warn`/`error` always log.
+  Never log keys, base64 image payloads or full model responses.
+
+## Claude Code workflow
+
+### Start of every session
+
+1. Read `plan.md`: find the first phase with unticked tasks; that is the current work.
+2. Read `decisions.md`: do not reopen a decision marked **final**; respect **provisional**
+   ones until their gate; do not write code inside a **DECISION GATE** phase until its
+   decision entry exists.
+3. Tick tasks in `plan.md` as they land; add a `D-xxx` entry to `decisions.md` for every
+   non-trivial choice (options, pros / cons, choice, why), whether Nishant or Claude made it.
+
+### Skills to load, by task
+
+| Task                                                       | Load first                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| Anything touching Expo / EAS / expo-* packages             | `expo-overview` (it routes to the leaf skill)               |
+| SDK upgrade (plan Phase 2)                                 | `expo-upgrade` — it says go 53 → 57 directly, not step-wise |
+| Screens, native controls, sheets, pickers                  | `expo-native-ui`, then `expo-ui` for component choice       |
+| Any UI, palette, tokens, redesign, copy, icon              | `brand-ui-playbook` (overrides other design skills)         |
+| Motion, gestures, press feedback                           | `expo-animation`                                            |
+| Jank, re-renders, startup, bundle size                     | `react-native-best-practices`                               |
+| Builds, TestFlight, Play tracks, store metadata (Phase 12) | `eas-app-stores`; `eas-update` for OTA                      |
+| Dev client builds                                          | `expo-dev-client`                                           |
+| Third-party integration pattern                            | `expo-examples`                                             |
+| Before the push (Phase 10)                                 | `/security-review` on the whole branch                      |
+| Hard bug or regression                                     | `diagnosing-bugs`                                           |
+
+The Expo MCP server (`mcp__expo__*`) is available for versioned docs search, EAS build
+status and logs; prefer `search_documentation` / `read_documentation` over memory.
+
+### Verification bar before "done"
+
+- `npm run check` green (typecheck + lint + tests); no new lint warnings.
+- For screen, camera, notification or storage changes: run on a device or emulator and
+  say what was exercised. Do not report "done" from a type-check alone.
+- Both locale files updated together; no new hardcoded English in screens.
+- No new `"safe"` / `"low"` / score / confidence fallbacks (see Medical safety rules).
+
+### Communication
+
+- Lead with the outcome; cite code as `path:line`.
+- Finish a phase with a short recap of what changed, what was verified, and what is next,
+  then stop and wait; do not start the next phase unasked.
+
+### Working rules
+
+- Do not guess file contents or APIs; read the file, fetch the versioned doc.
+- Verify before finishing: `npx tsc --noEmit` clean, app runs on a device or emulator
+  for anything touching screens, camera, notifications or storage.
+- Commits are authored by the owner alone: no AI attribution, no `Co-Authored-By`.
+- Never push, open a PR, run `eas submit`, or change store/EAS config without an
+  explicit OK in the current conversation.
+- Ask before anything destructive to stored data (clearing AsyncStorage keys, cache dirs).

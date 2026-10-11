@@ -16,6 +16,7 @@ import { useNavigation } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { TextSearchScreenNavigationProp } from "../types/navigation";
+import { logger } from "../utils/logger";
 
 const QUICK_SUGGESTIONS = [
   { name: "Apple", icon: "nutrition" },
@@ -91,7 +92,7 @@ export default function TextSearchScreen() {
         nutritionData: null, // Will be calculated in ResultsScreen
       });
     } catch (error) {
-      console.error("Error proceeding to analysis:", error);
+      logger.error("Error proceeding to analysis:", error);
       Alert.alert(t("textSearch.error"), t("textSearch.analysisError"));
     } finally {
       setIsProcessing(false);

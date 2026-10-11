@@ -1,9 +1,11 @@
 # NutriScan - AI-Powered Kidney Health Nutrition App
 
 ## App Overview
+
 NutriScan is a mobile health and nutrition tracking application specifically designed for people with Chronic Kidney Disease (CKD). It uses AI to analyze food and provide kidney-specific nutritional guidance.
 
 ## Target Users
+
 - People with Chronic Kidney Disease (all stages)
 - Dialysis patients
 - People monitoring kidney health
@@ -14,6 +16,7 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ## Color Palette
 
 ### Primary Colors
+
 - **Primary Green:** #4CAF50
 - **Primary Light:** #81C784
 - **Primary Dark:** #388E3C
@@ -21,12 +24,14 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 - **Primary Lightest:** #E8F5E8
 
 ### Secondary/Accent Colors
+
 - **Info Blue:** #2196F3
 - **Warning Orange:** #FFC107
 - **Danger Red:** #F44336
 - **Success Green:** #4CAF50
 
 ### Nutrient Indicator Colors
+
 - **Potassium:** #FF6B6B (red-coral)
 - **Phosphorus:** #4ECDC4 (teal)
 - **Sodium:** #FFA726 (orange)
@@ -37,6 +42,7 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 - **Sugar:** #FFEAA7 (soft yellow)
 
 ### Neutral Colors
+
 - **Text Primary:** #2E3A59
 - **Text Secondary:** #8F9BB3
 - **Background:** #F7F9FC
@@ -48,9 +54,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ## Core Features & Functions
 
 ### 1. Home Dashboard
+
 **Purpose:** Central hub for all app activities
 
 **Elements needed:**
+
 - Welcome message with user greeting
 - Activity statistics display showing:
   - Total food scans (all time)
@@ -69,9 +77,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 2. Camera Food Scanning
+
 **Purpose:** Capture and analyze food photos using AI
 
 **Elements needed:**
+
 - Full camera viewfinder
 - Capture button
 - Camera flip toggle (front/back)
@@ -83,9 +93,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 3. Weight Input
+
 **Purpose:** Enter or auto-estimate food weight before analysis
 
 **Elements needed:**
+
 - Auto-estimate toggle switch
 - AI weight estimation display with:
   - Estimated weight value
@@ -98,9 +110,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 4. Nutrition Results Display
+
 **Purpose:** Show comprehensive nutritional analysis with kidney-specific guidance
 
 **Elements needed:**
+
 - Food image or text query display
 - Food name and weight
 - Calorie highlight (prominent display)
@@ -137,9 +151,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 5. Text-Based Food Search
+
 **Purpose:** Analyze food by typing description instead of photo
 
 **Elements needed:**
+
 - Multiline text input for food description
 - Quick food suggestion buttons: Apple, Banana, Rice, Broccoli, Chicken, Dal, Roti, Paneer
 - Weight input field (defaults to 100g)
@@ -150,9 +166,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 6. Recipe Search
+
 **Purpose:** Find kidney-friendly recipes
 
 **Elements needed:**
+
 - Search input field
 - Quick recipe suggestion buttons: "Gujarati kidney friendly", "Low sodium Indian", "Low potassium snacks", "Dialysis friendly meals"
 - Search results list with recipe cards showing:
@@ -169,9 +187,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 7. Recipe Details
+
 **Purpose:** Show complete recipe with kidney-safe guidance
 
 **Elements needed:**
+
 - Recipe name and description
 - Meta information: servings, cooking time, difficulty level
 - Renal safety status indicator
@@ -189,9 +209,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 8. Food Log / Daily Tracking
+
 **Purpose:** Track daily food intake with kidney nutrient totals
 
 **Elements needed:**
+
 - Date selector/navigator
 - Daily totals summary showing:
   - Total calories
@@ -214,9 +236,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 9. Add Food to Log
+
 **Purpose:** Log food consumption
 
 **Elements needed:**
+
 - Date picker (default today, can select past dates)
 - Food selection:
   - Option 1: Choose from search history list
@@ -228,9 +252,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 10. Health Reminders
+
 **Purpose:** Set medication, appointment, and health reminders
 
 **Elements needed:**
+
 - Reminders list grouped by date sections:
   - Today
   - Upcoming
@@ -248,6 +274,7 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 - Empty state when no reminders
 
 **Reminder Categories (each with unique icon and color):**
+
 - Medicine (pill icon, blue)
 - Doctor Visit (stethoscope icon, purple)
 - Lab Test (test tube icon, orange)
@@ -259,9 +286,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 11. Add/Edit Reminder Modal
+
 **Purpose:** Create or modify reminders
 
 **Elements needed:**
+
 - Title input field
 - Category picker showing all 7 categories with icons and colors
 - Date picker (native platform UI)
@@ -281,9 +310,11 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ### 12. Search History
+
 **Purpose:** Access and manage previous food analyses
 
 **Elements needed:**
+
 - Searchable/filterable list
 - History items showing:
   - Food name
@@ -299,7 +330,9 @@ NutriScan is a mobile health and nutrition tracking application specifically des
 ---
 
 ## Language Support
+
 The app supports two languages:
+
 - English (default)
 - Gujarati (Indian regional language)
 

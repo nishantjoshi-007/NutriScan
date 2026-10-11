@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SearchHistoryItem } from "../types/searchHistory";
 import { Alert } from "react-native";
+import { logger } from "../utils/logger";
 
 const SEARCH_HISTORY_KEY = "@NutriScan:SearchHistory";
 
@@ -36,15 +37,11 @@ class SearchHistoryService {
       const limitedHistory = updatedHistory.slice(0, 50);
 
       await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(limitedHistory));
-      console.log("Search saved to history:", newItem.foodName);
+      logger.debug("Search saved to history:", newItem.foodName);
       return newId;
     } catch (error) {
-      console.error("Failed to save search to history:", error);
-      Alert.alert(
-        "Save Error",
-        "Failed to save search to history. Please try again.",
-        [{ text: "OK" }]
-      );
+      logger.error("Failed to save search to history:", error);
+      Alert.alert("Save Error", "Failed to save search to history. Please try again.", [{ text: "OK" }]);
       return null;
     }
   }
@@ -110,12 +107,8 @@ class SearchHistoryService {
       // Sort by timestamp (most recent first)
       return migratedHistory.sort((a, b) => b.timestamp - a.timestamp);
     } catch (error) {
-      console.error("Failed to load search history:", error);
-      Alert.alert(
-        "History Load Error",
-        "Failed to load search history. Please try again later.",
-        [{ text: "OK" }]
-      );
+      logger.error("Failed to load search history:", error);
+      Alert.alert("History Load Error", "Failed to load search history. Please try again later.", [{ text: "OK" }]);
       return [];
     }
   }
@@ -129,14 +122,10 @@ class SearchHistoryService {
       const updatedHistory = history.filter((item) => item.id !== id);
 
       await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
-      console.log("Search item deleted from history:", id);
+      logger.debug("Search item deleted from history:", id);
     } catch (error) {
-      console.error("Failed to delete search item:", error);
-      Alert.alert(
-        "Delete Error",
-        "Failed to delete search item. Please try again.",
-        [{ text: "OK" }]
-      );
+      logger.error("Failed to delete search item:", error);
+      Alert.alert("Delete Error", "Failed to delete search item. Please try again.", [{ text: "OK" }]);
     }
   }
 
@@ -148,12 +137,8 @@ class SearchHistoryService {
       await AsyncStorage.removeItem(SEARCH_HISTORY_KEY);
       Alert.alert("All search history cleared");
     } catch (error) {
-      console.error("Failed to clear search history:", error);
-      Alert.alert(
-        "Clear History Error",
-        "Failed to clear search history. Please try again.",
-        [{ text: "OK" }]
-      );
+      logger.error("Failed to clear search history:", error);
+      Alert.alert("Clear History Error", "Failed to clear search history. Please try again.", [{ text: "OK" }]);
     }
   }
 
@@ -176,12 +161,8 @@ class SearchHistoryService {
         thisMonth,
       };
     } catch (error) {
-      console.error("Failed to get search stats:", error);
-      Alert.alert(
-        "Stats Error",
-        "Failed to get search stats. Please try again.",
-        [{ text: "OK" }]
-      );
+      logger.error("Failed to get search stats:", error);
+      Alert.alert("Stats Error", "Failed to get search stats. Please try again.", [{ text: "OK" }]);
       return { totalSearches: 0, thisWeek: 0, thisMonth: 0 };
     }
   }
@@ -208,7 +189,7 @@ class SearchHistoryService {
 
       await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
     } catch (error) {
-      console.error("Failed to update generated image URL:", error);
+      logger.error("Failed to update generated image URL:", error);
     }
   }
 
@@ -217,16 +198,18 @@ class SearchHistoryService {
    * e.g., "Apple 100g" and "apple 150 grams" both become "apple"
    */
   private normalizeFoodNameForComparison(foodName: string): string {
-    return foodName
-      .toLowerCase()
-      .trim()
-      // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
-      .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
-      // Remove numbers
-      .replace(/\d+/g, "")
-      // Remove extra whitespace
-      .replace(/\s+/g, " ")
-      .trim();
+    return (
+      foodName
+        .toLowerCase()
+        .trim()
+        // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
+        .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
+        // Remove numbers
+        .replace(/\d+/g, "")
+        // Remove extra whitespace
+        .replace(/\s+/g, " ")
+        .trim()
+    );
   }
 
   /**
@@ -247,7 +230,7 @@ class SearchHistoryService {
       }
       return null;
     } catch (error) {
-      console.error("Failed to find generated image for food:", error);
+      logger.error("Failed to find generated image for food:", error);
       return null;
     }
   }
@@ -275,7 +258,7 @@ class SearchHistoryService {
         await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
       }
     } catch (error) {
-      console.error("Failed to update images for same food:", error);
+      logger.error("Failed to update images for same food:", error);
     }
   }
 

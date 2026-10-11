@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { FoodLogEntry, DailyFoodLog } from "../types/foodLog";
 import { SearchHistoryItem } from "../types/searchHistory";
 import searchHistoryService from "./searchHistoryService";
+import { logger } from "../utils/logger";
 
 const FOOD_LOG_KEY = "@NutriScan:FoodLog";
 
@@ -29,9 +30,9 @@ class FoodLogService {
 
       existingLog.push(newEntry);
       await AsyncStorage.setItem(FOOD_LOG_KEY, JSON.stringify(existingLog));
-      console.log("Food entry added to log:", newEntry.foodName);
+      logger.debug("Food entry added to log:", newEntry.foodName);
     } catch (error) {
-      console.error("Failed to add food entry:", error);
+      logger.error("Failed to add food entry:", error);
       throw error;
     }
   }
@@ -47,7 +48,7 @@ class FoodLogService {
       }
       return JSON.parse(logJson);
     } catch (error) {
-      console.error("Failed to load food log:", error);
+      logger.error("Failed to load food log:", error);
       return [];
     }
   }
@@ -77,7 +78,7 @@ class FoodLogService {
         totalNutrients,
       };
     } catch (error) {
-      console.error("Failed to get food log for date:", error);
+      logger.error("Failed to get food log for date:", error);
       return {
         date,
         entries: [],
@@ -94,13 +95,16 @@ class FoodLogService {
       const allEntries = await this.getAllFoodLog();
 
       // Group entries by date
-      const groupedByDate = allEntries.reduce((acc, entry) => {
-        if (!acc[entry.date]) {
-          acc[entry.date] = [];
-        }
-        acc[entry.date].push(entry);
-        return acc;
-      }, {} as Record<string, FoodLogEntry[]>);
+      const groupedByDate = allEntries.reduce(
+        (acc, entry) => {
+          if (!acc[entry.date]) {
+            acc[entry.date] = [];
+          }
+          acc[entry.date].push(entry);
+          return acc;
+        },
+        {} as Record<string, FoodLogEntry[]>
+      );
 
       // Convert to DailyFoodLog array
       const dailyLogs: DailyFoodLog[] = Object.keys(groupedByDate)
@@ -127,7 +131,7 @@ class FoodLogService {
 
       return dailyLogs;
     } catch (error) {
-      console.error("Failed to get daily food logs:", error);
+      logger.error("Failed to get daily food logs:", error);
       return [];
     }
   }
@@ -140,9 +144,9 @@ class FoodLogService {
       const allEntries = await this.getAllFoodLog();
       const updatedEntries = allEntries.filter((entry) => entry.id !== id);
       await AsyncStorage.setItem(FOOD_LOG_KEY, JSON.stringify(updatedEntries));
-      console.log("Food entry deleted:", id);
+      logger.debug("Food entry deleted:", id);
     } catch (error) {
-      console.error("Failed to delete food entry:", error);
+      logger.error("Failed to delete food entry:", error);
       throw error;
     }
   }
@@ -155,9 +159,9 @@ class FoodLogService {
       const allEntries = await this.getAllFoodLog();
       const updatedEntries = allEntries.map((entry) => (entry.id === id ? { ...entry, ...updates } : entry));
       await AsyncStorage.setItem(FOOD_LOG_KEY, JSON.stringify(updatedEntries));
-      console.log("Food entry updated:", id);
+      logger.debug("Food entry updated:", id);
     } catch (error) {
-      console.error("Failed to update food entry:", error);
+      logger.error("Failed to update food entry:", error);
       throw error;
     }
   }
@@ -208,9 +212,9 @@ class FoodLogService {
   async clearAllFoodLog(): Promise<void> {
     try {
       await AsyncStorage.removeItem(FOOD_LOG_KEY);
-      console.log("All food log cleared");
+      logger.debug("All food log cleared");
     } catch (error) {
-      console.error("Failed to clear food log:", error);
+      logger.error("Failed to clear food log:", error);
       throw error;
     }
   }

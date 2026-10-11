@@ -1,5 +1,15 @@
 import React, { useState, useEffect } from "react";
-import { StyleSheet, ScrollView, Alert, View, TouchableOpacity, Dimensions, Image, StatusBar, ActivityIndicator } from "react-native";
+import {
+  StyleSheet,
+  ScrollView,
+  Alert,
+  View,
+  TouchableOpacity,
+  Dimensions,
+  Image,
+  StatusBar,
+  ActivityIndicator,
+} from "react-native";
 import { Layout, Text, Spinner } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,6 +18,7 @@ import GeminiService from "../services/geminiService";
 import { RecipeDetails } from "../types/nutrition";
 import { RecipeDetailsScreenProps } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
+import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const HERO_HEIGHT = 320;
@@ -51,7 +62,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
           }
         }
       } catch (error) {
-        console.log("Failed to generate image for recipe");
+        logger.debug("Failed to generate image for recipe");
       } finally {
         setIsGeneratingImage(false);
       }
@@ -64,10 +75,10 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       setIsLoading(true);
       setError(null);
       const details = await GeminiService.getRecipeDetails(recipeName, servings);
-      console.log("Fetched recipe details:", details);
+      logger.debug("Fetched recipe details:", details);
       setRecipeDetails(details);
     } catch (error) {
-      console.error("Error fetching recipe details:", error);
+      logger.error("Error fetching recipe details:", error);
       Alert.alert("Recipe Error", "Failed to fetch recipe details. Please try again.", [{ text: "OK" }]);
       setError(t("recipeDetails.loadingFailed"));
     } finally {
@@ -177,10 +188,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
           <LinearGradient colors={["rgba(0,0,0,0.6)", "transparent"]} style={styles.topGradient} />
 
           {/* Bottom Gradient Overlay */}
-          <LinearGradient
-            colors={["transparent", "rgba(246,247,246,0.9)", "#F6F7F6"]}
-            style={styles.bottomGradient}
-          />
+          <LinearGradient colors={["transparent", "rgba(246,247,246,0.9)", "#F6F7F6"]} style={styles.bottomGradient} />
 
           {/* Back Button */}
           <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} activeOpacity={0.8}>

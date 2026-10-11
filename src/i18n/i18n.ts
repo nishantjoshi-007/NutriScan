@@ -5,6 +5,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // Import translation files
 import en from "./locales/en.json";
 import gu from "./locales/gu.json";
+import { logger } from "../utils/logger";
 
 const LANGUAGE_DETECTOR = {
   type: "languageDetector" as const,
@@ -18,7 +19,7 @@ const LANGUAGE_DETECTOR = {
         callback("en"); // Default to English
       }
     } catch (error) {
-      console.error("Error detecting language:", error);
+      logger.error("Error detecting language:", error);
       callback("en");
     }
   },
@@ -27,7 +28,7 @@ const LANGUAGE_DETECTOR = {
     try {
       await AsyncStorage.setItem("user-language", language);
     } catch (error) {
-      console.error("Error caching language:", error);
+      logger.error("Error caching language:", error);
     }
   },
 };

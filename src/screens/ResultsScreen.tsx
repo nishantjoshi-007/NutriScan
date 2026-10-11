@@ -22,6 +22,7 @@ import searchHistoryService from "../services/searchHistoryService";
 import foodLogService from "../services/foodLogService";
 import imageGenerationService from "../services/imageGenerationService";
 import * as FileSystem from "expo-file-system";
+import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -150,7 +151,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
           }
         }
       } catch (error) {
-        console.log("Failed to generate image");
+        logger.debug("Failed to generate image");
       } finally {
         setIsGeneratingImage(false);
       }
@@ -281,7 +282,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
       });
       return savedId;
     } catch (error) {
-      console.error("Failed to save search to history:", error);
+      logger.error("Failed to save search to history:", error);
       return null;
     }
   };
@@ -306,13 +307,13 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         setCurrentHistoryId(savedId);
       }
     } catch (error) {
-      console.error("Error analyzing food:", error);
+      logger.error("Error analyzing food:", error);
       Alert.alert(
         t("results.analysisFailed"),
         typeof error === "object" && error !== null && "message" in error
           ? (error as any).message
           : t("results.analysisFailed"),
-        [{ text: t("common.ok") }],
+        [{ text: t("common.ok") }]
       );
       setError(t("results.analysisFailed"));
     } finally {
@@ -340,7 +341,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
 
       return base64;
     } catch (error) {
-      console.error("Error converting image to base64:", error);
+      logger.error("Error converting image to base64:", error);
       Alert.alert(t("results.imageProcessingError"), t("results.imageProcessingErrorMessage"), [
         { text: t("common.ok") },
       ]);
@@ -369,7 +370,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         { text: t("common.ok") },
       ]);
     } catch (error) {
-      console.error("Failed to add to log:", error);
+      logger.error("Failed to add to log:", error);
       Alert.alert(t("common.error"), t("foodLog.failedToAddEntry"));
     } finally {
       setAddingToLog(false);
@@ -396,7 +397,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
 
     const safety = String(
       nutritionData.renalDiet.overallSafetyFlag ||
-        (nutritionData.renalDiet.suitableForKidneyDisease ? "safe" : "caution"),
+        (nutritionData.renalDiet.suitableForKidneyDisease ? "safe" : "caution")
     );
 
     if (safety === "avoid" || safety === "high") {
@@ -510,36 +511,34 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
                 <Text style={[styles.heroWeight, { color: "#608562" }]}>{weight}g</Text>
               </View>
             )
+          ) : // Camera image or fallback
+          imageUri || generatedImage ? (
+            <View style={styles.heroImageContainer}>
+              <Image source={{ uri: imageUri || generatedImage! }} style={styles.heroImage} />
+              <View style={styles.heroOverlay} />
+              <View style={styles.aiBadge}>
+                <Ionicons name="camera" size={12} color="#4CAF50" />
+                <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
+              </View>
+              <View style={styles.heroContent}>
+                <Text style={styles.heroFoodName}>{nutritionData.food}</Text>
+                <Text style={styles.heroWeight}>{weight}g</Text>
+              </View>
+            </View>
           ) : (
-            // Camera image or fallback
-            imageUri || generatedImage ? (
-              <View style={styles.heroImageContainer}>
-                <Image source={{ uri: imageUri || generatedImage! }} style={styles.heroImage} />
-                <View style={styles.heroOverlay} />
-                <View style={styles.aiBadge}>
-                  <Ionicons name="camera" size={12} color="#4CAF50" />
-                  <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-                </View>
-                <View style={styles.heroContent}>
-                  <Text style={styles.heroFoodName}>{nutritionData.food}</Text>
-                  <Text style={styles.heroWeight}>{weight}g</Text>
-                </View>
+            <View style={styles.heroTextSearch}>
+              <View style={styles.aiBadge}>
+                <Ionicons name="camera" size={12} color="#4CAF50" />
+                <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
               </View>
-            ) : (
-              <View style={styles.heroTextSearch}>
-                <View style={styles.aiBadge}>
-                  <Ionicons name="camera" size={12} color="#4CAF50" />
-                  <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-                </View>
-                {isGeneratingImage ? (
-                  <ActivityIndicator size="large" color="#4CAF50" style={{ marginVertical: 20 }} />
-                ) : (
-                  <Ionicons name="restaurant" size={48} color="#9CA3AF" style={{ marginVertical: 10 }} />
-                )}
-                <Text style={[styles.heroFoodName, { color: "#111811" }]}>{nutritionData.food}</Text>
-                <Text style={[styles.heroWeight, { color: "#608562" }]}>{weight}g</Text>
-              </View>
-            )
+              {isGeneratingImage ? (
+                <ActivityIndicator size="large" color="#4CAF50" style={{ marginVertical: 20 }} />
+              ) : (
+                <Ionicons name="restaurant" size={48} color="#9CA3AF" style={{ marginVertical: 10 }} />
+              )}
+              <Text style={[styles.heroFoodName, { color: "#111811" }]}>{nutritionData.food}</Text>
+              <Text style={[styles.heroWeight, { color: "#608562" }]}>{weight}g</Text>
+            </View>
           )}
         </View>
 
@@ -580,25 +579,33 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
             <View style={styles.levelTagsContainer}>
               <View style={styles.levelTag}>
                 <Text style={styles.levelTagLabel}>{t("results.potassium")}: </Text>
-                <Text style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.potassiumLevel).color }]}>
+                <Text
+                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.potassiumLevel).color }]}
+                >
                   {getLevelText(nutritionData.renalDiet.potassiumLevel).text}
                 </Text>
               </View>
               <View style={styles.levelTag}>
                 <Text style={styles.levelTagLabel}>{t("results.phosphorus")}: </Text>
-                <Text style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.phosphorusLevel).color }]}>
+                <Text
+                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.phosphorusLevel).color }]}
+                >
                   {getLevelText(nutritionData.renalDiet.phosphorusLevel).text}
                 </Text>
               </View>
               <View style={styles.levelTag}>
                 <Text style={styles.levelTagLabel}>{t("results.sodium")}: </Text>
-                <Text style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.sodiumLevel).color }]}>
+                <Text
+                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.sodiumLevel).color }]}
+                >
                   {getLevelText(nutritionData.renalDiet.sodiumLevel).text}
                 </Text>
               </View>
               <View style={styles.levelTag}>
                 <Text style={styles.levelTagLabel}>{t("results.protein")}: </Text>
-                <Text style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.proteinLevel).color }]}>
+                <Text
+                  style={[styles.levelTagValue, { color: getLevelText(nutritionData.renalDiet.proteinLevel).color }]}
+                >
                   {getLevelText(nutritionData.renalDiet.proteinLevel).text}
                 </Text>
               </View>
@@ -729,12 +736,24 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
                     <Text style={styles.kidneyInfoValue}>
                       {nutritionData.renalDiet.kidneySpecificInfo.acidLoad || "Low"}
                     </Text>
-                    <View style={[styles.alkalineBadge, {
-                      backgroundColor: nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#DBEAFE" : "#FEE2E2"
-                    }]}>
-                      <Text style={[styles.alkalineBadgeText, {
-                        color: nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#1D4ED8" : "#DC2626"
-                      }]}>
+                    <View
+                      style={[
+                        styles.alkalineBadge,
+                        {
+                          backgroundColor:
+                            nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#DBEAFE" : "#FEE2E2",
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.alkalineBadgeText,
+                          {
+                            color:
+                              nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "#1D4ED8" : "#DC2626",
+                          },
+                        ]}
+                      >
                         {nutritionData.renalDiet.kidneySpecificInfo.acidLoad === "low" ? "Alkaline" : "Acidic"}
                       </Text>
                     </View>
@@ -788,29 +807,31 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
                 <Text style={styles.cardTitle}>{t("results.antioxidants")}</Text>
               </View>
               <View style={styles.cardContentPadded}>
-                {nutritionData.renalDiet.antioxidants.types && nutritionData.renalDiet.antioxidants.types.length > 0 && (
-                  <View style={styles.antioxidantTypesContainer}>
-                    <Text style={styles.antioxidantTypesLabel}>{t("results.typesPresent")}:</Text>
-                    <View style={styles.antioxidantTags}>
-                      {nutritionData.renalDiet.antioxidants.types.map((type, index) => (
-                        <View key={index} style={styles.antioxidantTag}>
-                          <Text style={styles.antioxidantTagText}>{type}</Text>
+                {nutritionData.renalDiet.antioxidants.types &&
+                  nutritionData.renalDiet.antioxidants.types.length > 0 && (
+                    <View style={styles.antioxidantTypesContainer}>
+                      <Text style={styles.antioxidantTypesLabel}>{t("results.typesPresent")}:</Text>
+                      <View style={styles.antioxidantTags}>
+                        {nutritionData.renalDiet.antioxidants.types.map((type, index) => (
+                          <View key={index} style={styles.antioxidantTag}>
+                            <Text style={styles.antioxidantTagText}>{type}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+                {nutritionData.renalDiet.antioxidants.kidneyBenefits &&
+                  nutritionData.renalDiet.antioxidants.kidneyBenefits.length > 0 && (
+                    <View style={styles.kidneyBenefitsContainer}>
+                      <Text style={styles.kidneyBenefitsLabel}>{t("results.kidneyBenefits")}:</Text>
+                      {nutritionData.renalDiet.antioxidants.kidneyBenefits.map((benefit, index) => (
+                        <View key={index} style={styles.benefitItem}>
+                          <Text style={styles.benefitBullet}>•</Text>
+                          <Text style={styles.benefitText}>{benefit}</Text>
                         </View>
                       ))}
                     </View>
-                  </View>
-                )}
-                {nutritionData.renalDiet.antioxidants.kidneyBenefits && nutritionData.renalDiet.antioxidants.kidneyBenefits.length > 0 && (
-                  <View style={styles.kidneyBenefitsContainer}>
-                    <Text style={styles.kidneyBenefitsLabel}>{t("results.kidneyBenefits")}:</Text>
-                    {nutritionData.renalDiet.antioxidants.kidneyBenefits.map((benefit, index) => (
-                      <View key={index} style={styles.benefitItem}>
-                        <Text style={styles.benefitBullet}>•</Text>
-                        <Text style={styles.benefitText}>{benefit}</Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
+                  )}
               </View>
             </View>
           </View>
@@ -834,14 +855,26 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
                         <Ionicons name="warning" size={14} color="#F59E0B" />
                       )}
                     </View>
-                    <Text style={[styles.nutrientValue, { color: nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "#B45309" : "#22C55E" }]}>
-                      {nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "High" : "Low"} ({nutritionData.renalDiet.additionalMinerals.oxalates}mg)
+                    <Text
+                      style={[
+                        styles.nutrientValue,
+                        { color: nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "#B45309" : "#22C55E" },
+                      ]}
+                    >
+                      {nutritionData.renalDiet.additionalMinerals.oxalates > 50 ? "High" : "Low"} (
+                      {nutritionData.renalDiet.additionalMinerals.oxalates}mg)
                     </Text>
                   </View>
                   <View style={styles.nutrientRow}>
                     <Text style={styles.nutrientLabel}>{t("results.purines")}</Text>
-                    <Text style={[styles.nutrientValue, { color: nutritionData.renalDiet.additionalMinerals.purines > 100 ? "#EF4444" : "#22C55E" }]}>
-                      {nutritionData.renalDiet.additionalMinerals.purines > 100 ? "High" : "Low"} ({nutritionData.renalDiet.additionalMinerals.purines}mg)
+                    <Text
+                      style={[
+                        styles.nutrientValue,
+                        { color: nutritionData.renalDiet.additionalMinerals.purines > 100 ? "#EF4444" : "#22C55E" },
+                      ]}
+                    >
+                      {nutritionData.renalDiet.additionalMinerals.purines > 100 ? "High" : "Low"} (
+                      {nutritionData.renalDiet.additionalMinerals.purines}mg)
                     </Text>
                   </View>
                   <View style={styles.nutrientRow}>

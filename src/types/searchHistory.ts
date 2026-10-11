@@ -82,8 +82,8 @@ export interface SearchHistoryItem {
       fiber: number;
       sugar: number;
     };
-    vitamins: Array<{ name: string; amount: string; dailyValue: string }>;
-    minerals: Array<{ name: string; amount: string; dailyValue: string }>;
+    vitamins: { name: string; amount: string; dailyValue: string }[];
+    minerals: { name: string; amount: string; dailyValue: string }[];
     warnings: string[];
     tips: string[];
   };

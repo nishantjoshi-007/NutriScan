@@ -3,6 +3,7 @@
 import { config } from "../config";
 import * as FileSystem from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { logger } from "../utils/logger";
 
 // Storage keys
 const IMAGE_CACHE_STORAGE_KEY = "@NutriScan:GeneratedImageCache";
@@ -12,21 +13,21 @@ let memoryCache: Map<string, string> = new Map();
 
 // Queue system for rate limiting
 let isProcessingQueue = false;
-const imageQueue: Array<{
+const imageQueue: {
   foodName: string;
   style: "thumbnail" | "hero" | "list";
   resolve: (value: string | null) => void;
   reject: (error: Error) => void;
-}> = [];
+}[] = [];
 
 // Directory for storing generated images
 const IMAGE_CACHE_DIR = `${FileSystem.cacheDirectory}generated_images/`;
 
 interface ImageGenerationResponse {
-  predictions?: Array<{
+  predictions?: {
     bytesBase64Encoded: string;
     mimeType: string;
-  }>;
+  }[];
   error?: {
     message: string;
     code: number;
@@ -45,16 +46,18 @@ interface PersistedImageCache {
  * e.g., "Apple 100g" and "apple 150 grams" both become "apple"
  */
 const normalizeFoodName = (foodName: string): string => {
-  return foodName
-    .toLowerCase()
-    .trim()
-    // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
-    .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
-    // Remove numbers
-    .replace(/\d+/g, "")
-    // Remove extra whitespace
-    .replace(/\s+/g, " ")
-    .trim();
+  return (
+    foodName
+      .toLowerCase()
+      .trim()
+      // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
+      .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
+      // Remove numbers
+      .replace(/\d+/g, "")
+      // Remove extra whitespace
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 };
 
 /**
@@ -74,7 +77,7 @@ const loadPersistedCache = async (): Promise<void> => {
       }
     }
   } catch (error) {
-    console.error("Failed to load persisted image cache:", error);
+    logger.error("Failed to load persisted image cache:", error);
   }
 };
 
@@ -92,7 +95,7 @@ const savePersistedCache = async (): Promise<void> => {
     });
     await AsyncStorage.setItem(IMAGE_CACHE_STORAGE_KEY, JSON.stringify(cacheObj));
   } catch (error) {
-    console.error("Failed to save persisted image cache:", error);
+    logger.error("Failed to save persisted image cache:", error);
   }
 };
 
@@ -158,39 +161,36 @@ const generateImageInternal = async (
     const prompt = createFoodImagePrompt(foodName, style);
 
     // Call Imagen 4.0 API
-    const response = await fetch(
-      `${config.gemini.imageUrl}?key=${config.gemini.apiKey}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          instances: [
-            {
-              prompt: prompt,
-            },
-          ],
-          parameters: {
-            sampleCount: 1,
-            aspectRatio: style === "thumbnail" ? "1:1" : "4:3",
-            safetyFilterLevel: "block_few",
-            personGeneration: "dont_allow",
+    const response = await fetch(`${config.gemini.imageUrl}?key=${config.gemini.apiKey}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        instances: [
+          {
+            prompt: prompt,
           },
-        }),
-      }
-    );
+        ],
+        parameters: {
+          sampleCount: 1,
+          aspectRatio: style === "thumbnail" ? "1:1" : "4:3",
+          safetyFilterLevel: "block_few",
+          personGeneration: "dont_allow",
+        },
+      }),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("Imagen API error:", errorText);
+      logger.error("Imagen API error:", errorText);
       throw new Error(`Imagen API error: ${response.status}`);
     }
 
     const data: ImageGenerationResponse = await response.json();
 
     if (data.error) {
-      console.error("Imagen API returned error:", data.error);
+      logger.error("Imagen API returned error:", data.error);
       throw new Error(data.error.message);
     }
 
@@ -215,7 +215,7 @@ const generateImageInternal = async (
 
     return fileUri;
   } catch (error) {
-    console.error("Image generation failed:", error);
+    logger.error("Image generation failed:", error);
     return null;
   }
 };
@@ -260,10 +260,7 @@ export const generateFoodImage = async (
  * @param description - Optional description for better image generation
  * @returns Promise<string | null> - URI of the generated image or null if failed
  */
-export const generateRecipeImage = async (
-  recipeName: string,
-  description?: string
-): Promise<string | null> => {
+export const generateRecipeImage = async (recipeName: string, description?: string): Promise<string | null> => {
   const normalizedName = normalizeFoodName(recipeName);
   const cacheKey = `recipe_${normalizedName}`;
 
@@ -288,28 +285,25 @@ export const generateRecipeImage = async (
 
     const prompt = createRecipeImagePrompt(recipeName, description);
 
-    const response = await fetch(
-      `${config.gemini.imageUrl}?key=${config.gemini.apiKey}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          instances: [
-            {
-              prompt: prompt,
-            },
-          ],
-          parameters: {
-            sampleCount: 1,
-            aspectRatio: "4:3",
-            safetyFilterLevel: "block_few",
-            personGeneration: "dont_allow",
+    const response = await fetch(`${config.gemini.imageUrl}?key=${config.gemini.apiKey}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        instances: [
+          {
+            prompt: prompt,
           },
-        }),
-      }
-    );
+        ],
+        parameters: {
+          sampleCount: 1,
+          aspectRatio: "4:3",
+          safetyFilterLevel: "block_few",
+          personGeneration: "dont_allow",
+        },
+      }),
+    });
 
     if (!response.ok) {
       throw new Error(`Imagen API error: ${response.status}`);
@@ -334,7 +328,7 @@ export const generateRecipeImage = async (
 
     return fileUri;
   } catch (error) {
-    console.error("Recipe image generation failed:", error);
+    logger.error("Recipe image generation failed:", error);
     return null;
   }
 };
@@ -371,9 +365,7 @@ export const getCachedImage = async (
  * @param recipeName - Name of the recipe
  * @returns string | null - Cached image path or null
  */
-export const getCachedRecipeImage = async (
-  recipeName: string
-): Promise<string | null> => {
+export const getCachedRecipeImage = async (recipeName: string): Promise<string | null> => {
   const normalizedName = normalizeFoodName(recipeName);
   const cacheKey = `recipe_${normalizedName}`;
 
@@ -397,9 +389,7 @@ export const getCachedRecipeImage = async (
  * @param foodName - Name of the food item
  * @returns string | null - Cached image path or null
  */
-export const findAnyCachedImage = async (
-  foodName: string
-): Promise<string | null> => {
+export const findAnyCachedImage = async (foodName: string): Promise<string | null> => {
   const normalizedName = normalizeFoodName(foodName);
   const styles = ["thumbnail", "hero", "list"] as const;
 
@@ -470,7 +460,7 @@ export const clearImageCache = async (): Promise<void> => {
     memoryCache.clear();
     await AsyncStorage.removeItem(IMAGE_CACHE_STORAGE_KEY);
   } catch (error) {
-    console.error("Failed to clear image cache:", error);
+    logger.error("Failed to clear image cache:", error);
   }
 };
 
@@ -494,7 +484,7 @@ export const getImageCacheSize = async (): Promise<number> => {
 
     return totalSize;
   } catch (error) {
-    console.error("Failed to get cache size:", error);
+    logger.error("Failed to get cache size:", error);
     return 0;
   }
 };

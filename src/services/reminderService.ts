@@ -1,15 +1,16 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
 import {
   Reminder,
   CreateReminderData,
   UpdateReminderData,
   GroupedReminders,
   getCategoryConfig,
-} from '../types/reminder';
+} from "../types/reminder";
+import { logger } from "../utils/logger";
 
-const STORAGE_KEY = '@nutriscan_reminders';
+const STORAGE_KEY = "@nutriscan_reminders";
 
 // Configure notification handler
 Notifications.setNotificationHandler({
@@ -41,23 +42,23 @@ class ReminderService {
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
-    if (existingStatus !== 'granted') {
+    if (existingStatus !== "granted") {
       const { status } = await Notifications.requestPermissionsAsync();
       finalStatus = status;
     }
 
-    if (finalStatus !== 'granted') {
+    if (finalStatus !== "granted") {
       return false;
     }
 
     // Set up Android notification channel
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('reminders', {
-        name: 'Health Reminders',
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync("reminders", {
+        name: "Health Reminders",
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#4CAF50',
-        sound: 'default',
+        lightColor: "#4CAF50",
+        sound: "default",
       });
     }
 
@@ -82,7 +83,7 @@ class ReminderService {
       // Sort by dateTime
       return reminders.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
     } catch (error) {
-      console.error('Failed to get reminders:', error);
+      logger.error("Failed to get reminders:", error);
       return [];
     }
   }
@@ -92,7 +93,7 @@ class ReminderService {
    */
   async getReminder(id: string): Promise<Reminder | null> {
     const reminders = await this.getAllReminders();
-    return reminders.find(r => r.id === id) || null;
+    return reminders.find((r) => r.id === id) || null;
   }
 
   /**
@@ -112,27 +113,27 @@ class ReminderService {
     const triggerDate = new Date(reminder.dateTime);
 
     // Don't schedule if the date is in the past and not repeating
-    if (triggerDate.getTime() < Date.now() && reminder.repeat === 'none') {
+    if (triggerDate.getTime() < Date.now() && reminder.repeat === "none") {
       return null;
     }
 
     try {
       let trigger: Notifications.NotificationTriggerInput;
 
-      if (reminder.repeat === 'none') {
+      if (reminder.repeat === "none") {
         // One-time notification
         trigger = {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: triggerDate,
         };
-      } else if (reminder.repeat === 'daily') {
+      } else if (reminder.repeat === "daily") {
         // Daily repeating
         trigger = {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
           hour: triggerDate.getHours(),
           minute: triggerDate.getMinutes(),
         };
-      } else if (reminder.repeat === 'weekly') {
+      } else if (reminder.repeat === "weekly") {
         // Weekly repeating
         trigger = {
           type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
@@ -140,7 +141,7 @@ class ReminderService {
           hour: triggerDate.getHours(),
           minute: triggerDate.getMinutes(),
         };
-      } else if (reminder.repeat === 'every_other_day') {
+      } else if (reminder.repeat === "every_other_day") {
         // Every other day - schedule next occurrence
         const now = new Date();
         let nextTrigger = new Date(triggerDate);
@@ -151,16 +152,18 @@ class ReminderService {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: nextTrigger,
         };
-      } else if (reminder.repeat === 'twice_weekly') {
+      } else if (reminder.repeat === "twice_weekly") {
         // Twice a week (Mon & Thu typically) - schedule next occurrence
         const now = new Date();
         let nextTrigger = new Date(triggerDate);
         // Find next Monday or Thursday
         while (nextTrigger.getTime() < now.getTime()) {
           const day = nextTrigger.getDay();
-          if (day === 1) { // Monday -> Thursday (3 days)
+          if (day === 1) {
+            // Monday -> Thursday (3 days)
             nextTrigger.setDate(nextTrigger.getDate() + 3);
-          } else if (day === 4) { // Thursday -> Monday (4 days)
+          } else if (day === 4) {
+            // Thursday -> Monday (4 days)
             nextTrigger.setDate(nextTrigger.getDate() + 4);
           } else {
             // Find next Monday or Thursday
@@ -173,7 +176,7 @@ class ReminderService {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: nextTrigger,
         };
-      } else if (reminder.repeat === 'biweekly') {
+      } else if (reminder.repeat === "biweekly") {
         // Every 2 weeks - schedule next occurrence
         const now = new Date();
         let nextTrigger = new Date(triggerDate);
@@ -200,7 +203,7 @@ class ReminderService {
       const notificationId = await Notifications.scheduleNotificationAsync({
         content: {
           title: `${categoryConfig.icon} ${reminder.title}`,
-          body: reminder.notes || 'Tap to view details',
+          body: reminder.notes || "Tap to view details",
           sound: true,
           priority: Notifications.AndroidNotificationPriority.HIGH,
           data: { reminderId: reminder.id },
@@ -210,7 +213,7 @@ class ReminderService {
 
       return notificationId;
     } catch (error) {
-      console.error('Failed to schedule notification:', error);
+      logger.error("Failed to schedule notification:", error);
       return null;
     }
   }
@@ -222,7 +225,7 @@ class ReminderService {
     try {
       await Notifications.cancelScheduledNotificationAsync(notificationId);
     } catch (error) {
-      console.error('Failed to cancel notification:', error);
+      logger.error("Failed to cancel notification:", error);
     }
   }
 
@@ -262,7 +265,7 @@ class ReminderService {
    */
   async updateReminder(id: string, updates: UpdateReminderData): Promise<Reminder | null> {
     const reminders = await this.getAllReminders();
-    const index = reminders.findIndex(r => r.id === id);
+    const index = reminders.findIndex((r) => r.id === id);
 
     if (index === -1) return null;
 
@@ -299,7 +302,7 @@ class ReminderService {
    */
   async deleteReminder(id: string): Promise<boolean> {
     const reminders = await this.getAllReminders();
-    const index = reminders.findIndex(r => r.id === id);
+    const index = reminders.findIndex((r) => r.id === id);
 
     if (index === -1) return false;
 
@@ -334,12 +337,9 @@ class ReminderService {
     const now = new Date();
     const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    return reminders.filter(r => {
+    return reminders.filter((r) => {
       const reminderDate = new Date(r.dateTime);
-      return r.enabled && (
-        r.repeat !== 'none' ||
-        (reminderDate >= now && reminderDate <= weekFromNow)
-      );
+      return r.enabled && (r.repeat !== "none" || (reminderDate >= now && reminderDate <= weekFromNow));
     });
   }
 
@@ -353,25 +353,21 @@ class ReminderService {
     const weekFromNow = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
 
     const groups: { [key: string]: { titleKey: string; data: Reminder[] } } = {
-      today: { titleKey: 'reminders.groups.today', data: [] },
-      tomorrow: { titleKey: 'reminders.groups.tomorrow', data: [] },
-      thisWeek: { titleKey: 'reminders.groups.thisWeek', data: [] },
-      later: { titleKey: 'reminders.groups.later', data: [] },
-      past: { titleKey: 'reminders.groups.past', data: [] },
+      today: { titleKey: "reminders.groups.today", data: [] },
+      tomorrow: { titleKey: "reminders.groups.tomorrow", data: [] },
+      thisWeek: { titleKey: "reminders.groups.thisWeek", data: [] },
+      later: { titleKey: "reminders.groups.later", data: [] },
+      past: { titleKey: "reminders.groups.past", data: [] },
     };
 
-    reminders.forEach(reminder => {
+    reminders.forEach((reminder) => {
       const reminderDate = new Date(reminder.dateTime);
-      const reminderDay = new Date(
-        reminderDate.getFullYear(),
-        reminderDate.getMonth(),
-        reminderDate.getDate()
-      );
+      const reminderDay = new Date(reminderDate.getFullYear(), reminderDate.getMonth(), reminderDate.getDate());
 
       // For repeating reminders, calculate next occurrence
-      if (reminder.repeat !== 'none') {
+      if (reminder.repeat !== "none") {
         // Show in appropriate section based on next occurrence
-        if (reminder.repeat === 'daily') {
+        if (reminder.repeat === "daily") {
           groups.today.data.push(reminder);
         } else {
           // Weekly/monthly - check if it falls within this week
@@ -404,19 +400,19 @@ class ReminderService {
     const result: GroupedReminders[] = [];
 
     if (groups.today.data.length > 0) {
-      result.push({ title: 'Today', titleKey: groups.today.titleKey, data: groups.today.data });
+      result.push({ title: "Today", titleKey: groups.today.titleKey, data: groups.today.data });
     }
     if (groups.tomorrow.data.length > 0) {
-      result.push({ title: 'Tomorrow', titleKey: groups.tomorrow.titleKey, data: groups.tomorrow.data });
+      result.push({ title: "Tomorrow", titleKey: groups.tomorrow.titleKey, data: groups.tomorrow.data });
     }
     if (groups.thisWeek.data.length > 0) {
-      result.push({ title: 'This Week', titleKey: groups.thisWeek.titleKey, data: groups.thisWeek.data });
+      result.push({ title: "This Week", titleKey: groups.thisWeek.titleKey, data: groups.thisWeek.data });
     }
     if (groups.later.data.length > 0) {
-      result.push({ title: 'Later', titleKey: groups.later.titleKey, data: groups.later.data });
+      result.push({ title: "Later", titleKey: groups.later.titleKey, data: groups.later.data });
     }
     if (groups.past.data.length > 0) {
-      result.push({ title: 'Past', titleKey: groups.past.titleKey, data: groups.past.data });
+      result.push({ title: "Past", titleKey: groups.past.titleKey, data: groups.past.data });
     }
 
     return result;
@@ -427,7 +423,7 @@ class ReminderService {
    */
   formatTime(dateTime: string): string {
     const date = new Date(dateTime);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   /**
@@ -435,7 +431,7 @@ class ReminderService {
    */
   formatDate(dateTime: string): string {
     const date = new Date(dateTime);
-    return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    return date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   }
 
   /**
@@ -444,11 +440,11 @@ class ReminderService {
   formatDateTime(dateTime: string): string {
     const date = new Date(dateTime);
     return date.toLocaleString([], {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
     });
   }
 
@@ -477,15 +473,15 @@ class ReminderService {
     today.setHours(0, 0, 0, 0);
     const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
-    const todayReminders = reminders.filter(r => {
-      if (r.repeat === 'daily') return true;
+    const todayReminders = reminders.filter((r) => {
+      if (r.repeat === "daily") return true;
       const reminderDate = new Date(r.dateTime);
       return reminderDate >= today && reminderDate < tomorrow;
     });
 
     return {
       total: reminders.length,
-      enabled: reminders.filter(r => r.enabled).length,
+      enabled: reminders.filter((r) => r.enabled).length,
       today: todayReminders.length,
     };
   }

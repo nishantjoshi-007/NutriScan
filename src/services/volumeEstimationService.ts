@@ -1,7 +1,7 @@
-import { Dimensions } from "react-native";
-import { Alert } from "react-native";
+import { Dimensions, Alert } from "react-native";
 import GeminiService from "./geminiService";
 import { WeightEstimate, VolumeEstimate } from "../types/services";
+import { logger } from "../utils/logger";
 
 export class VolumeEstimationService {
   private static instance: VolumeEstimationService;
@@ -30,12 +30,10 @@ export class VolumeEstimationService {
         geminiAnalysis: geminiEstimate.reasoning,
       };
     } catch (error) {
-      console.error("Gemini weight estimation failed:", error);
-      Alert.alert(
-        "Weight Estimation Error",
-        "Failed to estimate weight from image. Please try again.",
-        [{ text: "OK" }]
-      );
+      logger.error("Gemini weight estimation failed:", error);
+      Alert.alert("Weight Estimation Error", "Failed to estimate weight from image. Please try again.", [
+        { text: "OK" },
+      ]);
       const errorMessage = error instanceof Error ? error.message : "Unknown error";
       throw new Error(`Weight estimation failed: ${errorMessage}`);
     }

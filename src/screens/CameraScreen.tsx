@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { CameraScreenProps } from "../types/navigation";
+import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const FRAME_SIZE = Math.min(SCREEN_WIDTH * 0.75, 280);
@@ -93,7 +94,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           setCapturedImage(photo.uri);
         }
       } catch (error) {
-        console.error("Error taking picture:", error);
+        logger.error("Error taking picture:", error);
         Alert.alert(t("common.error"), t("camera.failedToTakePhoto"));
       }
     }
@@ -105,11 +106,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (status !== "granted") {
-        Alert.alert(
-          t("camera.permissionRequired"),
-          t("camera.galleryPermissionMessage"),
-          [{ text: t("common.ok") }]
-        );
+        Alert.alert(t("camera.permissionRequired"), t("camera.galleryPermissionMessage"), [{ text: t("common.ok") }]);
         return;
       }
 
@@ -125,7 +122,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         setCapturedImage(result.assets[0].uri);
       }
     } catch (error) {
-      console.error("Error picking image:", error);
+      logger.error("Error picking image:", error);
       Alert.alert(t("common.error"), t("camera.failedToPickImage"));
     }
   };
@@ -200,14 +197,8 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         enableTorch={flashMode === "on"}
       >
         {/* Gradient Overlays */}
-        <LinearGradient
-          colors={["rgba(0,0,0,0.5)", "transparent"]}
-          style={styles.topGradient}
-        />
-        <LinearGradient
-          colors={["transparent", "rgba(0,0,0,0.6)"]}
-          style={styles.bottomGradient}
-        />
+        <LinearGradient colors={["rgba(0,0,0,0.5)", "transparent"]} style={styles.topGradient} />
+        <LinearGradient colors={["transparent", "rgba(0,0,0,0.6)"]} style={styles.bottomGradient} />
 
         {/* Top Controls */}
         <View style={styles.topControls}>
@@ -226,11 +217,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
             style={[styles.topButton, flashMode === "on" && styles.flashOnButton]}
             onPress={toggleFlash}
           >
-            <Ionicons
-              name={flashMode === "on" ? "flash" : "flash-off"}
-              size={24}
-              color="#FFFFFF"
-            />
+            <Ionicons name={flashMode === "on" ? "flash" : "flash-off"} size={24} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
 

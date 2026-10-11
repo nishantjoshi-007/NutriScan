@@ -19,6 +19,7 @@ import searchHistoryService from "../services/searchHistoryService";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import SearchHistoryModal from "../components/SearchHistoryModal";
 import imageGenerationService from "../services/imageGenerationService";
+import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const CARD_WIDTH = 140;
@@ -101,7 +102,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             searchHistoryService.updateImageForSameFood(item.foodName, imageUri);
           }
         } catch (error) {
-          console.log("Failed to generate image for:", item.foodName);
+          logger.debug("Failed to generate image for:", item.foodName);
         } finally {
           setLoadingImages((prev) => {
             const newSet = new Set(prev);
@@ -126,7 +127,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       setHistory(historyData);
       setStats(statsData);
     } catch (error) {
-      console.error("Failed to load history:", error);
+      logger.error("Failed to load history:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);

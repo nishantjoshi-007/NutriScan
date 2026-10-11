@@ -9,6 +9,7 @@ import { RemindersScreenNavigationProp } from "../types/navigation";
 import { Reminder, GroupedReminders, getCategoryConfig, ReminderCategory, RepeatType } from "../types/reminder";
 import reminderService from "../services/reminderService";
 import AddReminderModal from "../components/AddReminderModal";
+import { logger } from "../utils/logger";
 
 const RemindersScreen: React.FC = () => {
   const navigation = useNavigation<RemindersScreenNavigationProp>();
@@ -38,7 +39,7 @@ const RemindersScreen: React.FC = () => {
             await reminderService.clearAllReminders();
             loadReminders();
           } catch (error) {
-            console.error("Failed to clear reminders:", error);
+            logger.error("Failed to clear reminders:", error);
           }
         },
       },
@@ -51,7 +52,7 @@ const RemindersScreen: React.FC = () => {
       setReminders(data);
       setGroupedReminders(reminderService.groupRemindersByDate(data));
     } catch (error) {
-      console.error("Failed to load reminders:", error);
+      logger.error("Failed to load reminders:", error);
       Alert.alert(t("common.error"), t("reminders.failedToLoad"));
     } finally {
       setLoading(false);
@@ -64,7 +65,7 @@ const RemindersScreen: React.FC = () => {
       loadReminders();
       // Request notification permissions
       reminderService.requestPermissions();
-    }, []),
+    }, [])
   );
 
   const onRefresh = () => {
@@ -98,7 +99,7 @@ const RemindersScreen: React.FC = () => {
       setModalVisible(false);
       loadReminders();
     } catch (error) {
-      console.error("Failed to save reminder:", error);
+      logger.error("Failed to save reminder:", error);
       Alert.alert(t("common.error"), t("reminders.failedToSave"));
     }
   };
@@ -108,7 +109,7 @@ const RemindersScreen: React.FC = () => {
       await reminderService.toggleReminder(reminder.id);
       loadReminders();
     } catch (error) {
-      console.error("Failed to toggle reminder:", error);
+      logger.error("Failed to toggle reminder:", error);
     }
   };
 
@@ -123,7 +124,7 @@ const RemindersScreen: React.FC = () => {
             await reminderService.deleteReminder(reminder.id);
             loadReminders();
           } catch (error) {
-            console.error("Failed to delete reminder:", error);
+            logger.error("Failed to delete reminder:", error);
             Alert.alert(t("common.error"), t("reminders.failedToDelete"));
           }
         },

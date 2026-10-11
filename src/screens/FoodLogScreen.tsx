@@ -23,6 +23,7 @@ import GeminiService from "../services/geminiService";
 import AddFoodModal from "../components/AddFoodModal";
 import imageGenerationService from "../services/imageGenerationService";
 import searchHistoryService from "../services/searchHistoryService";
+import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -97,7 +98,7 @@ export default function FoodLogScreen() {
       const log = await foodLogService.getFoodLogForDate(dateStr);
       setDailyLog(log);
     } catch (error) {
-      console.error("Failed to load food log:", error);
+      logger.error("Failed to load food log:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -205,7 +206,7 @@ export default function FoodLogScreen() {
       loadFoodLogForDate(selectedDate);
       Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodDescription }));
     } catch (error) {
-      console.error("Failed to add food:", error);
+      logger.error("Failed to add food:", error);
       Alert.alert(t("common.error"), t("foodLog.failedToAnalyze"));
     } finally {
       setAnalyzingFood(false);
@@ -241,7 +242,7 @@ export default function FoodLogScreen() {
         });
       }
     } catch (error) {
-      console.error("Failed to get nutrition data:", error);
+      logger.error("Failed to get nutrition data:", error);
     }
   };
 
@@ -256,7 +257,7 @@ export default function FoodLogScreen() {
             await foodLogService.deleteFoodEntry(entryId);
             loadFoodLogForDate(selectedDate);
           } catch (error) {
-            console.error("Failed to delete entry:", error);
+            logger.error("Failed to delete entry:", error);
           }
         },
       },
@@ -279,7 +280,9 @@ export default function FoodLogScreen() {
   const dayNames = ["M", "T", "W", "T", "F", "S", "S"];
 
   const totals = dailyLog?.totalNutrients || { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 };
-  const groupedEntries = dailyLog ? groupEntriesByMeal(dailyLog.entries) : { breakfast: [], lunch: [], dinner: [], snack: [] };
+  const groupedEntries = dailyLog
+    ? groupEntriesByMeal(dailyLog.entries)
+    : { breakfast: [], lunch: [], dinner: [], snack: [] };
 
   const getProgressPercentage = (value: number, limit: number) => Math.min((value / limit) * 100, 100);
 
@@ -297,12 +300,16 @@ export default function FoodLogScreen() {
         <Ionicons name={icon as any} size={18} color={color} />
       </View>
       <View style={styles.summaryValueRow}>
-        <Text style={[styles.summaryValue, { color: label === "Potassium" ? "#F97316" : "#111811" }]}>{value.toLocaleString()}</Text>
+        <Text style={[styles.summaryValue, { color: label === "Potassium" ? "#F97316" : "#111811" }]}>
+          {value.toLocaleString()}
+        </Text>
         <Text style={styles.summaryLimit}>/ {limit.toLocaleString()}</Text>
       </View>
       <Text style={[styles.summaryUnit, { color: label === "Calories" ? "#4CAF50" : "#607D62" }]}>{unit}</Text>
       <View style={styles.progressBarBg}>
-        <View style={[styles.progressBar, { width: `${getProgressPercentage(value, limit)}%`, backgroundColor: color }]} />
+        <View
+          style={[styles.progressBar, { width: `${getProgressPercentage(value, limit)}%`, backgroundColor: color }]}
+        />
       </View>
     </View>
   );
@@ -319,14 +326,21 @@ export default function FoodLogScreen() {
 
         {hasMeals ? (
           entries.map((entry) => (
-            <TouchableOpacity key={entry.id} style={styles.foodCard} onPress={() => handleEntryPress(entry)} activeOpacity={0.8}>
+            <TouchableOpacity
+              key={entry.id}
+              style={styles.foodCard}
+              onPress={() => handleEntryPress(entry)}
+              activeOpacity={0.8}
+            >
               <View style={styles.foodImageContainer}>
                 <View style={styles.foodImagePlaceholder}>
                   <Ionicons name="restaurant-outline" size={24} color="#9CA3AF" />
                 </View>
               </View>
               <View style={styles.foodInfo}>
-                <Text style={styles.foodName} numberOfLines={1}>{entry.foodName}</Text>
+                <Text style={styles.foodName} numberOfLines={1}>
+                  {entry.foodName}
+                </Text>
                 <View style={styles.foodMeta}>
                   {entry.phosphorus < 100 && (
                     <View style={styles.tagLowPhos}>
@@ -339,7 +353,11 @@ export default function FoodLogScreen() {
                     </View>
                   )}
                   <Text style={styles.foodTime}>
-                    {new Date(entry.timestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })}
+                    {new Date(entry.timestamp).toLocaleTimeString("en-US", {
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true,
+                    })}
                   </Text>
                   <Text style={styles.foodDot}>•</Text>
                   <Text style={styles.foodWeight}>{entry.weight}g</Text>
@@ -447,18 +465,63 @@ export default function FoodLogScreen() {
         <View style={styles.summarySection}>
           <Text style={styles.sectionTitle}>{t("foodLog.dailySummary")}</Text>
           <View style={styles.summaryGrid}>
-            {renderSummaryCard(t("results.calories"), totals.calories, DAILY_LIMITS.calories, t("foodLog.kcal"), "flame-outline", "#4CAF50")}
-            {renderSummaryCard(t("results.potassium"), totals.potassium, DAILY_LIMITS.potassium, t("foodLog.milligrams"), "heart-outline", "#F97316")}
-            {renderSummaryCard(t("results.phosphorus"), totals.phosphorus, DAILY_LIMITS.phosphorus, t("foodLog.milligrams"), "water-outline", "#4CAF50")}
-            {renderSummaryCard(t("results.sodium"), totals.sodium, DAILY_LIMITS.sodium, t("foodLog.milligrams"), "ellipse-outline", "#4CAF50")}
+            {renderSummaryCard(
+              t("results.calories"),
+              totals.calories,
+              DAILY_LIMITS.calories,
+              t("foodLog.kcal"),
+              "flame-outline",
+              "#4CAF50"
+            )}
+            {renderSummaryCard(
+              t("results.potassium"),
+              totals.potassium,
+              DAILY_LIMITS.potassium,
+              t("foodLog.milligrams"),
+              "heart-outline",
+              "#F97316"
+            )}
+            {renderSummaryCard(
+              t("results.phosphorus"),
+              totals.phosphorus,
+              DAILY_LIMITS.phosphorus,
+              t("foodLog.milligrams"),
+              "water-outline",
+              "#4CAF50"
+            )}
+            {renderSummaryCard(
+              t("results.sodium"),
+              totals.sodium,
+              DAILY_LIMITS.sodium,
+              t("foodLog.milligrams"),
+              "ellipse-outline",
+              "#4CAF50"
+            )}
           </View>
         </View>
 
         {/* Meal Sections */}
-        {renderMealSection(t("foodLog.breakfast"), groupedEntries.breakfast, groupedEntries.breakfast.reduce((sum, e) => sum + e.calories, 0))}
-        {renderMealSection(t("foodLog.lunch"), groupedEntries.lunch, groupedEntries.lunch.reduce((sum, e) => sum + e.calories, 0))}
-        {renderMealSection(t("foodLog.dinner"), groupedEntries.dinner, groupedEntries.dinner.reduce((sum, e) => sum + e.calories, 0))}
-        {groupedEntries.snack.length > 0 && renderMealSection(t("foodLog.snacks"), groupedEntries.snack, groupedEntries.snack.reduce((sum, e) => sum + e.calories, 0))}
+        {renderMealSection(
+          t("foodLog.breakfast"),
+          groupedEntries.breakfast,
+          groupedEntries.breakfast.reduce((sum, e) => sum + e.calories, 0)
+        )}
+        {renderMealSection(
+          t("foodLog.lunch"),
+          groupedEntries.lunch,
+          groupedEntries.lunch.reduce((sum, e) => sum + e.calories, 0)
+        )}
+        {renderMealSection(
+          t("foodLog.dinner"),
+          groupedEntries.dinner,
+          groupedEntries.dinner.reduce((sum, e) => sum + e.calories, 0)
+        )}
+        {groupedEntries.snack.length > 0 &&
+          renderMealSection(
+            t("foodLog.snacks"),
+            groupedEntries.snack,
+            groupedEntries.snack.reduce((sum, e) => sum + e.calories, 0)
+          )}
 
         <View style={styles.bottomPadding} />
       </ScrollView>

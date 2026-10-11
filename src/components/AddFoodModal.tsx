@@ -149,10 +149,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit,
                   onChangeText={setPortionAmount}
                 />
               </View>
-              <TouchableOpacity
-                style={styles.portionUnitContainer}
-                onPress={() => setShowUnitPicker(!showUnitPicker)}
-              >
+              <TouchableOpacity style={styles.portionUnitContainer} onPress={() => setShowUnitPicker(!showUnitPicker)}>
                 <Text style={styles.portionUnitText}>{portionUnit.label}</Text>
                 <Ionicons name="chevron-down" size={20} color="#607D62" />
               </TouchableOpacity>
@@ -168,7 +165,9 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit,
                       setShowUnitPicker(false);
                     }}
                   >
-                    <Text style={[styles.unitOptionText, portionUnit.value === unit.value && styles.unitOptionTextActive]}>
+                    <Text
+                      style={[styles.unitOptionText, portionUnit.value === unit.value && styles.unitOptionTextActive]}
+                    >
                       {unit.label}
                     </Text>
                   </TouchableOpacity>
@@ -184,9 +183,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit,
             </View>
             <View style={styles.tipContent}>
               <Text style={styles.tipTitle}>{t("addFoodModal.ckdTrackingTip")}</Text>
-              <Text style={styles.tipText}>
-                {t("addFoodModal.ckdTipText")}
-              </Text>
+              <Text style={styles.tipText}>{t("addFoodModal.ckdTipText")}</Text>
             </View>
           </View>
 
@@ -202,7 +199,9 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit,
             activeOpacity={0.9}
           >
             <Ionicons name="sparkles" size={20} color="#FFFFFF" />
-            <Text style={styles.submitButtonText}>{loading ? t("textSearch.analyzing") : t("addFoodModal.analyzeFood")}</Text>
+            <Text style={styles.submitButtonText}>
+              {loading ? t("textSearch.analyzing") : t("addFoodModal.analyzeFood")}
+            </Text>
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>

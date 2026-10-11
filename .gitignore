@@ -39,5 +39,9 @@ yarn-error.*
 # env
 .env
 
-# instructions
-.github/*
+# local planning
+plan.md
+decisions.md
+
+# test output
+coverage/

@@ -1,6 +1,6 @@
 {
   "cli": {
-    "version": ">= 12.4.0",
+    "version": ">= 24.0.0",
     "appVersionSource": "local",
     "promptToConfigurePushNotifications": false
   },
@@ -8,31 +8,22 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_GEMINI_API": "replace_with_your_api_key"
-      }
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_GEMINI_API": "replace_with_your_api_key"
-      }
+      "environment": "preview"
     },
     "production": {
       "android": {
         "distribution": "internal",
-        "buildType": "apk",
-        "env": {
-          "EXPO_PUBLIC_GEMINI_API": "replace_with_your_api_key"
-        }
+        "buildType": "apk"
       },
       "ios": {
         "distribution": "internal",
-        "simulator": false,
-        "env": {
-          "EXPO_PUBLIC_GEMINI_API": "replace_with_your_api_key"
-        }
-      }
+        "simulator": false
+      },
+      "environment": "production"
     }
   },
   "submit": {

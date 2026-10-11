@@ -6,6 +6,7 @@ import VolumeEstimationService from "../services/volumeEstimationService";
 import GeminiService from "../services/geminiService";
 import { WeightInputScreenProps } from "../types/navigation";
 import { VolumeEstimate } from "../types/services";
+import { logger } from "../utils/logger";
 
 export default function WeightInputScreen({ navigation, route }: WeightInputScreenProps) {
   const { t } = useTranslation();
@@ -32,7 +33,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       setVolumeEstimate(estimate);
       setWeight(estimate.weight.toString());
     } catch (error) {
-      console.error("Weight estimation failed:", error);
+      logger.error("Weight estimation failed:", error);
       Alert.alert(t("weightInput.estimationFailed"), t("weightInput.enterManually"), [
         { text: t("weightInput.manualInput"), onPress: () => setUseAutoWeight(false) },
         { text: t("results.tryAgain"), onPress: estimateWeight },
@@ -85,10 +86,8 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
         nutritionData: null, // Will be calculated in ResultsScreen
       });
     } catch (error) {
-      console.error("Error proceeding to analysis:", error);
-      Alert.alert(t("weightInput.analysisError"), t("weightInput.failedToAnalyze"), [
-        { text: t("common.ok") },
-      ]);
+      logger.error("Error proceeding to analysis:", error);
+      Alert.alert(t("weightInput.analysisError"), t("weightInput.failedToAnalyze"), [{ text: t("common.ok") }]);
     } finally {
       setIsProcessing(false);
     }
@@ -111,9 +110,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       <Card style={styles.estimateCard} status={volumeEstimate.confidence > 0.7 ? "success" : "warning"}>
         <Layout level="1">
           <Text category="h6" style={styles.estimateTitle}>
-            {isGeminiEstimate
-              ? "🧠 " + t("weightInput.aiSmartEstimate")
-              : "🤖 " + t("weightInput.basicVolumeEstimate")}
+            {isGeminiEstimate ? "🧠 " + t("weightInput.aiSmartEstimate") : "🤖 " + t("weightInput.basicVolumeEstimate")}
           </Text>
           <Layout style={styles.estimateDetails} level="1">
             <Text category="s1">

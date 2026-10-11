@@ -5,6 +5,7 @@ import { WeightEstimate, DailyNutritionContext, GeminiResponse } from "../types/
 import { config } from "../config";
 import i18n from "../i18n/i18n";
 import foodLogService from "./foodLogService";
+import { logger } from "../utils/logger";
 
 /**
  * Enhanced Gemini Service with Personalized Portion Recommendations
@@ -18,7 +19,7 @@ import foodLogService from "./foodLogService";
  *
  * // Basic usage (auto-calculates based on today's food log)
  * const nutritionData = await GeminiService.analyzeFood(imageBase64, 150);
- * console.log(nutritionData.renalDiet.recommendedPortionGrams); // Personalized portion
+ * logger.debug(nutritionData.renalDiet.recommendedPortionGrams); // Personalized portion
  *
  * // Customize daily limits for specific patient needs
  * GeminiService.setDailyLimits({
@@ -83,7 +84,7 @@ export class GeminiService {
         remaining,
       };
     } catch (error) {
-      console.error("Error getting nutrition context:", error);
+      logger.error("Error getting nutrition context:", error);
       // Return default context if unable to get food log data
       return {
         currentIntake: { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 },
@@ -299,7 +300,7 @@ Example calculation logic:
       // Parse JSON response with the same robust method as estimateWeightFromImage
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
-        console.error("Raw response:", responseText);
+        logger.error("Raw response:", responseText);
         throw new Error("Invalid response format from Gemini");
       }
 
@@ -307,13 +308,13 @@ Example calculation logic:
 
       return nutritionData;
     } catch (error: any) {
-      console.error("Error analyzing food with Gemini:", error);
+      logger.error("Error analyzing food with Gemini:", error);
       if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
+        logger.error("API Response Status:", error.response.status);
+        logger.error("API Response Data:", error.response.data);
       }
       if (error.request) {
-        console.error("No response received:", error.request);
+        logger.error("No response received:", error.request);
       }
       throw new Error("Failed to analyze food with Gemini AI. Please check your API configuration and try again.");
     }
@@ -451,7 +452,7 @@ Example calculation logic:
       // Parse JSON response
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
-        console.error("Raw response:", responseText);
+        logger.error("Raw response:", responseText);
         throw new Error("Invalid response format from Gemini");
       }
 
@@ -459,13 +460,13 @@ Example calculation logic:
 
       return nutritionData;
     } catch (error: any) {
-      console.error("Error analyzing food from text with Gemini:", error);
+      logger.error("Error analyzing food from text with Gemini:", error);
       if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
+        logger.error("API Response Status:", error.response.status);
+        logger.error("API Response Data:", error.response.data);
       }
       if (error.request) {
-        console.error("No response received:", error.request);
+        logger.error("No response received:", error.request);
       }
       throw new Error(
         "Failed to analyze food from text with Gemini AI. Please check your API configuration and try again."
@@ -562,10 +563,10 @@ Respond in this exact JSON format:
         volume: geminiResult.volume || undefined,
       };
     } catch (error: any) {
-      console.error("Error with Gemini weight estimation:", error);
+      logger.error("Error with Gemini weight estimation:", error);
       if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
+        logger.error("API Response Status:", error.response.status);
+        logger.error("API Response Data:", error.response.data);
       }
       throw new Error("Failed to estimate weight from image. Please enter weight manually.");
     }
@@ -574,7 +575,7 @@ Respond in this exact JSON format:
   // Method to set API key (call this in your app initialization)
   public setApiKey(apiKey: string): void {
     // In a real app, you'd want to store this securely
-    console.log("Gemini API key set");
+    logger.debug("Gemini API key set");
   }
 
   /**
@@ -582,7 +583,7 @@ Respond in this exact JSON format:
    */
   public setDailyLimits(limits: Partial<typeof this.CKD_DAILY_LIMITS>): void {
     Object.assign(this.CKD_DAILY_LIMITS, limits);
-    console.log("Updated daily limits:", this.CKD_DAILY_LIMITS);
+    logger.debug("Updated daily limits:", this.CKD_DAILY_LIMITS);
   }
 
   /**
@@ -677,17 +678,17 @@ Respond in this exact JSON format:
       // Parse JSON response
       const jsonMatch = responseText.match(/\[[\s\S]*\]/);
       if (!jsonMatch) {
-        console.error("Raw response:", responseText);
+        logger.error("Raw response:", responseText);
         throw new Error("Invalid response format from Gemini");
       }
 
       const recipes: RecipeSearchResult[] = JSON.parse(jsonMatch[0]);
       return recipes;
     } catch (error: any) {
-      console.error("Error searching recipes with Gemini:", error);
+      logger.error("Error searching recipes with Gemini:", error);
       if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
+        logger.error("API Response Status:", error.response.status);
+        logger.error("API Response Data:", error.response.data);
       }
       throw new Error("Failed to search recipes. Please try again.");
     }
@@ -851,17 +852,17 @@ Respond in this exact JSON format:
       // Parse JSON response
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
-        console.error("Raw response:", responseText);
+        logger.error("Raw response:", responseText);
         throw new Error("Invalid response format from Gemini");
       }
 
       const recipeDetails: RecipeDetails = JSON.parse(jsonMatch[0]);
       return recipeDetails;
     } catch (error: any) {
-      console.error("Error getting recipe details with Gemini:", error);
+      logger.error("Error getting recipe details with Gemini:", error);
       if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
+        logger.error("API Response Status:", error.response.status);
+        logger.error("API Response Data:", error.response.data);
       }
       throw new Error("Failed to get recipe details. Please try again.");
     }
