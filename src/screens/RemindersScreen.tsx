@@ -267,7 +267,11 @@ const RemindersScreen: React.FC = () => {
       />
 
       {/* Floating Action Button */}
-      <TouchableOpacity style={styles.fab} onPress={handleAddPress} activeOpacity={0.8}>
+      <TouchableOpacity
+        style={[styles.fab, { bottom: insets.bottom + 24 }]}
+        onPress={handleAddPress}
+        activeOpacity={0.8}
+      >
         <Text style={styles.fabIcon}>+</Text>
       </TouchableOpacity>
     </View>
@@ -327,7 +331,7 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: "absolute",
-    bottom: 50,
+    bottom: 24,
     right: 20,
     width: 56,
     height: 56,

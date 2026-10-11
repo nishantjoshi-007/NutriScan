@@ -12,6 +12,7 @@ import {
 import { Text } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface AddFoodModalProps {
   visible: boolean;
@@ -43,6 +44,7 @@ const PORTION_UNITS = [
 
 const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit, loading = false }) => {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [foodDescription, setFoodDescription] = useState("");
   const [portionAmount, setPortionAmount] = useState("100");
   const [portionUnit, setPortionUnit] = useState(PORTION_UNITS[0]);
@@ -191,7 +193,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit,
         </ScrollView>
 
         {/* Submit Button */}
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
           <TouchableOpacity
             style={[styles.submitButton, (!foodDescription.trim() || loading) && styles.submitButtonDisabled]}
             onPress={handleSubmit}
@@ -417,7 +419,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     padding: 16,
-    paddingBottom: 32,
+    paddingBottom: 16,
     backgroundColor: "#F6F7F6",
   },
   submitButton: {

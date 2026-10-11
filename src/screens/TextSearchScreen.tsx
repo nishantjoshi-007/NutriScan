@@ -178,7 +178,7 @@ export default function TextSearchScreen() {
         </ScrollView>
 
         {/* Floating Analyze Button */}
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
           <TouchableOpacity
             style={[styles.analyzeButton, (!searchText.trim() || isProcessing) && styles.analyzeButtonDisabled]}
             onPress={analyzeFood}
@@ -320,7 +320,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingBottom: 32,
+    paddingBottom: 16,
     paddingTop: 16,
     backgroundColor: "transparent",
   },

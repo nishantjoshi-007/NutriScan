@@ -18,12 +18,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { CameraScreenProps } from "../types/navigation";
 import { logger } from "../utils/logger";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const FRAME_SIZE = Math.min(SCREEN_WIDTH * 0.75, 280);
 
 export default function CameraScreen({ navigation }: CameraScreenProps) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [facing, setFacing] = useState<CameraType>("back");
   const [flashMode, setFlashMode] = useState<FlashMode>("off");
   const [permission, requestPermission] = useCameraPermissions();
@@ -112,7 +114,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
 
       // Launch image picker
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [4, 3],
         quality: 0.8,
@@ -163,12 +165,12 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           />
 
           {/* Close Button */}
-          <TouchableOpacity style={styles.topLeftButton} onPress={retakePicture}>
+          <TouchableOpacity style={[styles.topLeftButton, { top: insets.top + 12 }]} onPress={retakePicture}>
             <Ionicons name="close" size={26} color="#FFFFFF" />
           </TouchableOpacity>
 
           {/* Preview Actions */}
-          <View style={styles.previewActionsContainer}>
+          <View style={[styles.previewActionsContainer, { paddingBottom: insets.bottom + 24 }]}>
             <Text style={styles.previewTitle}>{t("camera.useThisPhoto")}</Text>
             <View style={styles.previewButtonRow}>
               <TouchableOpacity style={styles.retakeButton} onPress={retakePicture}>
@@ -201,7 +203,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         <LinearGradient colors={["transparent", "rgba(0,0,0,0.6)"]} style={styles.bottomGradient} />
 
         {/* Top Controls */}
-        <View style={styles.topControls}>
+        <View style={[styles.topControls, { paddingTop: insets.top + 12 }]}>
           {/* Close Button */}
           <TouchableOpacity style={styles.topButton} onPress={handleClose}>
             <Ionicons name="close" size={26} color="#FFFFFF" />
@@ -248,7 +250,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         </View>
 
         {/* Bottom Controls */}
-        <View style={styles.bottomControls}>
+        <View style={[styles.bottomControls, { paddingBottom: insets.bottom + 24 }]}>
           <Text style={styles.helperText}>{t("camera.alignFood")}</Text>
 
           <View style={styles.controlsRow}>
@@ -365,7 +367,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 20,
-    paddingTop: 56,
+    paddingTop: 12,
     zIndex: 10,
   },
   topButton: {
@@ -381,7 +383,7 @@ const styles = StyleSheet.create({
   },
   topLeftButton: {
     position: "absolute",
-    top: 56,
+    top: 12,
     left: 20,
     width: 44,
     height: 44,
@@ -481,7 +483,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 40,
+    paddingBottom: 24,
     paddingTop: 20,
     alignItems: "center",
     zIndex: 10,
@@ -551,7 +553,7 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   previewGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   previewActionsContainer: {
     position: "absolute",
@@ -559,7 +561,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 20,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
   previewTitle: {
     color: "#FFFFFF",

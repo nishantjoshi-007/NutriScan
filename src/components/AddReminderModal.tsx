@@ -154,7 +154,7 @@ const AddReminderModal: React.FC<AddReminderModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <SafeAreaView style={styles.container} edges={["top"]}>
+      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
         <View style={styles.contentWrapper}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.keyboardView}>
             {/* Header */}
@@ -293,7 +293,7 @@ const AddReminderModal: React.FC<AddReminderModalProps> = ({
                     </View>
                     <Text style={styles.previewDateTime}>
                       {formatDate(date)} • {formatTime(date)}
-                      {repeat !== "none" && ` • ${t(`reminders.repeat.${repeat}`)}`}
+                      {repeat !== "none" ? ` • ${t(`reminders.repeat.${repeat}`)}` : ""}
                     </Text>
                   </View>
                 </View>

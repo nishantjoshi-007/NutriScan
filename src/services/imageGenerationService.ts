@@ -1,7 +1,7 @@
 // Image Generation Service using Google Imagen 4.0
 // Features: Queue system, persistent storage, food name normalization for reuse
 import { config } from "../config";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "../utils/logger";
 

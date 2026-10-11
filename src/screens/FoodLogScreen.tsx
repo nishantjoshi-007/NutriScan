@@ -423,12 +423,21 @@ export default function FoodLogScreen() {
 
       {/* Date Picker */}
       {showDatePicker && (
-        <DateTimePicker
-          value={selectedDate}
-          mode="date"
-          display={Platform.OS === "ios" ? "spinner" : "default"}
-          onChange={handleDatePickerChange}
-        />
+        <View>
+          <DateTimePicker
+            value={selectedDate}
+            mode="date"
+            display={Platform.OS === "ios" ? "spinner" : "default"}
+            onChange={handleDatePickerChange}
+          />
+          {Platform.OS === "ios" && (
+            <View style={styles.datePickerDoneRow}>
+              <TouchableOpacity onPress={() => setShowDatePicker(false)} style={styles.datePickerDoneBtn}>
+                <Text style={styles.datePickerDoneText}>{t("common.done")}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
       )}
 
       {/* Week Navigator */}
@@ -527,7 +536,11 @@ export default function FoodLogScreen() {
       </ScrollView>
 
       {/* Floating Action Button */}
-      <TouchableOpacity style={styles.fab} onPress={() => setAddModalVisible(true)} activeOpacity={0.9}>
+      <TouchableOpacity
+        style={[styles.fab, { bottom: insets.bottom + 72 }]}
+        onPress={() => setAddModalVisible(true)}
+        activeOpacity={0.9}
+      >
         <Ionicons name="add" size={28} color="#FFFFFF" />
       </TouchableOpacity>
 
@@ -882,9 +895,24 @@ const styles = StyleSheet.create({
   bottomPadding: {
     height: 20,
   },
+  datePickerDoneRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  datePickerDoneBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  datePickerDoneText: {
+    color: "#4CAF50",
+    fontWeight: "600",
+    fontSize: 16,
+  },
   fab: {
     position: "absolute",
-    bottom: 100,
+    bottom: 72,
     right: 20,
     width: 56,
     height: 56,

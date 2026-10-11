@@ -12,7 +12,7 @@ no backend, no auth, everything in AsyncStorage on the device.
 Expo ships breaking changes every SDK release. Before touching any Expo, EAS or
 React Native API:
 
-1. Read the `expo` major version in `package.json` (currently **53**; an upgrade to 57 is planned).
+1. Read the `expo` major version in `package.json` (currently **57**).
 2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
 3. Otherwise fetch `https://docs.expo.dev/llms.txt` and follow its links. Never answer from memory.
 
@@ -32,28 +32,38 @@ npx expo-doctor                 # dependency / config diagnostics
 npx eas-cli build --profile development   # dev client build (eas.json profiles: development, preview, production)
 ```
 
-Run `npm run check` before declaring any task done. Lint currently has ~35 warnings
-(unused vars, exhaustive-deps, import/no-named-as-default) that Phases 5–6 remove; do
-not add new ones. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
+Run `npm run check` before declaring any task done. Lint currently has ~45 warnings (unused
+vars, exhaustive-deps, import/no-named-as-default, and the React Compiler hook rules
+`react-hooks/immutability|set-state-in-effect|refs` downgraded to warn in `eslint.config.js`)
+that Phases 5–6 remove; do not add new ones. Restore those three rules to error and enable
+the React Compiler once Phase 5 lands. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
 
 ## Stack facts that matter
 
-- Expo SDK 53, React Native 0.79, React 19, **New Architecture enabled**, TypeScript strict.
+- Expo SDK 57, React Native 0.86, React 19.2, New Architecture (the only architecture now),
+  Hermes V1, TypeScript 5.9 strict. TypeScript is pinned via `expo.install.exclude` because
+  `react-i18next@15` does not accept TS 6 yet; move to TS 6 when i18next/react-i18next are upgraded.
 - **Managed / CNG**: there are no `ios/` or `android/` folders. Never create or edit them;
   configure native behaviour in `app.json` and config plugins.
 - **Navigation is `@react-navigation/stack`, not Expo Router.** Screens are registered in
   `App.tsx`; params are typed in `src/types/navigation.ts`. Do not migrate to Expo Router
   unless the plan says so.
-- UI: `@ui-kitten/components` with `src/theme/greenTheme.ts`, but only WeightInputScreen
+- UI: `@ui-kitten/components` **6.x** (`@ui-kitten/eva` replaces `@eva-design/eva`) with
+  `src/theme/greenTheme.ts`, but only WeightInputScreen
   really uses it; the rest is plain `StyleSheet` with inline hex colours. A token file and
   shared components are planned (Phase 6). Do not add a third styling approach.
 - AI: Google Gemini via raw `axios` POST (`gemini-flash-lite-latest`) and Imagen 4 Fast for
   food images. No SDK, no response validation yet (zod planned, Phase 4).
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
-- Native modules in use: expo-camera, expo-image-picker, expo-file-system, expo-notifications,
-  @react-native-community/datetimepicker. Anything new with native code needs a dev build
-  (`eas build --profile development`), Expo Go will not load it.
+- Native modules in use: expo-camera, expo-image-picker, expo-file-system (**legacy entry point**
+  `expo-file-system/legacy`; the new `File`/`Directory` API is a planned migration),
+  expo-notifications, expo-splash-screen (config plugin, not the old `splash` key),
+  @react-native-community/datetimepicker, @expo/vector-icons (explicit dependency; Expo plans to
+  replace it with `@react-native-vector-icons/*`).
+- **Expo Go for SDK 57 is not on the app stores.** Run the app with a development build
+  (`npx eas-cli build --profile development`) or install Expo Go for SDK 57 from Expo CLI on
+  Android. Android edge-to-edge is mandatory; all screens use `useSafeAreaInsets()`.
 - EAS project is linked (`extra.eas.projectId` in `app.json`). Android builds are APK,
   internal distribution.
 
@@ -155,19 +165,19 @@ through `plan.md` Phase 3 and 4.
 
 ### Skills to load, by task
 
-| Task                                                       | Load first                                                  |
-| ---------------------------------------------------------- | ----------------------------------------------------------- |
-| Anything touching Expo / EAS / expo-* packages             | `expo-overview` (it routes to the leaf skill)               |
-| SDK upgrade (plan Phase 2)                                 | `expo-upgrade` — it says go 53 → 57 directly, not step-wise |
-| Screens, native controls, sheets, pickers                  | `expo-native-ui`, then `expo-ui` for component choice       |
-| Any UI, palette, tokens, redesign, copy, icon              | `brand-ui-playbook` (overrides other design skills)         |
-| Motion, gestures, press feedback                           | `expo-animation`                                            |
-| Jank, re-renders, startup, bundle size                     | `react-native-best-practices`                               |
-| Builds, TestFlight, Play tracks, store metadata (Phase 12) | `eas-app-stores`; `eas-update` for OTA                      |
-| Dev client builds                                          | `expo-dev-client`                                           |
-| Third-party integration pattern                            | `expo-examples`                                             |
-| Before the push (Phase 10)                                 | `/security-review` on the whole branch                      |
-| Hard bug or regression                                     | `diagnosing-bugs`                                           |
+| Task                                                       | Load first                                            |
+| ---------------------------------------------------------- | ----------------------------------------------------- |
+| Anything touching Expo / EAS / expo-* packages             | `expo-overview` (it routes to the leaf skill)         |
+| SDK upgrade                                                | `expo-upgrade` (done: 53 → 57 on 2026-10-11)          |
+| Screens, native controls, sheets, pickers                  | `expo-native-ui`, then `expo-ui` for component choice |
+| Any UI, palette, tokens, redesign, copy, icon              | `brand-ui-playbook` (overrides other design skills)   |
+| Motion, gestures, press feedback                           | `expo-animation`                                      |
+| Jank, re-renders, startup, bundle size                     | `react-native-best-practices`                         |
+| Builds, TestFlight, Play tracks, store metadata (Phase 12) | `eas-app-stores`; `eas-update` for OTA                |
+| Dev client builds                                          | `expo-dev-client`                                     |
+| Third-party integration pattern                            | `expo-examples`                                       |
+| Before the push (Phase 10)                                 | `/security-review` on the whole branch                |
+| Hard bug or regression                                     | `diagnosing-bugs`                                     |
 
 The Expo MCP server (`mcp__expo__*`) is available for versioned docs search, EAS build
 status and logs; prefer `search_documentation` / `read_documentation` over memory.

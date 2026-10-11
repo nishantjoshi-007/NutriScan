@@ -21,7 +21,7 @@ import GeminiService from "../services/geminiService";
 import searchHistoryService from "../services/searchHistoryService";
 import foodLogService from "../services/foodLogService";
 import imageGenerationService from "../services/imageGenerationService";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { logger } from "../utils/logger";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -1114,7 +1114,7 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.3)",
   },
   heroTextSearch: {

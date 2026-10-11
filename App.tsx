@@ -3,7 +3,7 @@ import React from "react";
 import { NavigationContainer } from "@react-navigation/native";
 import { createStackNavigator } from "@react-navigation/stack";
 import { StatusBar } from "expo-status-bar";
-import * as eva from "@eva-design/eva";
+import * as eva from "@ui-kitten/eva";
 import { ApplicationProvider } from "@ui-kitten/components";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { greenTheme } from "./src/theme/greenTheme";

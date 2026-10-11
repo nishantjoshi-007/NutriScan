@@ -19,12 +19,14 @@ import { RecipeDetails } from "../types/nutrition";
 import { RecipeDetailsScreenProps } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const HERO_HEIGHT = 320;
 
 export default function RecipeDetailsScreen({ navigation, route }: RecipeDetailsScreenProps) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const { recipeName, servings, imageUrl: passedImageUrl } = route.params;
   const [recipeDetails, setRecipeDetails] = useState<RecipeDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -191,7 +193,11 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
           <LinearGradient colors={["transparent", "rgba(246,247,246,0.9)", "#F6F7F6"]} style={styles.bottomGradient} />
 
           {/* Back Button */}
-          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} activeOpacity={0.8}>
+          <TouchableOpacity
+            style={[styles.backButton, { top: insets.top + 8 }]}
+            onPress={() => navigation.goBack()}
+            activeOpacity={0.8}
+          >
             <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
           </TouchableOpacity>
 
@@ -392,7 +398,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       </ScrollView>
 
       {/* Sticky Footer */}
-      <View style={styles.stickyFooter}>
+      <View style={[styles.stickyFooter, { paddingBottom: insets.bottom + 16 }]}>
         <TouchableOpacity style={styles.analyzeButton} onPress={viewNutritionAnalysis} activeOpacity={0.9}>
           <MaterialCommunityIcons name="chart-box-outline" size={22} color="#FFFFFF" />
           <Text style={styles.analyzeButtonText}>{t("recipeDetails.analyzeNutrition")}</Text>
@@ -506,7 +512,7 @@ const styles = StyleSheet.create({
   },
   backButton: {
     position: "absolute",
-    top: 50,
+    top: 8,
     left: 16,
     width: 40,
     height: 40,
@@ -838,7 +844,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(246, 247, 246, 0.95)",
     paddingHorizontal: 16,
     paddingVertical: 16,
-    paddingBottom: 32,
+    paddingBottom: 16,
     borderTopWidth: 1,
     borderTopColor: "#E5E7EB",
   },

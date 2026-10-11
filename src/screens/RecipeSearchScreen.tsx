@@ -354,7 +354,7 @@ export default function RecipeSearchScreen() {
         </ScrollView>
 
         {/* Floating Search Button */}
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
           <TouchableOpacity
             style={[styles.searchButton, (!searchQuery.trim() || isSearching) && styles.searchButtonDisabled]}
             onPress={() => searchRecipes()}
@@ -663,7 +663,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingBottom: 32,
+    paddingBottom: 16,
     paddingTop: 16,
     backgroundColor: "transparent",
   },

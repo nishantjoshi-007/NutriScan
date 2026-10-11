@@ -20,12 +20,14 @@ import LanguageSwitcher from "../components/LanguageSwitcher";
 import SearchHistoryModal from "../components/SearchHistoryModal";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const CARD_WIDTH = 140;
 
 const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
   const [stats, setStats] = useState({ totalSearches: 0, thisWeek: 0, thisMonth: 0 });
   const [loading, setLoading] = useState(true);
@@ -233,7 +235,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         }
       >
         {/* Header Section */}
-        <View style={styles.header}>
+        <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
           <View style={styles.headerLeft}>
             <View style={styles.avatarContainer}>
               <View style={styles.avatar}>
@@ -424,7 +426,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingTop: 60,
+    paddingTop: 16,
     paddingHorizontal: 20,
     paddingBottom: 20,
   },

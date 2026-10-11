@@ -1,15 +1,6 @@
 import React, { useState, useEffect } from "react";
-import {
-  View,
-  StyleSheet,
-  TouchableOpacity,
-  Text,
-  TextInput,
-  Modal,
-  FlatList,
-  SafeAreaView,
-  Alert,
-} from "react-native";
+import { View, StyleSheet, TouchableOpacity, Text, TextInput, Modal, FlatList, Alert } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import { SearchHistoryItem } from "../types/searchHistory";
 import searchHistoryService from "../services/searchHistoryService";
