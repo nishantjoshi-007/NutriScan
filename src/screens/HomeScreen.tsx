@@ -1,35 +1,139 @@
-import React, { useState, useCallback, useRef, useEffect } from "react";
-import {
-  View,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Image,
-  RefreshControl,
-  Dimensions,
-  ActivityIndicator,
-} from "react-native";
-import { Layout, Text, Spinner } from "@ui-kitten/components";
+import React, { useCallback, useEffect, useState } from "react";
+import { Image, type ImageStyle, RefreshControl, ScrollView, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { SearchHistoryItem } from "../types/searchHistory";
-import { HomeScreenProps } from "../types/navigation";
+import { Ionicons } from "@expo/vector-icons";
+import type { SearchHistoryItem } from "../types/searchHistory";
+import type { RootStackParamList, ScreenProps } from "../types/navigation";
+import type { NutritionData } from "../types/nutrition";
 import searchHistoryService from "../services/searchHistoryService";
+import { findAnyCachedImage, generateFoodImage } from "../services/imageGenerationService";
+import { normalizeFoodName } from "../utils/foodName";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import SearchHistoryModal from "../components/SearchHistoryModal";
-import imageGenerationService from "../services/imageGenerationService";
-import { logger } from "../utils/logger";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { SAFETY_PRESENTATION, SafetyStatus, overallSafety } from "../utils/safety";
 import SafetyBadge from "../components/SafetyBadge";
+import { logger } from "../utils/logger";
+import { SAFETY_PRESENTATION, overallSafety } from "../utils/safety";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { toneColors, type Tone } from "../theme/tones";
+import { AppText, Card, EmptyState, LoadingState, Screen, SectionHeader, Spinner } from "../components/ui";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-const CARD_WIDTH = 140;
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+type ActionRoute = Extract<keyof RootStackParamList, "TextSearch" | "RecipeSearch" | "FoodLog" | "Reminders">;
 
-const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
+interface ActionDef {
+  icon: IoniconName;
+  tone: Tone;
+  titleKey: string;
+  route: ActionRoute;
+}
+
+/** The 2x2 quick-action grid under the camera CTA. Tones follow the Phase 6 colour map. */
+const ACTIONS: ActionDef[] = [
+  { icon: "search", tone: "accent", titleKey: "home.textSearch", route: "TextSearch" },
+  { icon: "book-outline", tone: "info", titleKey: "home.recipeSearch", route: "RecipeSearch" },
+  { icon: "list-outline", tone: "info", titleKey: "home.foodLog", route: "FoodLog" },
+  { icon: "notifications-outline", tone: "accent", titleKey: "home.reminders", route: "Reminders" },
+];
+
+const RECENT_CARD_WIDTH = 140;
+
+const useStyles = makeStyles((t) => ({
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: t.spacing.md,
+    paddingTop: t.spacing.lg,
+    paddingBottom: t.spacing.xl,
+  },
+  greeting: { flex: 1, gap: t.spacing.xxs },
+  section: { marginBottom: t.spacing.xxl },
+  statsRow: { flexDirection: "row", gap: t.spacing.md },
+  totalCard: {
+    flex: 1,
+    minHeight: 140,
+    justifyContent: "space-between",
+    backgroundColor: t.colors.accent,
+    borderColor: t.colors.accent,
+    ...t.shadows.md,
+  },
+  totalLabel: { letterSpacing: 1, marginTop: t.spacing.sm },
+  statsColumn: { flex: 1, gap: t.spacing.md },
+  smallCard: { flex: 1, justifyContent: "center", gap: t.spacing.xxs },
+  smallValueRow: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm },
+  statBadge: {
+    backgroundColor: t.colors.accentSoft,
+    paddingHorizontal: t.spacing.sm,
+    paddingVertical: t.spacing.xxs,
+    borderRadius: t.radii.pill,
+  },
+  cameraCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: t.spacing.md,
+    marginBottom: t.spacing.lg,
+    backgroundColor: t.colors.accent,
+    borderColor: t.colors.accent,
+    ...t.shadows.md,
+  },
+  cameraLeft: { flexDirection: "row", alignItems: "center", gap: t.spacing.md, flex: 1 },
+  cameraIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: t.radii.md,
+    backgroundColor: t.colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.md },
+  tile: { flexGrow: 1, flexBasis: "45%", gap: t.spacing.md },
+  tileIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: t.radii.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  recentScroll: { marginHorizontal: -t.spacing.lg },
+  recentContent: { paddingHorizontal: t.spacing.lg, gap: t.spacing.md },
+  recentCard: { width: RECENT_CARD_WIDTH, gap: t.spacing.sm },
+  recentImage: {
+    width: "100%",
+    height: 90,
+    borderRadius: t.radii.md,
+    backgroundColor: t.colors.surfaceAlt,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+}));
+
+interface ActionTileProps {
+  icon: IoniconName;
+  tone: Tone;
+  title: string;
+  onPress: () => void;
+}
+
+function ActionTile({ icon, tone, title, onPress }: ActionTileProps) {
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const tint = toneColors(theme, tone);
+  return (
+    <Card onPress={onPress} accessibilityLabel={title} style={styles.tile}>
+      <View style={[styles.tileIcon, { backgroundColor: tint.bg }]}>
+        <Ionicons name={icon} size={24} color={tint.fg} />
+      </View>
+      <AppText variant="label">{title}</AppText>
+    </Card>
+  );
+}
+
+export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
+  const theme = useAppTheme();
+  const styles = useStyles();
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
   const [stats, setStats] = useState({ totalSearches: 0, thisWeek: 0, thisMonth: 0 });
   const [loading, setLoading] = useState(true);
@@ -37,7 +141,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [searchModalVisible, setSearchModalVisible] = useState(false);
   const [generatedImages, setGeneratedImages] = useState<Map<string, string>>(new Map());
   const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
-  const scrollViewRef = useRef<ScrollView>(null);
 
   // Fill in thumbnails for history items that have neither a camera image nor a persisted
   // generated one. Runs once per loaded history; the cleanup cancels a pass that is still going
@@ -62,14 +165,14 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         if (cancelled) return;
         if (item.imageUri || item.generatedImageUrl) continue;
 
-        const normalizedName = imageGenerationService.normalizeFoodName(item.foodName);
+        const normalizedName = normalizeFoodName(item.foodName);
         try {
-          let imageUri = await imageGenerationService.findAnyCachedImage(item.foodName);
+          let imageUri = await findAnyCachedImage(item.foodName);
           if (cancelled) return;
           if (!imageUri) imageUri = resolvedByName.get(normalizedName) ?? null;
           if (!imageUri) {
             setLoadingImages((prev) => new Set(prev).add(item.id));
-            imageUri = await imageGenerationService.generateFoodImage(item.foodName, "thumbnail");
+            imageUri = await generateFoodImage(item.foodName, "thumbnail");
             if (cancelled) return;
           }
           if (!imageUri) continue;
@@ -93,7 +196,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     };
   }, [history]);
 
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     try {
       const [historyData, statsData] = await Promise.all([
         searchHistoryService.getSearchHistory(),
@@ -108,259 +211,212 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      loadHistory();
-    }, [])
+      void loadHistory();
+    }, [loadHistory])
   );
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadHistory();
+    void loadHistory();
   };
 
-  const handleHistoryItemSelect = (selectedItem: SearchHistoryItem) => {
-    // Get the generated image from state or persisted value
-    const generatedImg = generatedImages.get(selectedItem.id) || selectedItem.generatedImageUrl;
+  const handleHistoryItemSelect = (item: SearchHistoryItem) => {
+    // Rebuild the full analysis from the stored item: identity fields live on the item itself.
+    const nutritionData: NutritionData = {
+      food: item.foodName,
+      calories: item.calories,
+      confidence: item.confidence,
+      weight: item.weight,
+      ...item.nutritionData,
+    };
+    // Generated image from this session's state, or the persisted one.
+    const generatedImageUrl = generatedImages.get(item.id) || item.generatedImageUrl;
     navigation.navigate("Results", {
-      calories: selectedItem.calories,
-      weight: selectedItem.weight,
-      confidence: selectedItem.confidence,
-      summary: selectedItem.summary,
-      imageUri: selectedItem.imageUri,
-      searchText: selectedItem.searchText,
-      nutritionData: selectedItem.nutritionData,
-      generatedImageUrl: generatedImg || undefined,
+      source: "history",
+      weight: item.weight,
+      imageUri: item.imageUri || undefined,
+      searchText: item.searchText,
+      nutritionData,
+      foodName: item.foodName,
+      historyId: item.id,
+      generatedImageUrl: generatedImageUrl || undefined,
     });
   };
 
   // Missing renalDiet is "unknown" (grey, "Not assessed"), never "safe".
-  const getSafetyStatus = (item: SearchHistoryItem): { status: SafetyStatus; label: string; color: string } => {
+  const safetyLabelFor = (item: SearchHistoryItem) => {
     const status = overallSafety(item.nutritionData?.renalDiet);
-    const color = SAFETY_PRESENTATION[status].color;
-    if (status === "avoid") {
-      const concern = item.nutritionData?.renalDiet?.primaryConcerns?.[0];
-      return { status, label: concern || t("safety.avoid"), color };
-    }
-    return { status, label: t(SAFETY_PRESENTATION[status].labelKey), color };
+    const concern = status === "avoid" ? item.nutritionData?.renalDiet?.primaryConcerns?.[0] : undefined;
+    return { status, label: concern || t(SAFETY_PRESENTATION[status].labelKey) };
   };
 
-  const renderRecentScanCard = (item: SearchHistoryItem, index: number) => {
-    const safety = getSafetyStatus(item);
+  const renderRecentScanCard = (item: SearchHistoryItem) => {
+    const safety = safetyLabelFor(item);
     // Priority: camera image > persisted generated > state generated
     const imageSource = item.imageUri || item.generatedImageUrl || generatedImages.get(item.id);
     const isGenerating = loadingImages.has(item.id);
 
     return (
-      <TouchableOpacity
+      <Card
         key={item.id}
-        style={styles.recentCard}
+        padding="sm"
         onPress={() => handleHistoryItemSelect(item)}
-        activeOpacity={0.8}
+        accessibilityLabel={`${item.foodName}, ${safety.label}`}
+        style={styles.recentCard}
       >
-        <View style={styles.recentImageContainer}>
-          {imageSource ? (
-            <Image source={{ uri: imageSource }} style={styles.recentImage} />
-          ) : isGenerating ? (
-            <View style={[styles.recentImage, styles.imagePlaceholder]}>
-              <ActivityIndicator size="small" color="#4CAF50" />
-            </View>
-          ) : (
-            <View style={[styles.recentImage, styles.imagePlaceholder]}>
-              <Ionicons name="restaurant" size={32} color="#9CA3AF" />
-            </View>
-          )}
-        </View>
-        <Text style={styles.recentFoodName} numberOfLines={1}>
+        {imageSource ? (
+          <Image source={{ uri: imageSource }} style={styles.recentImage as ImageStyle} />
+        ) : (
+          <View style={styles.recentImage}>
+            {isGenerating ? (
+              <Spinner size="small" />
+            ) : (
+              <Ionicons name="restaurant-outline" size={32} color={theme.colors.inkMuted} />
+            )}
+          </View>
+        )}
+        <AppText variant="label" numberOfLines={1}>
           {item.foodName}
-        </Text>
-        <View style={styles.recentSafetyRow}>
-          <SafetyBadge status={safety.status} variant="dot" size="sm" label={safety.label} />
-          <Text style={[styles.recentSafetyLabel, { color: safety.color }]} numberOfLines={1}>
-            {safety.label}
-          </Text>
-        </View>
-      </TouchableOpacity>
+        </AppText>
+        <SafetyBadge status={safety.status} variant="inline" size="sm" label={safety.label} />
+      </Card>
     );
   };
 
   if (loading) {
     return (
-      <Layout style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <Spinner size="large" status="success" />
-          <Text style={styles.loadingText}>{t("home.loadingHistory")}</Text>
-        </View>
-      </Layout>
+      <Screen scroll={false}>
+        <LoadingState title={t("home.loadingHistory")} subtitle={t("home.loadingHistorySubtitle")} />
+      </Screen>
     );
   }
 
   return (
-    <Layout style={styles.container}>
-      <ScrollView
-        ref={scrollViewRef}
-        style={styles.scrollView}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#4CAF50"]} tintColor="#4CAF50" />
-        }
+    <>
+      <Screen
+        scrollProps={{
+          refreshControl: (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[theme.colors.accent]}
+              tintColor={theme.colors.accent}
+            />
+          ),
+        }}
       >
-        {/* Header Section */}
-        <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-          <View style={styles.headerLeft}>
-            <View style={styles.avatarContainer}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>N</Text>
-              </View>
-              <View style={styles.onlineIndicator} />
-            </View>
-            <View style={styles.greetingContainer}>
-              <Text style={styles.greetingText}>{t("home.hello")}, Nishant 👋</Text>
-              <Text style={styles.subtitleText}>{t("home.subtitle")}</Text>
-            </View>
+        <View style={styles.header}>
+          <View style={styles.greeting}>
+            <AppText variant="heading">{t("home.greeting")}</AppText>
+            <AppText variant="caption" color="inkSecondary">
+              {t("home.subtitle")}
+            </AppText>
           </View>
-          <LanguageSwitcher style={styles.languageSwitcher} />
+          <LanguageSwitcher />
         </View>
 
-        {/* Stats Section */}
-        <View style={styles.statsSection}>
-          <View style={styles.statsRow}>
-            {/* Total Scans - Large Green Card */}
-            <View style={styles.totalScansCard}>
-              <Ionicons name="bar-chart" size={24} color="rgba(255,255,255,0.8)" />
-              <Text style={styles.totalScansLabel}>{t("home.totalScans").toUpperCase()}</Text>
-              <Text style={styles.totalScansValue}>{stats.totalSearches}</Text>
+        <View style={[styles.section, styles.statsRow]}>
+          <Card style={styles.totalCard} accessibilityLabel={`${t("home.totalScans")}: ${stats.totalSearches}`}>
+            <Ionicons name="bar-chart" size={24} color={theme.colors.onAccent} />
+            <View>
+              <AppText variant="tiny" colorValue={theme.colors.onAccent} style={styles.totalLabel}>
+                {t("home.totalScans").toUpperCase()}
+              </AppText>
+              <AppText variant="display" colorValue={theme.colors.onAccent}>
+                {stats.totalSearches}
+              </AppText>
             </View>
-            {/* Right column with Week and Month */}
-            <View style={styles.statsRightColumn}>
-              <View style={styles.smallStatCard}>
-                <Text style={styles.smallStatLabel}>{t("home.thisWeek")}</Text>
-                <View style={styles.smallStatRow}>
-                  <Text style={styles.smallStatValue}>{stats.thisWeek}</Text>
-                  {stats.thisWeek > 0 && (
-                    <View style={styles.statBadge}>
-                      <Text style={styles.statBadgeText}>+{Math.min(stats.thisWeek, 9)}</Text>
-                    </View>
-                  )}
-                </View>
+          </Card>
+          <View style={styles.statsColumn}>
+            <Card padding="sm" elevated style={styles.smallCard}>
+              <AppText variant="tiny" color="inkSecondary">
+                {t("home.thisWeek")}
+              </AppText>
+              <View style={styles.smallValueRow}>
+                <AppText variant="title">{stats.thisWeek}</AppText>
+                {stats.thisWeek > 0 ? (
+                  <View style={styles.statBadge}>
+                    <AppText variant="tiny" color="accentInk">
+                      +{Math.min(stats.thisWeek, 9)}
+                    </AppText>
+                  </View>
+                ) : null}
               </View>
-              <View style={styles.smallStatCard}>
-                <Text style={styles.smallStatLabel}>{t("home.thisMonth")}</Text>
-                <Text style={styles.smallStatValue}>{stats.thisMonth}</Text>
-              </View>
-            </View>
+            </Card>
+            <Card padding="sm" elevated style={styles.smallCard}>
+              <AppText variant="tiny" color="inkSecondary">
+                {t("home.thisMonth")}
+              </AppText>
+              <AppText variant="title">{stats.thisMonth}</AppText>
+            </Card>
           </View>
         </View>
 
-        {/* Quick Actions Section */}
-        <View style={styles.quickActionsSection}>
-          <Text style={styles.sectionTitle}>{t("home.quickActions")}</Text>
-
-          {/* Camera Scan - Full Width Primary Button */}
-          <TouchableOpacity
-            style={styles.cameraScanButton}
+        <View style={styles.section}>
+          <SectionHeader title={t("home.quickActions")} />
+          <Card
             onPress={() => navigation.navigate("Camera")}
-            activeOpacity={0.9}
+            accessibilityLabel={`${t("home.scanNewFood")}. ${t("home.scanNewFoodSubtitle")}`}
+            style={styles.cameraCard}
           >
-            <View style={styles.cameraScanLeft}>
-              <View style={styles.cameraScanIconContainer}>
-                <Ionicons name="camera-outline" size={24} color="#4CAF50" />
+            <View style={styles.cameraLeft}>
+              <View style={styles.cameraIcon}>
+                <Ionicons name="camera-outline" size={24} color={theme.colors.accent} />
               </View>
-              <View>
-                <Text style={styles.cameraScanTitle}>{t("home.scanNewFood")}</Text>
-                <Text style={styles.cameraScanSubtitle}>{t("home.scanNewFoodSubtitle")}</Text>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" colorValue={theme.colors.onAccent}>
+                  {t("home.scanNewFood")}
+                </AppText>
+                <AppText variant="tiny" colorValue={theme.colors.onAccent}>
+                  {t("home.scanNewFoodSubtitle")}
+                </AppText>
               </View>
             </View>
-            <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
-
-          {/* 2x2 Grid */}
-          <View style={styles.actionGrid}>
-            {/* Text Search */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => navigation.navigate("TextSearch")}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.actionIconContainer, { backgroundColor: "#E8F5E9" }]}>
-                <Ionicons name="search" size={24} color="#4CAF50" />
-              </View>
-              <Text style={styles.actionLabel}>{t("home.textSearch")}</Text>
-            </TouchableOpacity>
-
-            {/* Recipes */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => navigation.navigate("RecipeSearch")}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.actionIconContainer, { backgroundColor: "#FFF3E0" }]}>
-                <MaterialCommunityIcons name="book-open-variant" size={24} color="#FF9800" />
-              </View>
-              <Text style={styles.actionLabel}>{t("home.recipeSearch")}</Text>
-            </TouchableOpacity>
-
-            {/* My Log */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => navigation.navigate("FoodLog")}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.actionIconContainer, { backgroundColor: "#E3F2FD" }]}>
-                <MaterialCommunityIcons name="playlist-edit" size={24} color="#2196F3" />
-              </View>
-              <Text style={styles.actionLabel}>{t("home.foodLog")}</Text>
-            </TouchableOpacity>
-
-            {/* Reminders */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => navigation.navigate("Reminders")}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.actionIconContainer, { backgroundColor: "#F3E5F5" }]}>
-                <Ionicons name="notifications" size={24} color="#9C27B0" />
-              </View>
-              <Text style={styles.actionLabel}>{t("home.reminders")}</Text>
-            </TouchableOpacity>
+            <Ionicons name="arrow-forward" size={24} color={theme.colors.onAccent} />
+          </Card>
+          <View style={styles.grid}>
+            {ACTIONS.map((action) => (
+              <ActionTile
+                key={action.route}
+                icon={action.icon}
+                tone={action.tone}
+                title={t(action.titleKey)}
+                onPress={() => navigation.navigate(action.route)}
+              />
+            ))}
           </View>
         </View>
 
-        {/* Recent Scans Section */}
-        <View style={styles.recentScansSection}>
-          <View style={styles.recentScansHeader}>
-            <Text style={styles.sectionTitle}>{t("home.recentScans")}</Text>
-            {history.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchModalVisible(true)}>
-                <Text style={styles.viewAllText}>{t("home.viewAll")}</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
+        <View style={styles.section}>
+          <SectionHeader
+            title={t("home.recentScans")}
+            action={
+              history.length > 0 ? { label: t("home.viewAll"), onPress: () => setSearchModalVisible(true) } : undefined
+            }
+          />
           {history.length === 0 ? (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIconContainer}>
-                <Ionicons name="search-outline" size={48} color="#9CA3AF" />
-              </View>
-              <Text style={styles.emptyTitle}>{t("home.noScansYet")}</Text>
-              <Text style={styles.emptySubtitle}>{t("home.noScansSubtitle")}</Text>
-            </View>
+            <EmptyState
+              inline
+              icon="search-outline"
+              title={t("home.noScansYet")}
+              subtitle={t("home.noScansSubtitle")}
+            />
           ) : (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.recentScansScroll}
+              style={styles.recentScroll}
+              contentContainerStyle={styles.recentContent}
             >
-              {history.slice(0, 10).map((item, index) => renderRecentScanCard(item, index))}
+              {history.slice(0, 10).map(renderRecentScanCard)}
             </ScrollView>
           )}
         </View>
-
-        <View style={styles.bottomPadding} />
-      </ScrollView>
+      </Screen>
 
       <SearchHistoryModal
         visible={searchModalVisible}
@@ -368,347 +424,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         onItemSelect={handleHistoryItemSelect}
         title={t("home.findMore")}
       />
-    </Layout>
+    </>
   );
-};
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F6F7F6",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 20,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: "#4CAF50",
-    fontWeight: "500",
-  },
-
-  // Header
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingTop: 16,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
-  headerLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  avatarContainer: {
-    position: "relative",
-    marginRight: 12,
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#4CAF50",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "rgba(76, 175, 80, 0.2)",
-  },
-  avatarText: {
-    color: "#FFFFFF",
-    fontSize: 20,
-    fontWeight: "bold",
-  },
-  onlineIndicator: {
-    position: "absolute",
-    bottom: 2,
-    right: 2,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#4CAF50",
-    borderWidth: 2,
-    borderColor: "#F6F7F6",
-  },
-  greetingContainer: {
-    justifyContent: "center",
-  },
-  greetingText: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  subtitleText: {
-    fontSize: 12,
-    color: "#607D62",
-    marginTop: 2,
-  },
-  languageSwitcher: {
-    // Positioned via component
-  },
-
-  // Stats Section
-  statsSection: {
-    paddingHorizontal: 20,
-    marginBottom: 24,
-  },
-  statsRow: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  totalScansCard: {
-    flex: 1,
-    backgroundColor: "#4CAF50",
-    borderRadius: 16,
-    padding: 16,
-    justifyContent: "space-between",
-    minHeight: 140,
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  totalScansLabel: {
-    color: "rgba(255,255,255,0.9)",
-    fontSize: 11,
-    fontWeight: "600",
-    letterSpacing: 1,
-    marginTop: 8,
-  },
-  totalScansValue: {
-    color: "#FFFFFF",
-    fontSize: 36,
-    fontWeight: "bold",
-  },
-  statsRightColumn: {
-    flex: 1,
-    gap: 12,
-  },
-  smallStatCard: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 14,
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  smallStatLabel: {
-    color: "#607D62",
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  smallStatRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  smallStatValue: {
-    color: "#111811",
-    fontSize: 24,
-    fontWeight: "bold",
-  },
-  statBadge: {
-    backgroundColor: "rgba(76, 175, 80, 0.1)",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  statBadgeText: {
-    color: "#4CAF50",
-    fontSize: 10,
-    fontWeight: "bold",
-  },
-
-  // Quick Actions
-  quickActionsSection: {
-    paddingHorizontal: 20,
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 16,
-  },
-  cameraScanButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#4CAF50",
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  cameraScanLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  cameraScanIconContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.9)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  cameraScanTitle: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  cameraScanSubtitle: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: 12,
-    marginTop: 2,
-  },
-  actionGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-  actionCard: {
-    width: (SCREEN_WIDTH - 52) / 2,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  actionIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  actionLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#111811",
-  },
-
-  // Recent Scans
-  recentScansSection: {
-    marginBottom: 20,
-  },
-  recentScansHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    marginBottom: 16,
-  },
-  viewAllText: {
-    color: "#4CAF50",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  recentScansScroll: {
-    paddingHorizontal: 20,
-    gap: 12,
-  },
-  recentCard: {
-    width: CARD_WIDTH,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 12,
-    marginRight: 12,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  recentImageContainer: {
-    position: "relative",
-    marginBottom: 10,
-  },
-  recentImage: {
-    width: "100%",
-    height: 90,
-    borderRadius: 12,
-    backgroundColor: "#F3F4F6",
-  },
-  imagePlaceholder: {
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  recentFoodName: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 4,
-  },
-  recentSafetyRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  recentSafetyLabel: {
-    fontSize: 12,
-    fontWeight: "500",
-    flexShrink: 1,
-  },
-
-  // Empty State
-  emptyState: {
-    alignItems: "center",
-    paddingVertical: 40,
-    paddingHorizontal: 20,
-  },
-  emptyIconContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: "#F3F4F6",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#374151",
-    marginBottom: 8,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: "#9CA3AF",
-    textAlign: "center",
-  },
-
-  bottomPadding: {
-    height: 20,
-  },
-});
-
-export default HomeScreen;
+}

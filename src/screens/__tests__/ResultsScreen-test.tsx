@@ -6,11 +6,8 @@ import ResultsScreen from "../ResultsScreen";
 import gemini from "../../services/geminiService";
 import searchHistoryService from "../../services/searchHistoryService";
 import foodLogService from "../../services/foodLogService";
-import imageGenerationService from "../../services/imageGenerationService";
+import { generateFoodImage } from "../../services/imageGenerationService";
 import { toLocalDateString } from "../../utils/date";
-
-// The default export is a mocked object; go through an alias so the import plugin does not read it as a namespace.
-const imageMocks = imageGenerationService as unknown as { generateFoodImage: jest.Mock };
 
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
@@ -30,10 +27,8 @@ jest.mock("../../services/foodLogService", () => ({
 }));
 jest.mock("../../services/imageGenerationService", () => ({
   __esModule: true,
-  default: {
-    getCachedImage: jest.fn().mockResolvedValue(null),
-    generateFoodImage: jest.fn().mockResolvedValue(null),
-  },
+  getCachedImage: jest.fn().mockResolvedValue(null),
+  generateFoodImage: jest.fn().mockResolvedValue(null),
 }));
 jest.mock("expo-file-system/legacy", () => ({
   getInfoAsync: jest.fn().mockResolvedValue({ exists: false }),
@@ -59,7 +54,7 @@ const minerals = {
   magnesium: 10,
   phosphorus: 50,
   potassium: 200,
-  sodium: 100,
+  sodium: 35,
   zinc: 1,
   selenium: 1,
 };
@@ -95,21 +90,31 @@ function renderResults(params: Record<string, unknown>) {
   return render(<ResultsScreen navigation={navigation} route={route} />);
 }
 
-const savedParams = (renalDiet: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-  imageUri: "",
-  calories: 120,
+/** A history item: the analysis arrives fully formed, calories and confidence inside `nutritionData`. */
+const historyParams = (renalDiet: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+  source: "history",
   weight: 100,
-  searchText: "Rice",
-  summary: { macros, vitamins: [], minerals: [], warnings: [], tips: [] },
-  nutritionData: { food: "Rice", macros, minerals, vitamins, renalDiet },
+  foodName: "Rice",
+  historyId: "h1",
+  nutritionData: { food: "Rice", calories: 120, macros, minerals, vitamins, renalDiet },
   ...extra,
 });
+
+const analysisResult = {
+  food: "Rice",
+  calories: 120,
+  confidence: 0.9,
+  macros,
+  vitamins,
+  minerals,
+  renalDiet: { ...baseRenalDiet, overallSafetyFlag: "caution" },
+};
 
 describe("<ResultsScreen /> safety rendering", () => {
   beforeEach(() => jest.clearAllMocks());
 
   test("renalDiet without overallSafetyFlag renders 'Not assessed', never 'Safe', and does not call Gemini", async () => {
-    const screen = await renderResults(savedParams(baseRenalDiet));
+    const screen = await renderResults(historyParams(baseRenalDiet));
     expect(screen.getAllByText("Not assessed").length).toBeGreaterThan(0);
     expect(screen.queryByText("Safe")).toBeNull();
     expect(gemini.analyzeFood).not.toHaveBeenCalled();
@@ -117,26 +122,34 @@ describe("<ResultsScreen /> safety rendering", () => {
   });
 
   test("overallSafetyFlag 'caution' renders 'Use with caution'", async () => {
-    const screen = await renderResults(savedParams({ ...baseRenalDiet, overallSafetyFlag: "caution" }));
+    const screen = await renderResults(historyParams({ ...baseRenalDiet, overallSafetyFlag: "caution" }));
     expect(screen.getAllByText("Use with caution").length).toBeGreaterThan(0);
   });
 
-  test("no confidence param shows no confidence badge", async () => {
-    const screen = await renderResults(savedParams(baseRenalDiet));
+  test("no confidence in the data shows no confidence badge", async () => {
+    const screen = await renderResults(historyParams(baseRenalDiet));
     expect(screen.queryByText(/\d+% confidence/i)).toBeNull();
     expect(screen.queryByText(/confidence/i)).toBeNull();
   });
 
   test("the medical disclaimer banner is present", async () => {
-    const screen = await renderResults(savedParams(baseRenalDiet));
+    const screen = await renderResults(historyParams(baseRenalDiet));
     expect(screen.getByText("Not medical advice")).toBeTruthy();
   });
 
   test("legacy history item with no renalDiet block still renders as unknown", async () => {
-    const screen = await renderResults({ ...savedParams(baseRenalDiet), nutritionData: { food: "Rice" } });
+    const screen = await renderResults({ ...historyParams(baseRenalDiet), nutritionData: { food: "Rice" } });
     expect(screen.getAllByText("Not assessed").length).toBeGreaterThan(0);
     expect(screen.queryByText("Safe")).toBeNull();
     expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
+  });
+
+  test("mineral rows format value and unit through i18n", async () => {
+    const screen = await renderResults(historyParams(baseRenalDiet));
+    expect(screen.getAllByText("35 mg").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("50 mg").length).toBeGreaterThan(0);
+    expect(screen.getByText("120 kcal")).toBeTruthy();
+    expect(screen.getAllByText("100 g").length).toBeGreaterThan(0);
   });
 });
 
@@ -147,8 +160,9 @@ describe("<ResultsScreen /> add to log", () => {
   });
 
   test("two quick taps add the entry once, dated with the device-local day", async () => {
-    const screen = await renderResults(savedParams(baseRenalDiet));
-    const button = screen.getByText("Add to Daily Log");
+    const screen = await renderResults(historyParams(baseRenalDiet));
+    const button = screen.getByTestId("results-add-to-log");
+    screen.getByText("Add to Daily Log");
 
     await fireEvent.press(button);
     await fireEvent.press(button);
@@ -158,9 +172,10 @@ describe("<ResultsScreen /> add to log", () => {
     expect(entry.date).toBe(toLocalDateString());
     expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(entry.foodName).toBe("Rice");
-    // Alert shows once; the button is disabled afterwards so the same result cannot be logged twice.
+    // Alert shows once; the button is disabled and relabelled so the same result cannot be logged twice.
     await waitFor(() => expect(Alert.alert).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("results-add-to-log")).toBeDisabled();
+    await screen.findByText("Added");
   });
 });
 
@@ -170,20 +185,37 @@ describe("<ResultsScreen /> analysis flow", () => {
     jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
 
-  test("links the generated hero image to the history item saved for this analysis", async () => {
-    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce({
-      food: "Rice",
+  test("source 'text' analyses once with (searchText, weight, 'g') and saves history without a summary", async () => {
+    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
+
+    const screen = await renderResults({ source: "text", weight: 150, searchText: "rice" });
+
+    await screen.findAllByText("Use with caution");
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledWith("rice", 150, "g");
+    expect(gemini.analyzeFood).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1));
+    const saved = (searchHistoryService.saveSearch as jest.Mock).mock.calls[0][0];
+    expect("summary" in saved).toBe(false);
+    expect(saved).toMatchObject({
+      foodName: "Rice",
       calories: 120,
       confidence: 0.9,
-      macros,
-      vitamins,
-      minerals,
-      renalDiet: { ...baseRenalDiet, overallSafetyFlag: "caution" },
+      weight: 150,
+      searchText: "rice",
+      searchType: "text_search",
+      nutritionData: { macros, vitamins, minerals, renalDiet: analysisResult.renalDiet },
     });
-    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-1");
-    imageMocks.generateFoodImage.mockResolvedValueOnce("file:///x.png");
+    expect(screen.getByText("90% confidence")).toBeTruthy();
+  });
 
-    const screen = await renderResults({ imageUri: "", calories: 0, weight: 100, searchText: "rice" });
+  test("links the generated hero image to the history item saved for this analysis", async () => {
+    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
+    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-1");
+    (generateFoodImage as jest.Mock).mockResolvedValueOnce("file:///x.png");
+
+    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
 
     await waitFor(() =>
       expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledWith("hist-1", "file:///x.png")
@@ -195,12 +227,25 @@ describe("<ResultsScreen /> analysis flow", () => {
     expect(Alert.alert).not.toHaveBeenCalled();
   });
 
-  test("a failed analysis shows exactly one alert", async () => {
+  test("a history item without an image links its generated hero image by historyId, with no model call", async () => {
+    (generateFoodImage as jest.Mock).mockResolvedValueOnce("file:///y.png");
+
+    await renderResults(historyParams(baseRenalDiet, { historyId: "h-42" }));
+
+    await waitFor(() =>
+      expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledWith("h-42", "file:///y.png")
+    );
+    expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
+    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
+    expect(gemini.analyzeFood).not.toHaveBeenCalled();
+  });
+
+  test("a failed analysis shows exactly one alert and offers retry", async () => {
     jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
     (gemini.analyzeFoodFromText as jest.Mock).mockRejectedValueOnce(new Error("boom"));
-    const screen = await renderResults({ imageUri: "", calories: 0, weight: 100, searchText: "rice" });
+    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
 
-    await screen.findByText("Try Again");
+    await screen.findByText("Try again");
     expect(Alert.alert).toHaveBeenCalledTimes(1);
     expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
   });

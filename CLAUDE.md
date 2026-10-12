@@ -52,10 +52,9 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
 - **Navigation is `@react-navigation/stack`, not Expo Router.** Screens are registered in
   `App.tsx`; params are typed in `src/types/navigation.ts`. Do not migrate to Expo Router
   unless the plan says so.
-- UI: `@ui-kitten/components` **6.x** (`@ui-kitten/eva` replaces `@eva-design/eva`) with
-  `src/theme/greenTheme.ts`, but only WeightInputScreen
-  really uses it; the rest is plain `StyleSheet` with inline hex colours. A token file and
-  shared components are planned (Phase 6). Do not add a third styling approach.
+- UI: an in-house kit in `src/components/ui/` on a semantic theme (`src/theme/`): `useAppTheme()`
+  gives colours/spacing/radii/typography/shadows; `makeStyles(theme => styles)` replaces
+  `StyleSheet.create`. Light theme today, dark theme in Phase 9 (same keys). No UI Kitten.
 - AI: Google Gemini via `src/services/ai/geminiClient.ts` (global `fetch`, `x-goog-api-key` header,
   timeout, retry on 429/5xx, structured output). Models are pinned in `src/config/index.ts`:
   `gemini-3.5-flash-lite` for text/vision, `gemini-3.1-flash-lite-image` for thumbnails (Imagen is
@@ -83,7 +82,9 @@ index.ts                    # registerRootComponent
 src/
   screens/                  # one file per route (Home, Camera, WeightInput, TextSearch,
                             #   Results, RecipeSearch, RecipeDetails, FoodLog, Reminders)
-  components/               # AddFoodModal, AddReminderModal, SearchHistoryModal, LanguageSwitcher
+  components/               # AddFoodModal, AddReminderModal, SearchHistoryModal, LanguageSwitcher,
+                            #   SafetyBadge, MedicalDisclaimer
+    ui/                     #   the component kit (see Conventions)
   services/                 # singletons, default-exported instances
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
     geminiService.ts        #   prompts + mapping to app types (food, text, weight, recipes)
@@ -95,7 +96,7 @@ src/
   utils/                    # date (local day keys), weight, foodName, safety, logger
   types/                    # nutrition.ts is the core shape; navigation.ts the param list
   i18n/                     # i18n.ts + locales/
-  theme/greenTheme.ts       # UI Kitten theme overrides
+  theme/                    # tokens (primitives), theme (semantic AppTheme), ThemeProvider, tones
   config/index.ts           # API URLs, model names, limits, a colour set (one of several)
   constants/ckdLimits.ts    # CKD_DAILY_LIMITS, percentOfLimit
 assets/                     # icon, adaptive-icon, splash
@@ -158,9 +159,22 @@ screens and Phase 4 adds the validation layer.
   `addFoodModal`, `reminders`, `searchHistory`, `language`, `ai`.
 - Services never call `Alert.alert`; they throw, screens decide what to show (existing
   violations are being removed).
-- Prefer editing an existing screen's shared component over adding another inline copy of
-  the header / footer CTA / nutrient row; if no shared component exists yet, create it in
-  `src/components/` and use it from at least two places.
+- Screens compose the kit (`Screen`, `ScreenHeader`, `AppText`, `Button`, `IconButton`,
+  `FooterBar`, `FAB`, `Card`, `Chip`, `Input`, `LoadingState`, `EmptyState`, `ErrorState`,
+  `SectionHeader`, `NutrientRow`, `NutrientLevelCard`, `LimitBar`, `LimitRing`); they never
+  define their own header, footer, card, chip, spinner, empty state or nutrient row. Missing
+  variant → extend the kit, used from at least two places.
+- No hex / rgba literals in `src/screens` or `src/components` (ESLint `no-restricted-syntax`):
+  colours come from `useAppTheme().colors` or `toneColors(theme, tone)`. Text only via `AppText`
+  variants (nothing below `tiny` = 12 pt). Shadows only `theme.shadows`. Touch targets ≥ 44;
+  icon-only controls take an `accessibilityLabel` (IconButton requires it).
+- Units render through `useFormatAmount(value, unit)` (`common.units.*`); null renders
+  "Not available". Status colours come from a `Tone` (`utils/safety` presentation), never a switch.
+- Navigation: every screen is `ScreenProps<"Name">` from `src/types/navigation.ts`; Results takes
+  `ResultsParams` (`source`, `weight`, `nutritionData?`, `foodName?`, `historyId?`…), never
+  calories/confidence/summary at the top level.
+- Imports: `import geminiService from ".../geminiService"` (camelCase instance); image helpers are
+  named exports (`import { generateFoodImage } from ".../imageGenerationService"`).
 - Use `useSafeAreaInsets()` for top and bottom spacing (Android edge-to-edge is on);
   do not hardcode status-bar or nav-bar paddings.
 - Prompts live only in `geminiService.ts`. They do not spell out JSON shapes any more: the zod
@@ -184,19 +198,19 @@ screens and Phase 4 adds the validation layer.
 
 ### Skills to load, by task
 
-| Task                                                       | Load first                                            |
-| ---------------------------------------------------------- | ----------------------------------------------------- |
-| Anything touching Expo / EAS / expo-* packages             | `expo-overview` (it routes to the leaf skill)         |
-| SDK upgrade                                                | `expo-upgrade` (done: 53 → 57 on 2026-10-11)          |
-| Screens, native controls, sheets, pickers                  | `expo-native-ui`, then `expo-ui` for component choice |
-| Any UI, palette, tokens, redesign, copy, icon              | `brand-ui-playbook` (overrides other design skills)   |
-| Motion, gestures, press feedback                           | `expo-animation`                                      |
-| Jank, re-renders, startup, bundle size                     | `react-native-best-practices`                         |
-| Builds, TestFlight, Play tracks, store metadata (Phase 12) | `eas-app-stores`; `eas-update` for OTA                |
-| Dev client builds                                          | `expo-dev-client`                                     |
-| Third-party integration pattern                            | `expo-examples`                                       |
-| Before the push (Phase 10)                                 | `/security-review` on the whole branch                |
-| Hard bug or regression                                     | `diagnosing-bugs`                                     |
+| Task                                                       | Load first                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Anything touching Expo / EAS / expo-* packages             | `expo-overview` (it routes to the leaf skill)                                   |
+| SDK upgrade                                                | `expo-upgrade` (done: 53 → 57 on 2026-10-11)                                    |
+| Screens, native controls, sheets, pickers                  | `expo-native-ui`, then `expo-ui` for component choice                           |
+| Any UI, palette, tokens, redesign, copy, icon              | `brand-ui-playbook` (overrides other design skills); tokens live in `src/theme` |
+| Motion, gestures, press feedback                           | `expo-animation`                                                                |
+| Jank, re-renders, startup, bundle size                     | `react-native-best-practices`                                                   |
+| Builds, TestFlight, Play tracks, store metadata (Phase 12) | `eas-app-stores`; `eas-update` for OTA                                          |
+| Dev client builds                                          | `expo-dev-client`                                                               |
+| Third-party integration pattern                            | `expo-examples`                                                                 |
+| Before the push (Phase 10)                                 | `/security-review` on the whole branch                                          |
+| Hard bug or regression                                     | `diagnosing-bugs`                                                               |
 
 The Expo MCP server (`mcp__expo__*`) is available for versioned docs search, EAS build
 status and logs; prefer `search_documentation` / `read_documentation` over memory.

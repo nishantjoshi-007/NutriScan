@@ -1,107 +1,50 @@
-import { StackNavigationProp } from "@react-navigation/stack";
-import { RouteProp } from "@react-navigation/native";
+import type { StackScreenProps } from "@react-navigation/stack";
+import type { NutritionData } from "./nutrition";
 
 /**
- * Root navigation stack parameter list
- * Defines all screens and their expected parameters
+ * Route params. Every screen receives typed `ScreenProps<"Name">`; no screen calls
+ * `useNavigation()` untyped. Results carries the analysis (or what is needed to run one),
+ * never derived display fields: calories, confidence and the legacy `summary` come from
+ * `nutritionData`.
  */
 export type RootStackParamList = {
   Home: undefined;
   Camera: undefined;
-  WeightInput: {
-    imageUri: string;
-    detectedFood?: string;
-    estimatedWeight?: number;
-    confidence?: number;
-  };
-  Results: {
-    imageUri: string;
-    calories: number;
-    weight: number;
-    /** 0–1 model confidence. Omit when the data was not scored; screens must not invent a value. */
-    confidence?: number;
-    summary: {
-      macros: any;
-      vitamins: any[];
-      minerals: any[];
-      warnings: string[];
-      tips: string[];
-    };
-    nutritionData: any;
-    searchText?: string;
-    generatedImageUrl?: string; // AI-generated image to persist and reuse
-  };
-  FoodLog: undefined;
+  /** A captured photo to weigh. */
+  WeightInput: { imageUri: string };
+  /** Free-text food entry. */
+  TextSearch: undefined;
   RecipeSearch: undefined;
   RecipeDetails: {
     recipeName: string;
     servings?: number;
-    imageUrl?: string; // Pre-generated image from recipe list
+    /** Pre-generated list image, if any. */
+    imageUrl?: string;
   };
-  TextSearch: undefined;
+  FoodLog: undefined;
   Reminders: undefined;
+  Results: ResultsParams;
 };
 
-// Navigation prop types for each screen
-export type HomeScreenNavigationProp = StackNavigationProp<RootStackParamList, "Home">;
+export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog";
 
-export type CameraScreenNavigationProp = StackNavigationProp<RootStackParamList, "Camera">;
-
-export type WeightInputScreenNavigationProp = StackNavigationProp<RootStackParamList, "WeightInput">;
-export type WeightInputScreenRouteProp = RouteProp<RootStackParamList, "WeightInput">;
-
-export type ResultsScreenNavigationProp = StackNavigationProp<RootStackParamList, "Results">;
-export type ResultsScreenRouteProp = RouteProp<RootStackParamList, "Results">;
-
-export type FoodLogScreenNavigationProp = StackNavigationProp<RootStackParamList, "FoodLog">;
-export type FoodLogScreenRouteProp = RouteProp<RootStackParamList, "FoodLog">;
-
-export type RecipeSearchScreenNavigationProp = StackNavigationProp<RootStackParamList, "RecipeSearch">;
-
-export type RecipeDetailsScreenNavigationProp = StackNavigationProp<RootStackParamList, "RecipeDetails">;
-export type RecipeDetailsScreenRouteProp = RouteProp<RootStackParamList, "RecipeDetails">;
-
-export type TextSearchScreenNavigationProp = StackNavigationProp<RootStackParamList, "TextSearch">;
-
-export type RemindersScreenNavigationProp = StackNavigationProp<RootStackParamList, "Reminders">;
-
-// Screen props interfaces
-export interface HomeScreenProps {
-  navigation: HomeScreenNavigationProp;
+export interface ResultsParams {
+  source: ResultsSource;
+  /** Grams analysed (camera / text request, or the stored weight). */
+  weight: number;
+  /** Camera photo to analyse or to show. */
+  imageUri?: string;
+  /** Text description to analyse (source "text") or the label to show (recipe / food log). */
+  searchText?: string;
+  /** Present when the analysis already exists; absent means Results must call the model. */
+  nutritionData?: NutritionData | null;
+  /** Stored name for items opened from history / food log (model name wins when present). */
+  foodName?: string;
+  /** Search-history id for items opened from history, so images link by id. */
+  historyId?: string;
+  /** AI-generated image to show and persist. */
+  generatedImageUrl?: string;
 }
 
-export interface CameraScreenProps {
-  navigation: CameraScreenNavigationProp;
-}
-
-export interface WeightInputScreenProps {
-  navigation: WeightInputScreenNavigationProp;
-  route: WeightInputScreenRouteProp;
-}
-
-export interface ResultsScreenProps {
-  navigation: ResultsScreenNavigationProp;
-  route: ResultsScreenRouteProp;
-}
-
-export interface FoodLogScreenProps {
-  navigation: FoodLogScreenNavigationProp;
-  route: FoodLogScreenRouteProp;
-}
-
-export interface RecipeSearchScreenProps {
-  navigation: RecipeSearchScreenNavigationProp;
-}
-
-export interface RecipeDetailsScreenProps {
-  navigation: RecipeDetailsScreenNavigationProp;
-  route: RecipeDetailsScreenRouteProp;
-}
-
-export interface TextSearchScreenProps {
-  navigation: TextSearchScreenNavigationProp;
-}
-
-export interface RemindersScreenProps {
-  navigation: RemindersScreenNavigationProp;
-}
+/** Props for a screen registered in the stack. */
+export type ScreenProps<T extends keyof RootStackParamList> = StackScreenProps<RootStackParamList, T>;

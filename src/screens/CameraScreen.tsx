@@ -1,30 +1,85 @@
 import React, { useState, useRef, useEffect } from "react";
-import {
-  View,
-  StyleSheet,
-  Alert,
-  Image,
-  TouchableOpacity,
-  Animated,
-  Easing,
-  Dimensions,
-  StatusBar,
-} from "react-native";
+import { Alert, Animated, Dimensions, Easing, Image, Linking, Pressable, StatusBar, View } from "react-native";
+import type { ImageStyle } from "react-native";
 import { CameraView, CameraType, useCameraPermissions, FlashMode } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import { Layout, Text, Spinner } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
-import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { CameraScreenProps } from "../types/navigation";
-import { logger } from "../utils/logger";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { ScreenProps } from "../types/navigation";
+import { logger } from "../utils/logger";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { AppText, Button, EmptyState, FooterBar, IconButton, LoadingState, Screen } from "../components/ui";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const FRAME_SIZE = Math.min(SCREEN_WIDTH * 0.75, 280);
+const CORNER = 28;
+const CAPTURE_SIZE = 76;
 
-export default function CameraScreen({ navigation }: CameraScreenProps) {
+const useStyles = makeStyles((t) => ({
+  fill: { flex: 1 },
+  absoluteFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  topGradient: { position: "absolute", top: 0, left: 0, right: 0, height: 160 },
+  bottomGradient: { position: "absolute", bottom: 0, left: 0, right: 0, height: 240 },
+  topControls: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: t.spacing.lg,
+  },
+  centerContent: { flex: 1, alignItems: "center", justifyContent: "center" },
+  scanFrame: { width: FRAME_SIZE, height: FRAME_SIZE, overflow: "hidden" },
+  corner: { position: "absolute", width: CORNER, height: CORNER, borderColor: t.colors.accent },
+  cornerTopLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: t.radii.sm },
+  cornerTopRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: t.radii.sm },
+  cornerBottomLeft: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+    borderBottomLeftRadius: t.radii.sm,
+  },
+  cornerBottomRight: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
+    borderBottomRightRadius: t.radii.sm,
+  },
+  scanLine: { position: "absolute", left: 0, right: 0, height: 2, backgroundColor: t.colors.accent, opacity: 0.9 },
+  bottomControls: { paddingHorizontal: t.spacing.xxl, gap: t.spacing.xl, alignItems: "center" },
+  controlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    alignSelf: "stretch",
+  },
+  sideControl: { width: 56, height: 56 },
+  captureOuter: {
+    width: CAPTURE_SIZE,
+    height: CAPTURE_SIZE,
+    borderRadius: CAPTURE_SIZE / 2,
+    borderWidth: 4,
+    borderColor: t.colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  captureInner: {
+    width: CAPTURE_SIZE - 16,
+    height: CAPTURE_SIZE - 16,
+    borderRadius: (CAPTURE_SIZE - 16) / 2,
+    backgroundColor: t.colors.accent,
+  },
+  capturePressed: { opacity: 0.8 },
+  previewImage: { width: "100%", height: "100%" },
+  previewClose: { position: "absolute", left: t.spacing.lg },
+  previewActions: { flexDirection: "row", gap: t.spacing.md },
+}));
+
+export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const [facing, setFacing] = useState<CameraType>("back");
   const [flashMode, setFlashMode] = useState<FlashMode>("off");
@@ -58,66 +113,51 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
 
   if (!permission) {
     return (
-      <Layout style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <Spinner size="giant" status="success" />
-          <Text style={styles.loadingText}>{t("common.loading")}</Text>
-        </View>
-      </Layout>
+      <Screen scroll={false}>
+        <LoadingState />
+      </Screen>
     );
   }
 
   if (!permission.granted) {
     return (
-      <Layout style={styles.container}>
-        <View style={styles.permissionContainer}>
-          <View style={styles.permissionIconContainer}>
-            <Ionicons name="camera-outline" size={64} color="#9CA3AF" />
-          </View>
-          <Text style={styles.permissionTitle}>{t("camera.cameraAccessRequired")}</Text>
-          <Text style={styles.permissionText}>{t("camera.cameraPermissionMessage")}</Text>
-          <TouchableOpacity style={styles.permissionButton} onPress={requestPermission}>
-            <Text style={styles.permissionButtonText}>{t("camera.cameraPermission")}</Text>
-          </TouchableOpacity>
-        </View>
-      </Layout>
+      <Screen scroll={false}>
+        <EmptyState
+          icon="camera-outline"
+          title={t("camera.cameraAccessRequired")}
+          subtitle={t("camera.cameraPermissionMessage")}
+          action={{ label: t("camera.cameraPermission"), onPress: () => void requestPermission() }}
+          secondaryAction={{ label: t("common.openSettings"), onPress: () => void Linking.openSettings() }}
+        />
+      </Screen>
     );
   }
 
   const takePicture = async () => {
-    if (cameraRef.current) {
-      try {
-        // No base64: Results re-reads the file from disk, so keep the payload off the JS heap.
-        const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
-
-        if (photo) {
-          setCapturedImage(photo.uri);
-        }
-      } catch (error) {
-        logger.error("Error taking picture:", error);
-        Alert.alert(t("common.error"), t("camera.failedToTakePhoto"));
-      }
+    if (!cameraRef.current) return;
+    try {
+      // No base64: Results re-reads the file from disk, so keep the payload off the JS heap.
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
+      if (photo) setCapturedImage(photo.uri);
+    } catch (error) {
+      logger.error("Error taking picture:", error);
+      Alert.alert(t("common.error"), t("camera.failedToTakePhoto"));
     }
   };
 
   const pickImageFromGallery = async () => {
     try {
-      // Request media library permissions
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-
       if (status !== "granted") {
         Alert.alert(t("camera.permissionRequired"), t("camera.galleryPermissionMessage"), [{ text: t("common.ok") }]);
         return;
       }
-
-      // Launch image picker
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [4, 3],
         quality: 0.8,
       });
-
       if (!result.canceled && result.assets && result.assets.length > 0) {
         setCapturedImage(result.assets[0].uri);
       }
@@ -127,484 +167,135 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
     }
   };
 
-  const retakePicture = () => {
-    setCapturedImage(null);
-  };
+  const retakePicture = () => setCapturedImage(null);
 
   const proceedToWeightInput = () => {
-    if (capturedImage) {
-      navigation.navigate("WeightInput", { imageUri: capturedImage });
-    }
+    if (capturedImage) navigation.navigate("WeightInput", { imageUri: capturedImage });
   };
 
-  const toggleCameraFacing = () => {
-    setFacing((current) => (current === "back" ? "front" : "back"));
-  };
-
-  const toggleFlash = () => {
-    setFlashMode((current) => (current === "off" ? "on" : "off"));
-  };
-
-  const handleClose = () => {
-    navigation.goBack();
-  };
+  const toggleCameraFacing = () => setFacing((current) => (current === "back" ? "front" : "back"));
+  const toggleFlash = () => setFlashMode((current) => (current === "off" ? "on" : "off"));
 
   if (capturedImage) {
     return (
-      <View style={styles.container}>
+      <Screen scroll={false} safeTop={false} background="dark">
         <StatusBar barStyle="light-content" />
-        <View style={styles.previewContainer}>
-          <Image source={{ uri: capturedImage }} style={styles.previewImage} />
-
-          {/* Gradient Overlay */}
-          <LinearGradient
-            colors={["rgba(0,0,0,0.6)", "transparent", "rgba(0,0,0,0.7)"]}
-            style={styles.previewGradient}
-          />
-
-          {/* Close Button */}
-          <TouchableOpacity style={[styles.topLeftButton, { top: insets.top + 12 }]} onPress={retakePicture}>
-            <Ionicons name="close" size={26} color="#FFFFFF" />
-          </TouchableOpacity>
-
-          {/* Preview Actions */}
-          <View style={[styles.previewActionsContainer, { paddingBottom: insets.bottom + 24 }]}>
-            <Text style={styles.previewTitle}>{t("camera.useThisPhoto")}</Text>
-            <View style={styles.previewButtonRow}>
-              <TouchableOpacity style={styles.retakeButton} onPress={retakePicture}>
-                <Ionicons name="refresh" size={22} color="#FFFFFF" />
-                <Text style={styles.retakeButtonText}>{t("camera.retake")}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.useButton} onPress={proceedToWeightInput}>
-                <Ionicons name="checkmark" size={22} color="#0e1b0e" />
-                <Text style={styles.useButtonText}>{t("camera.usePhoto")}</Text>
-              </TouchableOpacity>
-            </View>
+        <Image
+          source={{ uri: capturedImage }}
+          style={styles.previewImage as ImageStyle}
+          resizeMode="cover"
+          accessibilityLabel={t("camera.previewLabel")}
+        />
+        <LinearGradient
+          colors={[theme.colors.overlayStrong, "transparent", theme.colors.overlayStrong]}
+          style={styles.absoluteFill}
+          pointerEvents="none"
+        />
+        <IconButton
+          icon="close"
+          variant="overlay"
+          accessibilityLabel={t("common.close")}
+          onPress={retakePicture}
+          style={[styles.previewClose, { top: insets.top + theme.spacing.md }]}
+        />
+        <FooterBar>
+          <AppText variant="subheading" color="inkInverse" center>
+            {t("camera.useThisPhoto")}
+          </AppText>
+          <View style={styles.previewActions}>
+            <Button
+              variant="secondary"
+              icon="refresh"
+              label={t("camera.retake")}
+              onPress={retakePicture}
+              style={styles.fill}
+            />
+            <Button icon="checkmark" label={t("camera.usePhoto")} onPress={proceedToWeightInput} style={styles.fill} />
           </View>
-        </View>
-      </View>
+        </FooterBar>
+      </Screen>
     );
   }
 
   return (
-    <View style={styles.container}>
+    <Screen scroll={false} safeTop={false} background="dark">
       <StatusBar barStyle="light-content" />
       <CameraView
-        style={styles.camera}
+        style={styles.fill}
         facing={facing}
         flash={flashMode}
         ref={cameraRef}
         enableTorch={flashMode === "on"}
       >
-        {/* Gradient Overlays */}
-        <LinearGradient colors={["rgba(0,0,0,0.5)", "transparent"]} style={styles.topGradient} />
-        <LinearGradient colors={["transparent", "rgba(0,0,0,0.6)"]} style={styles.bottomGradient} />
+        <LinearGradient
+          colors={[theme.colors.overlayStrong, "transparent"]}
+          style={styles.topGradient}
+          pointerEvents="none"
+        />
+        <LinearGradient
+          colors={["transparent", theme.colors.overlayStrong]}
+          style={styles.bottomGradient}
+          pointerEvents="none"
+        />
 
-        {/* Top Controls */}
-        <View style={[styles.topControls, { paddingTop: insets.top + 12 }]}>
-          {/* Close Button */}
-          <TouchableOpacity style={styles.topButton} onPress={handleClose}>
-            <Ionicons name="close" size={26} color="#FFFFFF" />
-          </TouchableOpacity>
-
-          {/* AI Scanner Label */}
-          <View style={styles.scannerLabel}>
-            <Text style={styles.scannerLabelText}>{t("camera.aiScanner")}</Text>
-          </View>
-
-          {/* Flash Toggle */}
-          <TouchableOpacity
-            style={[styles.topButton, flashMode === "on" && styles.flashOnButton]}
+        <View style={[styles.topControls, { paddingTop: insets.top + theme.spacing.md }]}>
+          <IconButton
+            icon="close"
+            variant="overlay"
+            accessibilityLabel={t("common.close")}
+            onPress={() => navigation.goBack()}
+          />
+          <IconButton
+            icon={flashMode === "on" ? "flash" : "flash-off"}
+            variant="overlay"
+            color={flashMode === "on" ? theme.colors.accent : undefined}
+            accessibilityLabel={flashMode === "on" ? t("camera.flashOff") : t("camera.flashOn")}
             onPress={toggleFlash}
-          >
-            <Ionicons name={flashMode === "on" ? "flash" : "flash-off"} size={24} color="#FFFFFF" />
-          </TouchableOpacity>
+          />
         </View>
 
-        {/* Center Frame */}
         <View style={styles.centerContent}>
           <View style={styles.scanFrame}>
-            {/* Corner Brackets */}
             <View style={[styles.corner, styles.cornerTopLeft]} />
             <View style={[styles.corner, styles.cornerTopRight]} />
             <View style={[styles.corner, styles.cornerBottomLeft]} />
             <View style={[styles.corner, styles.cornerBottomRight]} />
-
-            {/* Scanning Line */}
-            <Animated.View
-              style={[
-                styles.scanLine,
-                {
-                  transform: [{ translateY: scanLineTranslate }],
-                },
-              ]}
-            />
-          </View>
-
-          {/* Detection Label */}
-          <View style={styles.detectingLabel}>
-            <Text style={styles.detectingText}>{t("camera.detectingFood")}</Text>
+            <Animated.View style={[styles.scanLine, { transform: [{ translateY: scanLineTranslate }] }]} />
           </View>
         </View>
 
-        {/* Bottom Controls */}
-        <View style={[styles.bottomControls, { paddingBottom: insets.bottom + 24 }]}>
-          <Text style={styles.helperText}>{t("camera.alignFood")}</Text>
-
+        <View style={[styles.bottomControls, { paddingBottom: insets.bottom + theme.spacing.xxl }]}>
+          <AppText variant="label" color="inkInverse" center>
+            {t("camera.alignFood")}
+          </AppText>
           <View style={styles.controlsRow}>
-            {/* Gallery Button */}
-            <TouchableOpacity style={styles.galleryButton} onPress={pickImageFromGallery}>
-              <Ionicons name="images-outline" size={24} color="#FFFFFF" />
-            </TouchableOpacity>
-
-            {/* Capture Button */}
-            <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
-              <View style={styles.captureButtonOuter}>
-                <View style={styles.captureButtonInner} />
-              </View>
-            </TouchableOpacity>
-
-            {/* Flip Camera */}
-            <TouchableOpacity style={styles.flipButton} onPress={toggleCameraFacing}>
-              <Ionicons name="camera-reverse-outline" size={28} color="#FFFFFF" />
-            </TouchableOpacity>
+            <IconButton
+              icon="images-outline"
+              variant="overlay"
+              size={26}
+              accessibilityLabel={t("camera.openGallery")}
+              onPress={pickImageFromGallery}
+              style={styles.sideControl}
+            />
+            <Pressable
+              onPress={takePicture}
+              accessibilityRole="button"
+              accessibilityLabel={t("camera.takePhoto")}
+              style={({ pressed }) => [styles.captureOuter, pressed && styles.capturePressed]}
+            >
+              <View style={styles.captureInner} />
+            </Pressable>
+            <IconButton
+              icon="camera-reverse-outline"
+              variant="overlay"
+              size={28}
+              accessibilityLabel={t("camera.flipCamera")}
+              onPress={toggleCameraFacing}
+              style={styles.sideControl}
+            />
           </View>
         </View>
       </CameraView>
-    </View>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#000",
-  },
-  camera: {
-    flex: 1,
-  },
-
-  // Loading & Permission States
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#000",
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: "#FFFFFF",
-  },
-  permissionContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#F6F7F6",
-    padding: 40,
-  },
-  permissionIconContainer: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: "#F3F4F6",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 24,
-  },
-  permissionTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 8,
-  },
-  permissionText: {
-    fontSize: 14,
-    color: "#6B7280",
-    textAlign: "center",
-    marginBottom: 24,
-    lineHeight: 22,
-  },
-  permissionButton: {
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 32,
-    paddingVertical: 14,
-    borderRadius: 12,
-  },
-  permissionButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-
-  // Gradients
-  topGradient: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 150,
-    zIndex: 1,
-  },
-  bottomGradient: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 200,
-    zIndex: 1,
-  },
-
-  // Top Controls
-  topControls: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    zIndex: 10,
-  },
-  topButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  flashOnButton: {
-    backgroundColor: "rgba(76, 175, 80, 0.6)",
-  },
-  topLeftButton: {
-    position: "absolute",
-    top: 12,
-    left: 20,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 10,
-  },
-  scannerLabel: {
-    backgroundColor: "rgba(0,0,0,0.4)",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  scannerLabelText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "bold",
-    letterSpacing: 1.5,
-  },
-
-  // Center Content
-  centerContent: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 5,
-  },
-  scanFrame: {
-    width: FRAME_SIZE,
-    height: FRAME_SIZE,
-    position: "relative",
-  },
-  corner: {
-    position: "absolute",
-    width: 32,
-    height: 32,
-    borderColor: "#4CAF50",
-  },
-  cornerTopLeft: {
-    top: 0,
-    left: 0,
-    borderTopWidth: 4,
-    borderLeftWidth: 4,
-    borderTopLeftRadius: 12,
-  },
-  cornerTopRight: {
-    top: 0,
-    right: 0,
-    borderTopWidth: 4,
-    borderRightWidth: 4,
-    borderTopRightRadius: 12,
-  },
-  cornerBottomLeft: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 4,
-    borderLeftWidth: 4,
-    borderBottomLeftRadius: 12,
-  },
-  cornerBottomRight: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 4,
-    borderRightWidth: 4,
-    borderBottomRightRadius: 12,
-  },
-  scanLine: {
-    position: "absolute",
-    left: 8,
-    right: 8,
-    height: 2,
-    backgroundColor: "rgba(76, 175, 80, 0.8)",
-    borderRadius: 1,
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-  },
-  detectingLabel: {
-    marginTop: 24,
-    backgroundColor: "rgba(76, 175, 80, 0.9)",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  detectingText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-
-  // Bottom Controls
-  bottomControls: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingBottom: 24,
-    paddingTop: 20,
-    alignItems: "center",
-    zIndex: 10,
-  },
-  helperText: {
-    color: "rgba(255,255,255,0.9)",
-    fontSize: 16,
-    fontWeight: "500",
-    marginBottom: 24,
-    textShadowColor: "rgba(0,0,0,0.5)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
-  controlsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "100%",
-    paddingHorizontal: 40,
-  },
-  galleryButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.3)",
-  },
-  captureButton: {
-    marginHorizontal: 40,
-  },
-  captureButtonOuter: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 5,
-    borderColor: "#FFFFFF",
-    backgroundColor: "rgba(255,255,255,0.1)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  captureButtonInner: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "#4CAF50",
-  },
-  flipButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  // Preview
-  previewContainer: {
-    flex: 1,
-    position: "relative",
-  },
-  previewImage: {
-    flex: 1,
-    width: "100%",
-    height: "100%",
-  },
-  previewGradient: {
-    ...StyleSheet.absoluteFill,
-  },
-  previewActionsContainer: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
-  },
-  previewTitle: {
-    color: "#FFFFFF",
-    fontSize: 20,
-    fontWeight: "bold",
-    textAlign: "center",
-    marginBottom: 20,
-    textShadowColor: "rgba(0,0,0,0.5)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
-  previewButtonRow: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  retakeButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    paddingVertical: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.3)",
-  },
-  retakeButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  useButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#4CAF50",
-    paddingVertical: 16,
-    borderRadius: 16,
-  },
-  useButtonText: {
-    color: "#0e1b0e",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-});

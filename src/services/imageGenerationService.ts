@@ -12,6 +12,8 @@ import { logger } from "../utils/logger";
 import { normalizeFoodName } from "../utils/foodName";
 import { AiError, isAiError } from "./ai/errors";
 
+export { normalizeFoodName };
+
 // Storage keys
 const IMAGE_CACHE_STORAGE_KEY = "@NutriScan:GeneratedImageCache";
 
@@ -482,16 +484,4 @@ export const getImageCacheSize = async (): Promise<number> => {
  */
 export const getQueueLength = (): number => {
   return imageQueue.length;
-};
-
-export default {
-  generateFoodImage,
-  generateRecipeImage,
-  getCachedImage,
-  getCachedRecipeImage,
-  findAnyCachedImage,
-  clearImageCache,
-  getImageCacheSize,
-  getQueueLength,
-  normalizeFoodName,
 };

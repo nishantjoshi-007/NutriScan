@@ -1,12 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { timestampToLocalDateString, toLocalDateString } from "../../utils/date";
+import foodLogService from "../foodLogService";
 
 jest.mock("../searchHistoryService", () => ({
   __esModule: true,
   default: { getSearchHistory: jest.fn().mockResolvedValue([]) },
 }));
-
-import foodLogService from "../foodLogService";
 
 const KEY = "@NutriScan:FoodLog";
 const base = { foodName: "Rice", weight: 100, calories: 130, potassium: 35, phosphorus: 43, sodium: 1 };

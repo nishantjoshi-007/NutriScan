@@ -20,8 +20,9 @@ describe("<AddFoodModal />", () => {
   test("unit labels come from i18n, not hardcoded English", async () => {
     const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
 
-    expect(screen.getByText(i18n.t("addFoodModal.units.grams"))).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("add-food-unit"));
+    // Grams shows as the selected unit chip and as the amount field's adornment.
+    expect(screen.getAllByText(i18n.t("addFoodModal.units.grams")).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("add-food-unit-g").props.accessibilityState.selected).toBe(true);
     expect(screen.getByText(i18n.t("addFoodModal.units.pieces"))).toBeTruthy();
     expect(screen.getByText(i18n.t("weight.quick.medium"))).toBeTruthy();
 
@@ -31,6 +32,7 @@ describe("<AddFoodModal />", () => {
     expect(screen.getByText("ટુકડા")).toBeTruthy();
     expect(screen.queryByText("Grams (g)")).toBeNull();
     expect(screen.queryByText("Pieces")).toBeNull();
+    expect(screen.queryByText("(Optional)")).toBeNull();
   });
 
   test("rejects an invalid gram weight with the shared error text and does not submit", async () => {
@@ -59,11 +61,35 @@ describe("<AddFoodModal />", () => {
     await fireEvent.press(screen.getByTestId("add-food-submit"));
     expect(onSubmit).toHaveBeenLastCalledWith("Boiled rice", 150, "g");
 
-    await fireEvent.press(screen.getByTestId("add-food-unit"));
-    await fireEvent.press(screen.getByText(i18n.t("addFoodModal.units.cups")));
+    await fireEvent.press(screen.getByTestId("add-food-unit-cup"));
+    expect(screen.getByTestId("add-food-unit-cup").props.accessibilityState.selected).toBe(true);
     await fireEvent.changeText(screen.getByTestId("add-food-amount"), "2");
     await fireEvent.press(screen.getByTestId("add-food-submit"));
     expect(onSubmit).toHaveBeenLastCalledWith("Boiled rice", 2, "cup");
+  });
+
+  test("quick suggestions append to the description; submit is disabled while empty or loading", async () => {
+    const onSubmit = jest.fn();
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={onSubmit} />);
+
+    expect(screen.getByTestId("add-food-submit").props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByTestId("add-food-suggestion-Rice"));
+    await fireEvent.press(screen.getByTestId("add-food-suggestion-Dal"));
+    expect(screen.getByTestId("add-food-description").props.value).toBe("Rice, Dal");
+    expect(screen.getByTestId("add-food-submit").props.accessibilityState.disabled).toBe(false);
+
+    await screen.rerender(<AddFoodModal visible onClose={noop} onSubmit={onSubmit} loading />);
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("close control is labelled and calls onClose", async () => {
+    const onClose = jest.fn();
+    const screen = await render(<AddFoodModal visible onClose={onClose} onSubmit={noop} />);
+    const close = screen.getByTestId("add-food-close");
+    expect(close.props.accessibilityLabel).toBe(i18n.t("common.close"));
+    await fireEvent.press(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   test("reopening after close shows an empty form", async () => {

@@ -1,3 +1,5 @@
+import type { Tone } from "../theme/tones";
+
 /**
  * Reminder category types for health-related reminders
  */
@@ -30,14 +32,25 @@ export interface NotificationPermissionResult {
 }
 
 /**
- * Category configuration with display properties
+ * Category configuration with display properties. `icon` is an Ionicons name; `tone` is a semantic
+ * colour family that components resolve with `toneColors(theme, tone)`, so no hex lives here.
  */
 export interface CategoryConfig {
   id: ReminderCategory;
-  icon: string;
-  color: string;
+  icon: CategoryIcon;
+  tone: Tone;
   labelKey: string;
 }
+
+/** Ionicons names used by the category table (a closed set so screens can type the icon prop). */
+export type CategoryIcon =
+  | "medkit-outline"
+  | "medical-outline"
+  | "flask-outline"
+  | "walk-outline"
+  | "water-outline"
+  | "heart-outline"
+  | "notifications-outline";
 
 /**
  * Main reminder data structure
@@ -81,32 +94,34 @@ export interface UpdateReminderData {
 }
 
 /**
- * Grouped reminders by date section
+ * Grouped reminders by date section. `titleKey` is an i18n key (`reminders.groups.*`); the screen
+ * renders `t(titleKey)`.
  */
 export interface GroupedReminders {
-  title: string;
   titleKey: string;
   data: Reminder[];
 }
 
 /**
- * Category configurations with icons and colors
+ * Category configurations with icons and tones
  */
-export const REMINDER_CATEGORIES: CategoryConfig[] = [
-  { id: "medicine", icon: "💊", color: "#E91E63", labelKey: "reminders.categories.medicine" },
-  { id: "doctor", icon: "🏥", color: "#2196F3", labelKey: "reminders.categories.doctor" },
-  { id: "labTest", icon: "🧪", color: "#9C27B0", labelKey: "reminders.categories.labTest" },
-  { id: "exercise", icon: "🏃", color: "#FF9800", labelKey: "reminders.categories.exercise" },
-  { id: "hydration", icon: "💧", color: "#00BCD4", labelKey: "reminders.categories.hydration" },
-  { id: "checkup", icon: "❤️", color: "#F44336", labelKey: "reminders.categories.checkup" },
-  { id: "other", icon: "📋", color: "#607D8B", labelKey: "reminders.categories.other" },
+export const REMINDER_CATEGORIES: readonly CategoryConfig[] = [
+  { id: "medicine", icon: "medkit-outline", tone: "danger", labelKey: "reminders.categories.medicine" },
+  { id: "doctor", icon: "medical-outline", tone: "info", labelKey: "reminders.categories.doctor" },
+  { id: "labTest", icon: "flask-outline", tone: "warning", labelKey: "reminders.categories.labTest" },
+  { id: "exercise", icon: "walk-outline", tone: "success", labelKey: "reminders.categories.exercise" },
+  { id: "hydration", icon: "water-outline", tone: "info", labelKey: "reminders.categories.hydration" },
+  { id: "checkup", icon: "heart-outline", tone: "accent", labelKey: "reminders.categories.checkup" },
+  { id: "other", icon: "notifications-outline", tone: "neutral", labelKey: "reminders.categories.other" },
 ];
 
+const OTHER_CATEGORY = REMINDER_CATEGORIES[REMINDER_CATEGORIES.length - 1];
+
 /**
- * Get category configuration by ID
+ * Get category configuration by ID (falls back to "other" for unknown stored values).
  */
 export const getCategoryConfig = (categoryId: ReminderCategory): CategoryConfig => {
-  return REMINDER_CATEGORIES.find((c) => c.id === categoryId) || REMINDER_CATEGORIES[6]; // Default to 'other'
+  return REMINDER_CATEGORIES.find((c) => c.id === categoryId) ?? OTHER_CATEGORY;
 };
 
 /**

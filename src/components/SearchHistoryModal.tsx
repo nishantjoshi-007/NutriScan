@@ -1,10 +1,24 @@
-import React, { useState, useEffect } from "react";
-import { View, StyleSheet, TouchableOpacity, Text, TextInput, Modal, FlatList, Alert } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, FlatList, Modal, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
-import { SearchHistoryItem } from "../types/searchHistory";
+import type { SearchHistoryItem } from "../types/searchHistory";
 import searchHistoryService from "../services/searchHistoryService";
 import { logger } from "../utils/logger";
+import { SAFETY_PRESENTATION, overallSafety } from "../utils/safety";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import {
+  AppText,
+  Card,
+  EmptyState,
+  Input,
+  LoadingState,
+  Screen,
+  ScreenHeader,
+  SectionHeader,
+  useFormatAmount,
+} from "./ui";
+import SafetyBadge from "./SafetyBadge";
 
 interface SearchHistoryModalProps {
   visible: boolean;
@@ -14,17 +28,31 @@ interface SearchHistoryModalProps {
   initialItems?: number;
 }
 
-const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
+const useStyles = makeStyles((t) => ({
+  search: { paddingHorizontal: t.spacing.lg, paddingBottom: t.spacing.md },
+  section: { paddingHorizontal: t.spacing.lg },
+  list: { paddingHorizontal: t.spacing.lg, gap: t.spacing.sm },
+  row: { flexDirection: "row", alignItems: "center", gap: t.spacing.md },
+  rowMain: { flex: 1, gap: t.spacing.xxs },
+  rowRight: { alignItems: "flex-end", gap: t.spacing.xs },
+}));
+
+/** Full-screen sheet listing past analyses with a text filter. */
+export default function SearchHistoryModal({
   visible,
   onClose,
   onItemSelect,
   title,
   initialItems = 6,
-}) => {
+}: SearchHistoryModalProps) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const fmt = useFormatAmount();
   const [searchQuery, setSearchQuery] = useState("");
-  const [allHistoryItems, setAllHistoryItems] = useState<SearchHistoryItem[]>([]);
-  const [filteredHistoryItems, setFilteredHistoryItems] = useState<SearchHistoryItem[]>([]);
+  // null = not loaded yet (shows the inline loading state).
+  const [allHistoryItems, setAllHistoryItems] = useState<SearchHistoryItem[] | null>(null);
 
   // Reload every time the sheet opens. State is only set once the promise settles (never
   // synchronously inside the effect), and a result that lands after the sheet closed is dropped.
@@ -36,7 +64,6 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
       .then((history) => {
         if (cancelled) return;
         setAllHistoryItems(history);
-        setFilteredHistoryItems(history.slice(0, initialItems));
         setSearchQuery("");
       })
       .catch((error: unknown) => {
@@ -49,186 +76,97 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [visible, initialItems, t]);
+  }, [visible, t]);
 
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
-    if (query.trim() === "") {
-      // Show first N items when search is empty
-      setFilteredHistoryItems(allHistoryItems.slice(0, initialItems));
-    } else {
-      // Filter items based on search query
-      const filtered = allHistoryItems.filter((item) => item.foodName.toLowerCase().includes(query.toLowerCase()));
-      setFilteredHistoryItems(filtered);
-    }
-  };
+  const query = searchQuery.trim().toLowerCase();
+  const filteredHistoryItems = useMemo(() => {
+    if (!allHistoryItems) return [];
+    if (query === "") return allHistoryItems.slice(0, initialItems);
+    return allHistoryItems.filter((item) => item.foodName.toLowerCase().includes(query));
+  }, [allHistoryItems, query, initialItems]);
 
   const handleItemSelect = (item: SearchHistoryItem) => {
     onClose();
     onItemSelect(item);
   };
 
-  const renderHistoryItem = ({ item }: { item: SearchHistoryItem }) => (
-    <TouchableOpacity style={styles.historyItem} onPress={() => handleItemSelect(item)}>
-      <View style={styles.historyItemContent}>
-        <Text style={styles.historyItemName}>{item.foodName}</Text>
-        <Text style={styles.historyItemWeight}>{item.weight}g</Text>
-      </View>
-      <Text style={styles.historyItemCalories}>🔥 {item.calories} cal</Text>
-    </TouchableOpacity>
-  );
+  const renderHistoryItem = ({ item }: { item: SearchHistoryItem }) => {
+    // Missing renalDiet is "unknown" (grey, "Not assessed"), never "safe".
+    const status = overallSafety(item.nutritionData?.renalDiet);
+    const statusLabel = t(SAFETY_PRESENTATION[status].labelKey);
+    const weight = fmt(item.weight, "g", 0);
+    const calories = fmt(item.calories, "kcal", 0);
+    return (
+      <Card
+        padding="sm"
+        onPress={() => handleItemSelect(item)}
+        accessibilityLabel={`${item.foodName}, ${weight}, ${calories}, ${statusLabel}`}
+      >
+        <View style={styles.row}>
+          <View style={styles.rowMain}>
+            <AppText variant="bodyStrong" numberOfLines={1}>
+              {item.foodName}
+            </AppText>
+            <AppText variant="caption" color="inkSecondary">
+              {weight}
+            </AppText>
+          </View>
+          <View style={styles.rowRight}>
+            <SafetyBadge status={status} variant="dot" size="sm" />
+            <AppText variant="label" color="accentInk">
+              {calories}
+            </AppText>
+          </View>
+        </View>
+      </Card>
+    );
+  };
+
+  const listEmpty =
+    allHistoryItems === null ? (
+      <LoadingState inline title={t("home.loadingHistory")} />
+    ) : query !== "" ? (
+      <EmptyState
+        inline
+        icon="search-outline"
+        title={t("recipeSearch.noRecipesFound")}
+        subtitle={t("recipeSearch.tryDifferentKeywords")}
+      />
+    ) : (
+      <EmptyState inline icon="restaurant-outline" title={t("home.noScansYet")} subtitle={t("home.noScansSubtitle")} />
+    );
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.modalContainer}>
-        <View style={styles.modalHeader}>
-          <Text style={styles.modalTitle}>{title || t("home.findMore")}</Text>
-          <TouchableOpacity style={styles.closeButton} onPress={onClose}>
-            <Text style={styles.closeButtonText}>✕</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.searchContainer}>
-          <TextInput
-            style={styles.searchInput}
+      <Screen scroll={false} testID="search-history-modal">
+        <ScreenHeader
+          title={title || t("home.findMore")}
+          rightIcon={{ icon: "close", label: t("common.close"), onPress: onClose }}
+        />
+        <View style={styles.search}>
+          <Input
+            icon="search"
             placeholder={t("home.textSearch")}
             value={searchQuery}
-            onChangeText={handleSearch}
+            onChangeText={setSearchQuery}
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="search"
           />
         </View>
-
-        <Text style={styles.searchResultsText}>
-          {searchQuery.trim() === ""
-            ? t("home.recentScans")
-            : `${t("home.recentScans")} (${filteredHistoryItems.length})`}
-        </Text>
-
+        <SectionHeader
+          title={query === "" ? t("home.recentScans") : `${t("home.recentScans")} (${filteredHistoryItems.length})`}
+          style={styles.section}
+        />
         <FlatList
           data={filteredHistoryItems}
           keyExtractor={(item) => item.id}
           renderItem={renderHistoryItem}
-          ListEmptyComponent={
-            searchQuery.trim() !== "" ? (
-              <View style={styles.noResults}>
-                <Text style={styles.noResultsText}>{t("recipeSearch.noRecipesFound")}</Text>
-                <Text style={styles.noResultsSubtext}>{t("recipeSearch.tryDifferentKeywords")}</Text>
-              </View>
-            ) : (
-              <View style={styles.noResults}>
-                <Text style={styles.noResultsText}>{t("home.noScansYet")}</Text>
-                <Text style={styles.noResultsSubtext}>{t("home.noScansSubtitle")}</Text>
-              </View>
-            )
-          }
-          contentContainerStyle={styles.historyList}
+          ListEmptyComponent={listEmpty}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + theme.spacing.lg }]}
+          keyboardShouldPersistTaps="handled"
         />
-      </SafeAreaView>
+      </Screen>
     </Modal>
   );
-};
-
-const styles = StyleSheet.create({
-  modalContainer: {
-    flex: 1,
-    backgroundColor: "#F5F7FA",
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    backgroundColor: "#fff",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E0E0E0",
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2E7D32",
-  },
-  closeButton: {
-    padding: 8,
-  },
-  closeButtonText: {
-    fontSize: 20,
-    color: "#666",
-    fontWeight: "bold",
-  },
-  searchContainer: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    backgroundColor: "#fff",
-  },
-  searchInput: {
-    backgroundColor: "#F8F9FA",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    fontSize: 16,
-    borderWidth: 1,
-    borderColor: "#E0E0E0",
-  },
-  searchResultsText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#2E7D32",
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-  historyList: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
-  historyItem: {
-    backgroundColor: "#fff",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 8,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  historyItemContent: {
-    flex: 1,
-  },
-  historyItemName: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#2E2E2E",
-    marginBottom: 4,
-  },
-  historyItemWeight: {
-    fontSize: 14,
-    color: "#666",
-  },
-  historyItemCalories: {
-    fontSize: 14,
-    color: "#4CAF50",
-    fontWeight: "600",
-  },
-  noResults: {
-    alignItems: "center",
-    paddingVertical: 40,
-  },
-  noResultsText: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#666",
-    marginBottom: 8,
-  },
-  noResultsSubtext: {
-    fontSize: 14,
-    color: "#999",
-    textAlign: "center",
-  },
-});
-
-export default SearchHistoryModal;
+}

@@ -1,70 +1,55 @@
 import React from "react";
-import { StyleSheet, Text, View, ViewStyle } from "react-native";
+import { StyleProp, View, ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { toneColors } from "../theme/tones";
+import AppText from "./ui/AppText";
 
 interface Props {
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
   /** "banner" is the full card with title; "compact" is a single muted line for list screens. */
   variant?: "banner" | "compact";
 }
 
+const useStyles = makeStyles((t) => ({
+  banner: { borderWidth: 1, borderRadius: t.radii.md, padding: t.spacing.lg - 2, gap: t.spacing.xs + 2 },
+  header: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm },
+  compact: { flexDirection: "row", alignItems: "center", gap: t.spacing.xs + 2, paddingVertical: t.spacing.xs + 2 },
+}));
+
 /** Shown wherever AI-derived nutrition or safety information is displayed. */
 export default function MedicalDisclaimer({ style, variant = "banner" }: Props) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const tone = toneColors(theme, "warning");
 
   if (variant === "compact") {
     return (
       <View style={[styles.compact, style]} accessibilityRole="text">
-        <Ionicons name="information-circle-outline" size={14} color="#6B7280" />
-        <Text style={styles.compactText}>{t("safety.disclaimerTitle")}</Text>
+        <Ionicons name="information-circle-outline" size={14} color={theme.colors.inkSecondary} />
+        <AppText variant="tiny" color="inkSecondary">
+          {t("safety.disclaimerTitle")}
+        </AppText>
       </View>
     );
   }
 
   return (
-    <View style={[styles.banner, style]} accessibilityRole="text">
-      <View style={styles.bannerHeader}>
-        <Ionicons name="medical-outline" size={18} color="#92400E" />
-        <Text style={styles.bannerTitle}>{t("safety.disclaimerTitle")}</Text>
+    <View
+      style={[styles.banner, { backgroundColor: tone.bg, borderColor: tone.fg + "55" }, style]}
+      accessibilityRole="text"
+    >
+      <View style={styles.header}>
+        <Ionicons name="medical-outline" size={18} color={tone.ink} />
+        <AppText variant="label" colorValue={tone.ink}>
+          {t("safety.disclaimerTitle")}
+        </AppText>
       </View>
-      <Text style={styles.bannerBody}>{t("safety.disclaimerBody")}</Text>
+      <AppText variant="caption" colorValue={tone.ink}>
+        {t("safety.disclaimerBody")}
+      </AppText>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  banner: {
-    backgroundColor: "#FFFBEB",
-    borderColor: "#FDE68A",
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    gap: 6,
-  },
-  bannerHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  bannerTitle: {
-    color: "#92400E",
-    fontWeight: "700",
-    fontSize: 14,
-  },
-  bannerBody: {
-    color: "#78350F",
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  compact: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingVertical: 6,
-  },
-  compactText: {
-    color: "#6B7280",
-    fontSize: 12,
-  },
-});

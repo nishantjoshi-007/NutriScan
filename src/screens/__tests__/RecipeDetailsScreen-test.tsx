@@ -6,6 +6,7 @@ import foodLogService from "../../services/foodLogService";
 import geminiService from "../../services/geminiService";
 import { toLocalDateString } from "../../utils/date";
 import type { RecipeDetails } from "../../types/nutrition";
+import type { ScreenProps } from "../../types/navigation";
 
 // Recipe whose per-serving assessment is "caution" and whose kidneyFriendlyScore was never returned.
 const mockRecipe = {
@@ -52,10 +53,8 @@ jest.mock("../../services/geminiService", () => ({
 
 jest.mock("../../services/imageGenerationService", () => ({
   __esModule: true,
-  default: {
-    getCachedImage: jest.fn(() => Promise.resolve(null)),
-    generateRecipeImage: jest.fn(() => Promise.resolve(null)),
-  },
+  getCachedImage: jest.fn(() => Promise.resolve(null)),
+  generateRecipeImage: jest.fn(() => Promise.resolve(null)),
 }));
 
 jest.mock("../../services/foodLogService", () => ({
@@ -72,11 +71,16 @@ jest.mock("expo-linear-gradient", () => {
   return { LinearGradient: View };
 });
 
+async function renderScreen() {
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) };
+  const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } };
+  const props = { navigation, route } as unknown as ScreenProps<"RecipeDetails">;
+  return { navigation, screen: await render(<RecipeDetailsScreen {...props} />) };
+}
+
 describe("<RecipeDetailsScreen /> safety presentation", () => {
   test("renders the caution badge and an explicit unknown score instead of 8/10", async () => {
-    const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) } as any;
-    const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } } as any;
-    const screen = await render(<RecipeDetailsScreen navigation={navigation} route={route} />);
+    const { screen } = await renderScreen();
 
     await screen.findByText("Test Recipe");
     // Badge now renders for non-safe statuses too.
@@ -87,17 +91,31 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
     expect(screen.queryByText("Safe")).toBeNull();
     // Disclaimer appears exactly once.
     expect(screen.getAllByText("Not medical advice")).toHaveLength(1);
+    // K / P / Na levels are shown with text, including the "high" sodium.
+    expect(screen.getByText("High")).toBeTruthy();
+    expect(screen.getByLabelText("Back")).toBeTruthy();
   });
 
-  test("shows the model's grams per serving and passes it to Results instead of 100 g", async () => {
-    const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) } as any;
-    const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } } as any;
-    const screen = await render(<RecipeDetailsScreen navigation={navigation} route={route} />);
+  test("shows the model's grams per serving and passes it to Results as a recipe source", async () => {
+    const { screen, navigation } = await renderScreen();
 
     await screen.findByText("180 g per serving");
 
     await fireEvent.press(screen.getByTestId("recipe-analyze-nutrition"));
-    expect(navigation.navigate).toHaveBeenCalledWith("Results", expect.objectContaining({ weight: 180 }));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Results",
+      expect.objectContaining({
+        source: "recipe",
+        weight: 180,
+        searchText: "Test Recipe",
+        foodName: "Test Recipe",
+        nutritionData: expect.objectContaining({ food: "Test Recipe", calories: 200 }),
+      })
+    );
+    const params = navigation.navigate.mock.calls[0][1];
+    expect(params).not.toHaveProperty("calories");
+    expect(params).not.toHaveProperty("summary");
+    expect(params).not.toHaveProperty("confidence");
   });
 
   test("adds one serving to today's local log with the model's weight and blocks double submit", async () => {
@@ -106,9 +124,7 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
     // Keep the first save pending so the second tap lands while "saving".
     let finishSave: (value: unknown) => void = () => {};
     addFoodEntry.mockImplementationOnce(() => new Promise((resolve) => (finishSave = resolve)));
-    const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) } as any;
-    const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } } as any;
-    const screen = await render(<RecipeDetailsScreen navigation={navigation} route={route} />);
+    const { screen } = await renderScreen();
 
     await screen.findByText("Test Recipe");
     const button = screen.getByTestId("recipe-add-to-log");
@@ -130,18 +146,20 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
         sodium: 300,
       })
     );
+    // The button confirms the save and does not allow a second entry.
+    await screen.findByText("Added");
+    await fireEvent.press(screen.getByTestId("recipe-add-to-log"));
+    expect(addFoodEntry).toHaveBeenCalledTimes(1);
   });
 
   test("without a per-serving weight shows Not available and disables logging", async () => {
-    const { weight: _omit, ...withoutWeight } = mockRecipe.nutritionPerServing as any;
+    const { weight: _omit, ...withoutWeight } = mockRecipe.nutritionPerServing;
     (geminiService.getRecipeDetails as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({ ...mockRecipe, nutritionPerServing: withoutWeight })
     );
     const addFoodEntry = foodLogService.addFoodEntry as jest.Mock;
     addFoodEntry.mockClear();
-    const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) } as any;
-    const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } } as any;
-    const screen = await render(<RecipeDetailsScreen navigation={navigation} route={route} />);
+    const { screen, navigation } = await renderScreen();
 
     await screen.findByText("Test Recipe");
     expect(screen.getByTestId("recipe-serving-weight").props.children).toBe("Not available");
@@ -151,5 +169,17 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
     await fireEvent.press(screen.getByTestId("recipe-analyze-nutrition"));
     expect(addFoodEntry).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  test("a failed fetch shows the error state with retry and back", async () => {
+    (geminiService.getRecipeDetails as jest.Mock).mockImplementationOnce(() => Promise.reject(new Error("boom")));
+    const { screen, navigation } = await renderScreen();
+
+    await screen.findByTestId("recipe-error");
+    await fireEvent.press(screen.getByText("Back"));
+    expect(navigation.goBack).toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText("Try again"));
+    await screen.findByText("Test Recipe");
   });
 });

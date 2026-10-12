@@ -1,25 +1,55 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { StyleSheet, Alert, ScrollView } from "react-native";
-import { Layout, Text, Input, Button, Card, Spinner, Toggle } from "@ui-kitten/components";
+import { Alert, Image, Switch, View } from "react-native";
+import type { ImageStyle } from "react-native";
 import { useTranslation } from "react-i18next";
-import gemini from "../services/geminiService";
+import geminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
-import { WeightInputScreenProps } from "../types/navigation";
+import type { ScreenProps } from "../types/navigation";
 import { WeightEstimate } from "../types/services";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
+import { confidencePercent } from "../utils/safety";
 import { logger } from "../utils/logger";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import {
+  AppText,
+  Button,
+  Card,
+  Chip,
+  FOOTER_SPACE,
+  FooterBar,
+  Input,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  useFormatAmount,
+} from "../components/ui";
 
-export default function WeightInputScreen({ navigation, route }: WeightInputScreenProps) {
+const useStyles = makeStyles((t) => ({
+  root: { flex: 1 },
+  stack: { gap: t.spacing.lg, paddingTop: t.spacing.lg },
+  photo: { width: "100%", aspectRatio: 4 / 3, backgroundColor: t.colors.surfaceAlt },
+  row: { flexDirection: "row", alignItems: "center", gap: t.spacing.md },
+  rowText: { flex: 1, gap: t.spacing.xxs },
+  estimateRows: { gap: t.spacing.xs },
+  reasoning: { marginTop: t.spacing.sm, gap: t.spacing.xxs },
+  inputSection: { gap: t.spacing.md },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm },
+}));
+
+export default function WeightInputScreen({ navigation, route }: ScreenProps<"WeightInput">) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const formatAmount = useFormatAmount();
   const { imageUri } = route.params;
   // Two separate inputs: what the AI suggested (fine-tunable) and what the user typed by hand.
   // Switching the toggle swaps between them; neither overwrites the other.
   const [autoWeight, setAutoWeight] = useState("");
   const [manualWeight, setManualWeight] = useState("");
-  const [isProcessing, setIsProcessing] = useState(false);
   const [useAutoWeight, setUseAutoWeight] = useState(true);
   const [estimate, setEstimate] = useState<WeightEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
+  const [weightError, setWeightError] = useState<string | null>(null);
   // Mirrors `useAutoWeight` so an in-flight request can read the toggle at resolution time.
   const autoEnabledRef = useRef(true);
   // Monotonic id so a slower earlier response (or one from before "Try again") is dropped.
@@ -33,7 +63,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       const requestId = ++requestIdRef.current;
       setIsEstimating(true);
       try {
-        const result = await gemini.estimateWeightFromImage(imageUri);
+        const result = await geminiService.estimateWeightFromImage(imageUri);
         if (requestId !== requestIdRef.current) return; // superseded by a newer request
         // Cache the estimate for this visit so toggling auto back on never re-calls the model.
         setEstimate(result);
@@ -71,6 +101,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
   const handleToggleAuto = (checked: boolean) => {
     autoEnabledRef.current = checked;
     setUseAutoWeight(checked);
+    setWeightError(null);
     if (!checked) return;
     if (estimate) {
       setAutoWeight(String(estimate.weight));
@@ -89,301 +120,151 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
     } else {
       setManualWeight(numericText);
     }
+    if (weightError) setWeightError(null);
   };
 
-  const analyzeFood = async () => {
+  const handleContinue = () => {
     const validation = validateWeightInput(weight);
     if (!validation.ok) {
-      Alert.alert(t("weightInput.invalidWeight"), t(validation.errorKey));
+      setWeightError(t(validation.errorKey));
       return;
     }
-
-    setIsProcessing(true);
-
-    try {
-      navigation.navigate("Results", {
-        imageUri,
-        weight: validation.grams,
-        calories: 0, // Will be calculated in ResultsScreen
-        confidence: 0, // Will be calculated in ResultsScreen
-        summary: {
-          macros: {
-            protein: 0,
-            carbs: 0,
-            fat: 0,
-            fiber: 0,
-            sugar: 0,
-          },
-          vitamins: [],
-          minerals: [],
-          warnings: [],
-          tips: [],
-        },
-        nutritionData: null, // Will be calculated in ResultsScreen
-      });
-    } catch (error) {
-      logger.error("Error proceeding to analysis:", error);
-      Alert.alert(t("weightInput.analysisError"), t("weightInput.failedToAnalyze"), [{ text: t("common.ok") }]);
-    } finally {
-      setIsProcessing(false);
-    }
+    // Results runs the analysis; it only needs the photo and the grams.
+    navigation.navigate("Results", { source: "camera", weight: validation.grams, imageUri });
   };
 
-  const renderUnitAccessory = () => (
-    <Text category="s1" appearance="hint">
-      {t("weightInput.grams")}
-    </Text>
-  );
-
-  const renderEstimateCard = () => {
-    if (!estimate || !useAutoWeight) return null;
-
-    return (
-      <Card style={styles.estimateCard} status={estimate.confidence > 0.7 ? "success" : "warning"}>
-        <Layout level="1">
-          <Text category="h6" style={styles.estimateTitle}>
-            {"🧠 " + t("weightInput.aiSmartEstimate")}
-          </Text>
-          <Layout style={styles.estimateDetails} level="1">
-            {estimate.volume != null && (
-              <Text category="s1">
-                {t("weightInput.volume")}: ~{Math.round(estimate.volume)} cm³
-              </Text>
-            )}
-            <Text category="s1">
-              {t("weightInput.estimatedWeight")}: {estimate.weight}g
-            </Text>
-            {estimate.detectedFood && (
-              <Text category="s1">
-                {t("weightInput.detected")}: {estimate.detectedFood}
-              </Text>
-            )}
-            <Text category="c1" appearance="hint">
-              {t("weightInput.confidence")}: {Math.round(estimate.confidence * 100)}%
-            </Text>
-            <Text category="c1" appearance="hint">
-              {t("weightInput.method")}: {t("weightInput.aiImageAnalysis")}
-            </Text>
-          </Layout>
-          {estimate.reasoning && (
-            <Layout style={styles.geminiAnalysis} level="1">
-              <Text category="c1" appearance="hint" style={styles.analysisTitle}>
-                💡 {t("weightInput.aiReasoning")}:
-              </Text>
-              <Text category="c1" appearance="hint" style={styles.analysisText}>
-                {estimate.reasoning}
-              </Text>
-            </Layout>
-          )}
-        </Layout>
-      </Card>
-    );
-  };
+  const percent = estimate ? confidencePercent(estimate.confidence) : null;
+  const waitingForEstimate = useAutoWeight && isEstimating;
 
   return (
-    <Layout style={styles.container} level="1">
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        <Layout style={styles.content} level="1">
-          {/* Weight Method Toggle */}
-          <Card style={styles.toggleCard}>
-            <Layout style={styles.toggleContainer} level="1">
-              <Layout style={styles.toggleRow} level="1">
-                <Text category="s1" style={styles.toggleLabel}>
-                  {t("weightInput.estimateWeight")}
-                </Text>
-                <Toggle
-                  testID="auto-weight-toggle"
-                  checked={useAutoWeight}
-                  onChange={handleToggleAuto}
-                  status="primary"
-                />
-              </Layout>
-              <Text category="c1" appearance="hint">
+    <View style={styles.root}>
+      {/* The native stack header supplies the title and top inset, so no ScreenHeader / safeTop here. */}
+      <Screen safeTop={false} bottomSpace={FOOTER_SPACE} contentStyle={styles.stack}>
+        <Card padding="none">
+          <Image
+            source={{ uri: imageUri }}
+            style={styles.photo as ImageStyle}
+            resizeMode="cover"
+            accessibilityLabel={t("weightInput.photoLabel")}
+          />
+        </Card>
+
+        <Card>
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <AppText variant="bodyStrong">{t("weightInput.estimateWeight")}</AppText>
+              <AppText variant="caption" color="inkSecondary">
                 {t("weightInput.aiEstimate")}
-              </Text>
-            </Layout>
-          </Card>
-
-          {/* AI Estimate Display */}
-          {renderEstimateCard()}
-
-          {/* Loading State for Estimation */}
-          {isEstimating && useAutoWeight && (
-            <Card style={styles.loadingCard}>
-              <Layout style={styles.loadingContainer} level="1">
-                <Spinner size="large" status="primary" />
-                <Text category="s1" style={styles.loadingText}>
-                  {t("weightInput.estimating")}
-                </Text>
-              </Layout>
-            </Card>
-          )}
-
-          {/* Manual Input Section */}
-          <Layout style={styles.inputSection} level="1">
-            <Text style={styles.title} category="h4" status="basic">
-              {useAutoWeight ? t("weightInput.adjustWeight") : t("weightInput.enterWeightManually")}
-            </Text>
-            <Text style={styles.subtitle} category="s1" appearance="hint">
-              {useAutoWeight ? t("weightInput.aiEstimateHelp") : t("weightInput.helpText")}
-            </Text>
-
-            {/* Manual Input */}
-            <Input
-              testID="weight-input"
-              style={styles.weightInput}
-              value={weight}
-              onChangeText={handleWeightChange}
-              placeholder={t("weightInput.enterWeight")}
-              keyboardType="numeric"
-              maxLength={6}
-              accessoryRight={renderUnitAccessory}
-              size="large"
-              status="primary"
-              disabled={useAutoWeight && isEstimating}
+              </AppText>
+            </View>
+            <Switch
+              testID="auto-weight-toggle"
+              value={useAutoWeight}
+              onValueChange={handleToggleAuto}
+              accessibilityRole="switch"
+              accessibilityLabel={t("weightInput.estimateWeight")}
+              trackColor={{ true: theme.colors.accent, false: theme.colors.border }}
+              thumbColor={theme.colors.surface}
             />
+          </View>
+        </Card>
 
-            {!useAutoWeight && (
-              <>
-                {/* Quick Weight Buttons */}
-                <Text style={styles.quickSelectLabel} category="s1" status="basic">
-                  {t("weightInput.quickSelect")}
-                </Text>
-                <Layout style={styles.quickButtonsContainer} level="1">
-                  {QUICK_WEIGHTS.map((option) => {
-                    const selected = manualWeight === String(option.grams);
-                    return (
-                      <Button
-                        key={option.grams}
-                        style={styles.quickButton}
-                        status={selected ? "primary" : "basic"}
-                        appearance={selected ? "filled" : "outline"}
-                        size="small"
-                        onPress={() => setManualWeight(String(option.grams))}
-                      >
-                        {t(option.labelKey)}
-                      </Button>
-                    );
-                  })}
-                </Layout>
-              </>
-            )}
+        {waitingForEstimate ? (
+          <Card>
+            <LoadingState inline title={t("weightInput.estimating")} testID="estimate-loading" />
+          </Card>
+        ) : null}
 
-            {/* Analyze Button */}
-            <Button
-              style={styles.analyzeButton}
-              status="primary"
-              size="large"
-              onPress={analyzeFood}
-              disabled={!weight || isProcessing || (useAutoWeight && isEstimating)}
-              accessoryLeft={isProcessing ? () => <Spinner size="small" status="control" /> : undefined}
-            >
-              {isProcessing ? t("weightInput.analyzing") : t("weightInput.analyzeNutrition")}
-            </Button>
+        {useAutoWeight && estimate ? (
+          <Card testID="estimate-card">
+            <SectionHeader title={t("weightInput.aiSmartEstimate")} icon="sparkles-outline" />
+            <View style={styles.estimateRows}>
+              {estimate.detectedFood ? (
+                <AppText variant="body">{`${t("weightInput.detected")}: ${estimate.detectedFood}`}</AppText>
+              ) : null}
+              <AppText variant="body">{`${t("weightInput.estimatedWeight")}: ${formatAmount(estimate.weight, "g")}`}</AppText>
+              <AppText variant="caption" color="inkSecondary">
+                {`${t("weightInput.confidence")}: ${percent === null ? t("safety.notAvailable") : t("safety.confidence", { percent })}`}
+              </AppText>
+              {estimate.volume != null ? (
+                <AppText variant="caption" color="inkSecondary">
+                  {`${t("weightInput.volume")}: ${formatAmount(estimate.volume, "cm3", 0)}`}
+                </AppText>
+              ) : null}
+            </View>
+            {estimate.reasoning ? (
+              <View style={styles.reasoning}>
+                <AppText variant="label" color="inkSecondary">
+                  {t("weightInput.aiReasoning")}
+                </AppText>
+                <AppText variant="caption" color="inkSecondary">
+                  {estimate.reasoning}
+                </AppText>
+              </View>
+            ) : null}
+          </Card>
+        ) : null}
 
-            {/* Help Text */}
-            <Text style={styles.helpText} category="c1" appearance="hint">
-              💡 {t("weightInput.helpTip")}
-            </Text>
-          </Layout>
-        </Layout>
-      </ScrollView>
-    </Layout>
+        <View style={styles.inputSection}>
+          <View>
+            <AppText variant="subheading">
+              {useAutoWeight ? t("weightInput.adjustWeight") : t("weightInput.enterWeightManually")}
+            </AppText>
+            <AppText variant="caption" color="inkSecondary">
+              {useAutoWeight ? t("weightInput.aiEstimateHelp") : t("weightInput.helpText")}
+            </AppText>
+          </View>
+
+          <Input
+            testID="weight-input"
+            size="lg"
+            value={weight}
+            onChangeText={handleWeightChange}
+            placeholder={t("weightInput.enterWeight")}
+            keyboardType="numeric"
+            maxLength={6}
+            editable={!waitingForEstimate}
+            error={weightError}
+            right={
+              <AppText variant="bodyStrong" color="inkSecondary">
+                {t("common.units.g")}
+              </AppText>
+            }
+          />
+
+          {!useAutoWeight ? (
+            <>
+              <AppText variant="label" color="inkSecondary">
+                {t("weightInput.quickSelect")}
+              </AppText>
+              <View style={styles.chipWrap}>
+                {QUICK_WEIGHTS.map((option) => (
+                  <Chip
+                    key={option.grams}
+                    label={t(option.labelKey)}
+                    selected={manualWeight === String(option.grams)}
+                    onPress={() => handleWeightChange(String(option.grams))}
+                  />
+                ))}
+              </View>
+            </>
+          ) : null}
+
+          <AppText variant="caption" color="inkMuted">
+            {t("weightInput.helpTip")}
+          </AppText>
+        </View>
+      </Screen>
+
+      <FooterBar>
+        <Button
+          size="lg"
+          label={t("weightInput.continue")}
+          onPress={handleContinue}
+          disabled={!weight || waitingForEstimate}
+          testID="continue-button"
+        />
+      </FooterBar>
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  content: {
-    padding: 20,
-  },
-  toggleCard: {
-    marginBottom: 16,
-  },
-  toggleContainer: {
-    padding: 4,
-  },
-  toggleRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  toggleLabel: {
-    fontWeight: "600",
-  },
-  estimateCard: {
-    marginBottom: 16,
-  },
-  estimateTitle: {
-    marginBottom: 8,
-  },
-  estimateDetails: {
-    marginBottom: 8,
-  },
-  geminiAnalysis: {
-    marginTop: 8,
-    padding: 8,
-    backgroundColor: "rgba(0,0,0,0.05)",
-    borderRadius: 4,
-  },
-  analysisTitle: {
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  analysisText: {
-    fontStyle: "italic",
-    lineHeight: 16,
-  },
-  loadingCard: {
-    marginBottom: 16,
-  },
-  loadingContainer: {
-    alignItems: "center",
-    padding: 16,
-  },
-  loadingText: {
-    marginTop: 12,
-    textAlign: "center",
-  },
-  inputSection: {
-    flex: 1,
-  },
-  title: {
-    textAlign: "center",
-    marginBottom: 8,
-  },
-  subtitle: {
-    textAlign: "center",
-    marginBottom: 24,
-  },
-  weightInput: {
-    marginBottom: 16,
-  },
-  quickSelectLabel: {
-    marginBottom: 12,
-    fontWeight: "600",
-  },
-  quickButtonsContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    marginBottom: 24,
-  },
-  quickButton: {
-    width: "30%",
-    marginBottom: 8,
-  },
-  analyzeButton: {
-    marginBottom: 16,
-  },
-  helpText: {
-    textAlign: "center",
-    fontStyle: "italic",
-  },
-});

@@ -17,8 +17,8 @@ export interface SearchHistoryItem {
   recipeServings?: number; // For recipe searches
   /** Full analysis minus the identity fields kept on the item itself. */
   nutritionData: StoredNutrition;
-  // Keep simplified summary for backward compatibility and quick display
-  summary: {
+  /** Legacy, no longer written (Phase 6); kept optional so old items still type-check. */
+  summary?: {
     macros: {
       protein: number;
       carbs: number;

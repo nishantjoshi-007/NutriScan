@@ -33,6 +33,7 @@ const LANGUAGE_DETECTOR = {
   },
 };
 
+// eslint-disable-next-line import/no-named-as-default-member -- i18next's instance API is `i18n.use`
 i18n
   .use(LANGUAGE_DETECTOR)
   .use(initReactI18next)

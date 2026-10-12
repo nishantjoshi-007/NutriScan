@@ -22,6 +22,28 @@ module.exports = defineConfig([
     },
   },
   {
+    // Design tokens only: no raw colour literals in UI code (src/theme is the single source).
+    files: ["src/screens/**/*.tsx", "src/components/**/*.tsx", "App.tsx"],
+    ignores: ["**/__tests__/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Literal[value=/^#[0-9A-Fa-f]{3,8}$/]",
+          message: "Use theme colours from useAppTheme() instead of hex literals.",
+        },
+        {
+          selector: "Literal[value=/^rgba?\\(/]",
+          message: "Use theme colours from useAppTheme() instead of rgba literals.",
+        },
+        {
+          selector: "TemplateLiteral > TemplateElement[value.raw=/^#[0-9A-Fa-f]{3,8}$/]",
+          message: "Use theme colours from useAppTheme() instead of hex literals.",
+        },
+      ],
+    },
+  },
+  {
     files: ["src/utils/logger.ts", "jest.setup.js", "eslint.config.js"],
     rules: { "no-console": "off" },
   },

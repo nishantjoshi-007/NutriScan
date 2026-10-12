@@ -1,7 +1,5 @@
 import React from "react";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import * as eva from "@ui-kitten/eva";
-import { ApplicationProvider } from "@ui-kitten/components";
 import "../../i18n/i18n";
 import WeightInputScreen from "../WeightInputScreen";
 
@@ -18,19 +16,23 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const estimate = { weight: 182, confidence: 0.85, detectedFood: "Apple", reasoning: "Medium apple." };
 
-// UI Kitten namespaces testIDs (`@weight-input/input`), so find the field by its placeholder.
-function weightField(screen: Awaited<ReturnType<typeof render>>) {
+type Screen = Awaited<ReturnType<typeof render>>;
+
+function weightField(screen: Screen) {
   return screen.getByPlaceholderText("Enter the weight of your food");
 }
 
-function renderScreen() {
+/** Flip the auto-estimate Switch (a native Switch fires `valueChange`, not `press`). */
+async function flipAuto(screen: Screen) {
+  const toggle = screen.getByRole("switch");
+  await fireEvent(toggle, "valueChange", !toggle.props.value);
+}
+
+async function renderScreen() {
   const navigation = { navigate: jest.fn(), goBack: jest.fn() } as any;
   const route = { params: { imageUri: "file:///p.jpg" } } as any;
-  return render(
-    <ApplicationProvider {...eva} theme={eva.light}>
-      <WeightInputScreen navigation={navigation} route={route} />
-    </ApplicationProvider>
-  );
+  const screen = await render(<WeightInputScreen navigation={navigation} route={route} />);
+  return { screen, navigation };
 }
 
 describe("<WeightInputScreen /> auto-estimate toggle", () => {
@@ -40,42 +42,55 @@ describe("<WeightInputScreen /> auto-estimate toggle", () => {
   });
 
   test("estimates once on mount and shows the AI weight", async () => {
-    const screen = await renderScreen();
+    const { screen } = await renderScreen();
 
     await waitFor(() => expect(mockEstimateWeightFromImage).toHaveBeenCalledTimes(1));
     expect(mockEstimateWeightFromImage).toHaveBeenCalledWith("file:///p.jpg");
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
     expect(screen.getByText("Detected: Apple")).toBeTruthy();
+    expect(screen.getByText("Confidence: 85% confidence")).toBeTruthy();
     expect(screen.getByText("Medium apple.")).toBeTruthy();
   });
 
-  test("toggling auto off then on reuses the cached estimate instead of calling Gemini again", async () => {
-    const screen = await renderScreen();
+  test("Continue sends Results only the source, weight and photo", async () => {
+    const { screen, navigation } = await renderScreen();
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
 
-    const toggle = screen.getByRole("switch");
-    await fireEvent.press(toggle);
-    await fireEvent.press(toggle);
+    await fireEvent.press(screen.getByLabelText("Continue"));
+
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith("Results", {
+      source: "camera",
+      weight: 182,
+      imageUri: "file:///p.jpg",
+    });
+  });
+
+  test("toggling auto off then on reuses the cached estimate instead of calling Gemini again", async () => {
+    const { screen } = await renderScreen();
+    await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
+
+    await flipAuto(screen);
+    await flipAuto(screen);
 
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
     expect(mockEstimateWeightFromImage).toHaveBeenCalledTimes(1);
   });
 
   test("manual weight survives toggling: off shows what was typed, on restores the estimate", async () => {
-    const screen = await renderScreen();
+    const { screen } = await renderScreen();
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
 
-    const toggle = screen.getByRole("switch");
-    await fireEvent.press(toggle); // auto off
+    await flipAuto(screen); // auto off
     expect(weightField(screen).props.value).toBe("");
 
     await fireEvent.changeText(weightField(screen), "150");
     expect(weightField(screen).props.value).toBe("150");
 
-    await fireEvent.press(toggle); // auto on
+    await flipAuto(screen); // auto on
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
 
-    await fireEvent.press(toggle); // auto off again
+    await flipAuto(screen); // auto off again
     expect(weightField(screen).props.value).toBe("150");
     expect(mockEstimateWeightFromImage).toHaveBeenCalledTimes(1);
   });
@@ -88,10 +103,10 @@ describe("<WeightInputScreen /> auto-estimate toggle", () => {
           resolveEstimate = resolve;
         })
     );
-    const screen = await renderScreen();
+    const { screen } = await renderScreen();
     await waitFor(() => expect(mockEstimateWeightFromImage).toHaveBeenCalledTimes(1));
 
-    await fireEvent.press(screen.getByRole("switch")); // auto off while the request is pending
+    await flipAuto(screen); // auto off while the request is pending
     await fireEvent.changeText(weightField(screen), "90");
     await act(async () => {
       resolveEstimate(estimate);
@@ -101,7 +116,7 @@ describe("<WeightInputScreen /> auto-estimate toggle", () => {
     expect(weightField(screen).props.value).toBe("90");
 
     // Turning auto back on restores the (now cached) estimate without another call.
-    await fireEvent.press(screen.getByRole("switch"));
+    await flipAuto(screen);
     await waitFor(() => expect(weightField(screen).props.value).toBe("182"));
     expect(mockEstimateWeightFromImage).toHaveBeenCalledTimes(1);
   });

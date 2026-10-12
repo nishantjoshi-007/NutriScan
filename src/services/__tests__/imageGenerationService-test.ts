@@ -1,9 +1,10 @@
 import * as FileSystem from "expo-file-system/legacy";
-import imageGenerationService, {
+import {
   clearImageCache,
   generateFoodImage,
   generateRecipeImage,
   imageRetryPolicy,
+  normalizeFoodName,
 } from "../imageGenerationService";
 import { config } from "../../config";
 import { logger } from "../../utils/logger";
@@ -17,8 +18,6 @@ jest.mock("expo-file-system/legacy", () => ({
   readDirectoryAsync: jest.fn(async () => []),
   deleteAsync: jest.fn(async () => undefined),
 }));
-
-const { normalizeFoodName } = imageGenerationService;
 
 const writeAsStringAsync = FileSystem.writeAsStringAsync as jest.Mock;
 

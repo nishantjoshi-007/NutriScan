@@ -6,6 +6,7 @@
  * and must never pair a colour with nothing else; every status has an icon and a label key.
  */
 import type { NutritionData } from "../types/nutrition";
+import type { Tone } from "../theme/tones";
 
 export type SafetyFlag = "safe" | "caution" | "avoid";
 export type SafetyStatus = SafetyFlag | "unknown";
@@ -16,12 +17,9 @@ export type LevelStatus = NutrientLevel | "unknown";
 export type AcidLoad = NutrientLevel;
 export type AcidLoadStatus = LevelStatus;
 
-/** Ionicons names, typed loosely so the module does not import the icon set. */
+/** Presentation is a semantic tone (resolved to theme colours by components) plus icon and label. */
 export interface StatusPresentation {
-  /** Foreground / icon / text colour. */
-  color: string;
-  /** Tinted background for pills and cards. */
-  bgColor: string;
+  tone: Tone;
   /** Ionicons glyph name. */
   icon: string;
   /** i18n key for the human label. */
@@ -29,17 +27,17 @@ export interface StatusPresentation {
 }
 
 export const SAFETY_PRESENTATION: Record<SafetyStatus, StatusPresentation> = {
-  safe: { color: "#22C55E", bgColor: "#DCFCE7", icon: "checkmark-circle", labelKey: "safety.safe" },
-  caution: { color: "#F59E0B", bgColor: "#FEF3C7", icon: "warning", labelKey: "safety.caution" },
-  avoid: { color: "#EF4444", bgColor: "#FEE2E2", icon: "close-circle", labelKey: "safety.avoid" },
-  unknown: { color: "#6B7280", bgColor: "#F3F4F6", icon: "help-circle", labelKey: "safety.unknown" },
+  safe: { tone: "success", icon: "checkmark-circle", labelKey: "safety.safe" },
+  caution: { tone: "warning", icon: "warning", labelKey: "safety.caution" },
+  avoid: { tone: "danger", icon: "close-circle", labelKey: "safety.avoid" },
+  unknown: { tone: "neutral", icon: "help-circle", labelKey: "safety.unknown" },
 };
 
 export const LEVEL_PRESENTATION: Record<LevelStatus, StatusPresentation> = {
-  low: { color: "#22C55E", bgColor: "#DCFCE7", icon: "arrow-down-circle", labelKey: "safety.level.low" },
-  moderate: { color: "#F59E0B", bgColor: "#FEF3C7", icon: "remove-circle", labelKey: "safety.level.moderate" },
-  high: { color: "#EF4444", bgColor: "#FEE2E2", icon: "arrow-up-circle", labelKey: "safety.level.high" },
-  unknown: { color: "#6B7280", bgColor: "#F3F4F6", icon: "help-circle", labelKey: "safety.level.unknown" },
+  low: { tone: "success", icon: "arrow-down-circle", labelKey: "safety.level.low" },
+  moderate: { tone: "warning", icon: "remove-circle", labelKey: "safety.level.moderate" },
+  high: { tone: "danger", icon: "arrow-up-circle", labelKey: "safety.level.high" },
+  unknown: { tone: "neutral", icon: "help-circle", labelKey: "safety.level.unknown" },
 };
 
 /**

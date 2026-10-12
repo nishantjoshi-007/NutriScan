@@ -6,11 +6,11 @@ import {
   UpdateReminderData,
   GroupedReminders,
   NotificationPermissionResult,
-  getCategoryConfig,
   isRearmedRepeat,
 } from "../types/reminder";
 import { defineStore, readStore, writeStore, clearStore } from "./storage";
 import { logger } from "../utils/logger";
+import { palette } from "../theme/tokens";
 import i18n from "../i18n/i18n";
 
 /** Version 0 was a bare array of reminders; version 1 is the same items in the store envelope. */
@@ -142,7 +142,7 @@ class ReminderService {
       name: "Health Reminders",
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#4CAF50",
+      lightColor: palette.green500,
       sound: "default",
     });
   }
@@ -210,13 +210,11 @@ class ReminderService {
     const trigger = this.buildTrigger(reminder, now);
     if (!trigger) return null;
 
-    const categoryConfig = getCategoryConfig(reminder.category);
-
     try {
       await this.ensureAndroidChannel();
       return await Notifications.scheduleNotificationAsync({
         content: {
-          title: `${categoryConfig.icon} ${reminder.title}`,
+          title: reminder.title,
           body: reminder.notes || i18n.t("reminders.notificationBody"),
           sound: true,
           priority: Notifications.AndroidNotificationPriority.HIGH,
@@ -479,19 +477,19 @@ class ReminderService {
     const result: GroupedReminders[] = [];
 
     if (groups.today.data.length > 0) {
-      result.push({ title: "Today", titleKey: groups.today.titleKey, data: groups.today.data });
+      result.push({ titleKey: groups.today.titleKey, data: groups.today.data });
     }
     if (groups.tomorrow.data.length > 0) {
-      result.push({ title: "Tomorrow", titleKey: groups.tomorrow.titleKey, data: groups.tomorrow.data });
+      result.push({ titleKey: groups.tomorrow.titleKey, data: groups.tomorrow.data });
     }
     if (groups.thisWeek.data.length > 0) {
-      result.push({ title: "This Week", titleKey: groups.thisWeek.titleKey, data: groups.thisWeek.data });
+      result.push({ titleKey: groups.thisWeek.titleKey, data: groups.thisWeek.data });
     }
     if (groups.later.data.length > 0) {
-      result.push({ title: "Later", titleKey: groups.later.titleKey, data: groups.later.data });
+      result.push({ titleKey: groups.later.titleKey, data: groups.later.data });
     }
     if (groups.past.data.length > 0) {
-      result.push({ title: "Past", titleKey: groups.past.titleKey, data: groups.past.data });
+      result.push({ titleKey: groups.past.titleKey, data: groups.past.data });
     }
 
     return result;

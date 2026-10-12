@@ -1,50 +1,123 @@
-import React, { useState, useEffect } from "react";
-import {
-  StyleSheet,
-  ScrollView,
-  Alert,
-  View,
-  TouchableOpacity,
-  Dimensions,
-  Image,
-  StatusBar,
-  ActivityIndicator,
-} from "react-native";
-import { Layout, Text, Spinner } from "@ui-kitten/components";
-import { useTranslation } from "react-i18next";
-import { LinearGradient } from "expo-linear-gradient";
+import React, { useEffect, useState } from "react";
+import { Alert, Image, StatusBar, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import GeminiService from "../services/geminiService";
-import { aiErrorMessageKey } from "../services/ai/errors";
-import { RecipeDetails } from "../types/nutrition";
-import type { StoredNutrition } from "../types/searchHistory";
-import foodLogService from "../services/foodLogService";
-import { toLocalDateString } from "../utils/date";
-import { RecipeDetailsScreenProps } from "../types/navigation";
-import imageGenerationService from "../services/imageGenerationService";
-import { logger } from "../utils/logger";
+import { LinearGradient } from "expo-linear-gradient";
+import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LEVEL_PRESENTATION, kidneyScore, nutrientLevel, overallSafety } from "../utils/safety";
+import geminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
+import { generateRecipeImage, getCachedImage } from "../services/imageGenerationService";
+import foodLogService from "../services/foodLogService";
+import type { RecipeDetails } from "../types/nutrition";
+import type { StoredNutrition } from "../types/searchHistory";
+import type { ScreenProps } from "../types/navigation";
+import { toLocalDateString } from "../utils/date";
+import { logger } from "../utils/logger";
+import { kidneyScore, nutrientLevel, overallSafety } from "../utils/safety";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { toneColors } from "../theme/tones";
 import SafetyBadge from "../components/SafetyBadge";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
+import {
+  AppText,
+  Button,
+  Card,
+  Chip,
+  Divider,
+  ErrorState,
+  FOOTER_SPACE,
+  FooterBar,
+  IconButton,
+  LoadingState,
+  NutrientLevelCard,
+  Screen,
+  SectionHeader,
+  Spinner,
+  useFormatAmount,
+} from "../components/ui";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const HERO_HEIGHT = 320;
+const INGREDIENT_PREVIEW = 4;
+/** Two stacked footer buttons need more room than the single-button FOOTER_SPACE. */
+const FOOTER_SPACE_TWO_ROWS = FOOTER_SPACE + 56;
 
-export default function RecipeDetailsScreen({ navigation, route }: RecipeDetailsScreenProps) {
+type Tab = "ingredients" | "instructions";
+
+const useStyles = makeStyles((t) => ({
+  hero: { height: HERO_HEIGHT, backgroundColor: t.colors.surfaceAlt },
+  heroImage: { width: "100%", height: "100%" },
+  heroPlaceholder: { flex: 1, alignItems: "center", justifyContent: "center" },
+  heroTop: { position: "absolute", top: 0, left: 0, right: 0, height: 120 },
+  heroBottom: { position: "absolute", bottom: 0, left: 0, right: 0, height: 140 },
+  back: { position: "absolute", left: t.spacing.lg },
+  heroBadge: { position: "absolute", bottom: t.spacing.xl, left: t.spacing.lg, ...t.shadows.md },
+  body: { paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.xl, gap: t.spacing.xl },
+  titleBlock: { gap: t.spacing.md },
+  stats: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: t.spacing.lg, rowGap: t.spacing.sm },
+  stat: { flexDirection: "row", alignItems: "center", gap: t.spacing.xs },
+  scorePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: t.spacing.xs,
+    borderRadius: t.radii.pill,
+    paddingHorizontal: t.spacing.md,
+    paddingVertical: t.spacing.xs,
+  },
+  levelRow: { flexDirection: "row", gap: t.spacing.md },
+  calloutRow: { flexDirection: "row", alignItems: "flex-start", gap: t.spacing.md },
+  calloutIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: t.colors.surface,
+  },
+  calloutText: { flex: 1, gap: t.spacing.xs },
+  tabs: { flexDirection: "row", gap: t.spacing.sm, marginBottom: t.spacing.md },
+  ingredientRow: { flexDirection: "row", alignItems: "center", gap: t.spacing.md, paddingVertical: t.spacing.md },
+  ingredientIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: t.radii.sm + 2,
+    backgroundColor: t.colors.surfaceAlt,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ingredientText: { flex: 1, gap: t.spacing.xxs },
+  step: { flexDirection: "row", gap: t.spacing.md, paddingVertical: t.spacing.sm },
+  stepNumber: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: t.colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepText: { flex: 1 },
+  infoRow: { flexDirection: "row", gap: t.spacing.md },
+  infoCard: { flex: 1 },
+  infoBody: { gap: t.spacing.sm },
+}));
+
+export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"RecipeDetails">) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const fmt = useFormatAmount();
   const { recipeName, servings, imageUrl: passedImageUrl } = route.params;
   const [recipeDetails, setRecipeDetails] = useState<RecipeDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"ingredients" | "instructions">("ingredients");
-  const [showAllIngredients, setShowAllIngredients] = useState(false);
-  const [recipeImage, setRecipeImage] = useState<string | null>(passedImageUrl || null);
-  const [isGeneratingImage, setIsGeneratingImage] = useState(!passedImageUrl);
-  const [addingToLog, setAddingToLog] = useState(false);
-
+  /** i18n key of the error shown by ErrorState; translated at render so the effect does not depend on `t`. */
+  const [errorKey, setErrorKey] = useState<string | null>(null);
   const [fetchAttempt, setFetchAttempt] = useState(0);
+  const [activeTab, setActiveTab] = useState<Tab>("ingredients");
+  const [showAllIngredients, setShowAllIngredients] = useState(false);
+  /** undefined = still resolving; null = no image could be produced. */
+  const [generatedImage, setGeneratedImage] = useState<string | null | undefined>(undefined);
+  const [addingToLog, setAddingToLog] = useState(false);
+  const [addedToLog, setAddedToLog] = useState(false);
 
   // Fetch on mount, when the recipe changes, and on retry. State is only set after the await
   // and only if this effect is still current (no setState synchronously inside the effect, no
@@ -53,64 +126,53 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
     let cancelled = false;
     const fetchRecipeDetails = async () => {
       try {
-        const details = await GeminiService.getRecipeDetails(recipeName, servings);
+        const details = await geminiService.getRecipeDetails(recipeName, servings);
         if (cancelled) return;
         logger.debug("Fetched recipe details for:", recipeName);
         setRecipeDetails(details);
-        setError(null);
+        setErrorKey(null);
       } catch (error) {
         if (cancelled) return;
         logger.error("Error fetching recipe details:", error);
-        const message = t(aiErrorMessageKey(error));
-        Alert.alert(t("common.error"), message, [{ text: t("common.ok") }]);
-        setError(message);
+        setErrorKey(aiErrorMessageKey(error));
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     };
-    fetchRecipeDetails();
+    void fetchRecipeDetails();
     return () => {
       cancelled = true;
     };
-  }, [recipeName, servings, fetchAttempt, t]);
+  }, [recipeName, servings, fetchAttempt]);
 
   const retryFetch = () => {
     setIsLoading(true);
-    setError(null);
+    setErrorKey(null);
+    setAddedToLog(false);
     setFetchAttempt((n) => n + 1);
   };
 
-  // Generate AI image for recipe only if not already provided
+  // Resolve a hero image only when the list did not pass one: disk cache first, then generation.
   useEffect(() => {
-    const generateOrLoadImage = async () => {
-      // Use passed image if available
-      if (passedImageUrl) {
-        setRecipeImage(passedImageUrl);
-        setIsGeneratingImage(false);
-        return;
-      }
-
-      setIsGeneratingImage(true);
+    if (passedImageUrl) return;
+    let cancelled = false;
+    const loadImage = async () => {
+      let uri: string | null = null;
       try {
-        // Check cache first (recipe images use "hero" style internally)
-        const cachedImage = await imageGenerationService.getCachedImage(recipeName, "list");
-        if (cachedImage) {
-          setRecipeImage(cachedImage);
-        } else {
-          // Generate new image
-          const generatedImage = await imageGenerationService.generateRecipeImage(recipeName);
-          if (generatedImage) {
-            setRecipeImage(generatedImage);
-          }
-        }
+        uri = (await getCachedImage(recipeName, "list")) ?? (await generateRecipeImage(recipeName));
       } catch {
         logger.debug("Failed to generate image for recipe");
-      } finally {
-        setIsGeneratingImage(false);
       }
+      if (!cancelled) setGeneratedImage(uri);
     };
-    generateOrLoadImage();
+    void loadImage();
+    return () => {
+      cancelled = true;
+    };
   }, [recipeName, passedImageUrl]);
+
+  const recipeImage = passedImageUrl ?? generatedImage ?? null;
+  const isGeneratingImage = !passedImageUrl && generatedImage === undefined;
 
   // Grams for ONE serving as returned by the model. Never invent a weight (the old code used 100 g).
   const servingWeight = recipeDetails?.nutritionPerServing?.weight;
@@ -118,27 +180,19 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
 
   const viewNutritionAnalysis = () => {
     if (!recipeDetails || !hasServingWeight) return;
-
     navigation.navigate("Results", {
-      imageUri: "",
+      source: "recipe",
       weight: servingWeight,
-      calories: recipeDetails.nutritionPerServing.calories,
-      searchText: `Recipe: ${recipeDetails.name}`,
-      nutritionData: recipeDetails.nutritionPerServing,
-      summary: {
-        macros: recipeDetails.nutritionPerServing.macros,
-        vitamins: [],
-        minerals: [],
-        warnings: recipeDetails.nutritionPerServing.renalDiet.warnings || [],
-        tips: recipeDetails.renalModifications || [],
-      },
+      searchText: recipeDetails.name,
+      foodName: recipeDetails.name,
+      nutritionData: { ...recipeDetails.nutritionPerServing, food: recipeDetails.name },
       // Pass the recipe image to avoid regenerating
-      generatedImageUrl: recipeImage || undefined,
+      generatedImageUrl: recipeImage ?? undefined,
     });
   };
 
   const handleAddToLog = async () => {
-    if (!recipeDetails || !hasServingWeight || addingToLog) return;
+    if (!recipeDetails || !hasServingWeight || addingToLog || addedToLog) return;
     const nutrition = recipeDetails.nutritionPerServing;
     // Never write unknown values into the daily totals.
     const { potassium, phosphorus, sodium } = nutrition.minerals ?? {};
@@ -154,8 +208,8 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       renalDiet: nutrition.renalDiet,
     };
 
+    setAddingToLog(true);
     try {
-      setAddingToLog(true);
       await foodLogService.addFoodEntry({
         date: toLocalDateString(),
         foodName: recipeDetails.name,
@@ -166,9 +220,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
         sodium,
         customNutritionData,
       });
-      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: recipeDetails.name }), [
-        { text: t("common.ok") },
-      ]);
+      setAddedToLog(true);
     } catch (error) {
       logger.error("Failed to add recipe to log:", error);
       Alert.alert(t("common.error"), t("recipeDetails.failedToAddToLog"));
@@ -179,754 +231,273 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
 
   if (isLoading) {
     return (
-      <Layout style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <Spinner size="giant" status="success" />
-          <Text style={styles.loadingText}>{t("recipeDetails.loadingRecipe")}</Text>
-          <Text style={styles.loadingSubtext}>{t("recipeDetails.loadingSubtext")}</Text>
-        </View>
-      </Layout>
+      <Screen scroll={false}>
+        <LoadingState title={t("recipeDetails.loadingRecipe")} subtitle={t("recipeDetails.loadingSubtext")} />
+      </Screen>
     );
   }
 
-  if (error || !recipeDetails) {
+  if (errorKey || !recipeDetails) {
     return (
-      <Layout style={styles.container}>
-        <View style={styles.errorContainer}>
-          <View style={styles.errorIconContainer}>
-            <Ionicons name="alert-circle-outline" size={64} color="#9CA3AF" />
-          </View>
-          <Text style={styles.errorTitle}>{t("recipeDetails.loadingFailed")}</Text>
-          <Text style={styles.errorText}>{error || t("recipeDetails.tryAgain")}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={retryFetch}>
-            <Ionicons name="refresh" size={20} color="#FFFFFF" />
-            <Text style={styles.retryButtonText}>{t("recipeDetails.retry")}</Text>
-          </TouchableOpacity>
-        </View>
-      </Layout>
+      <Screen scroll={false}>
+        <ErrorState
+          message={errorKey ? t(errorKey) : t("recipeDetails.tryAgain")}
+          onRetry={retryFetch}
+          onBack={() => navigation.goBack()}
+          testID="recipe-error"
+        />
+      </Screen>
     );
   }
 
   // Never defaults to "safe": a missing or malformed renalDiet is shown as "unknown".
-  const safetyStatus = overallSafety(recipeDetails.nutritionPerServing?.renalDiet);
-  const score = kidneyScore(recipeDetails.kidneyFriendlyScore);
   const nutrition = recipeDetails.nutritionPerServing;
+  const safetyStatus = overallSafety(nutrition?.renalDiet);
+  const score = kidneyScore(recipeDetails.kidneyFriendlyScore);
+  const scoreTone = toneColors(theme, score === null ? "neutral" : "accent");
   const mineralCards = [
-    { symbol: "K", level: nutrientLevel(nutrition.renalDiet, "potassiumLevel"), value: nutrition.minerals?.potassium },
+    {
+      symbol: "K",
+      name: t("results.potassium"),
+      level: nutrientLevel(nutrition?.renalDiet, "potassiumLevel"),
+      value: nutrition?.minerals?.potassium,
+    },
     {
       symbol: "P",
-      level: nutrientLevel(nutrition.renalDiet, "phosphorusLevel"),
-      value: nutrition.minerals?.phosphorus,
+      name: t("results.phosphorus"),
+      level: nutrientLevel(nutrition?.renalDiet, "phosphorusLevel"),
+      value: nutrition?.minerals?.phosphorus,
     },
-    { symbol: "Na", level: nutrientLevel(nutrition.renalDiet, "sodiumLevel"), value: nutrition.minerals?.sodium },
+    {
+      symbol: "Na",
+      name: t("results.sodium"),
+      level: nutrientLevel(nutrition?.renalDiet, "sodiumLevel"),
+      value: nutrition?.minerals?.sodium,
+    },
   ] as const;
-  const displayedIngredients = showAllIngredients ? recipeDetails.ingredients : recipeDetails.ingredients.slice(0, 4);
+  const ingredients = recipeDetails.ingredients ?? [];
+  const instructions = recipeDetails.instructions ?? [];
+  const displayedIngredients = showAllIngredients ? ingredients : ingredients.slice(0, INGREDIENT_PREVIEW);
+  const modifications = recipeDetails.renalModifications ?? [];
+  const tips = recipeDetails.tips ?? [];
+  const accentTone = toneColors(theme, "accent");
 
   return (
-    <View style={styles.container}>
+    <>
       <StatusBar barStyle="light-content" />
-      <ScrollView
-        style={styles.scrollView}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Hero Image Section */}
-        <View style={styles.heroContainer}>
+      <Screen safeTop={false} bottomSpace={FOOTER_SPACE_TWO_ROWS} contentStyle={{ paddingHorizontal: 0 }}>
+        <View style={styles.hero}>
           {recipeImage ? (
-            <Image source={{ uri: recipeImage }} style={styles.heroImage} />
+            <Image
+              source={{ uri: recipeImage }}
+              style={styles.heroImage}
+              resizeMode="cover"
+              accessibilityIgnoresInvertColors
+              accessibilityLabel={recipeDetails.name}
+            />
           ) : (
-            <View style={[styles.heroImage, styles.heroPlaceholder]}>
-              {isGeneratingImage ? (
-                <ActivityIndicator size="large" color="#4CAF50" />
-              ) : (
-                <Ionicons name="restaurant" size={64} color="#9CA3AF" />
-              )}
+            <View style={styles.heroPlaceholder}>
+              {isGeneratingImage ? <Spinner /> : <Ionicons name="restaurant" size={64} color={theme.colors.inkMuted} />}
             </View>
           )}
-
-          {/* Top Gradient Overlay */}
-          <LinearGradient colors={["rgba(0,0,0,0.6)", "transparent"]} style={styles.topGradient} />
-
-          {/* Bottom Gradient Overlay */}
-          <LinearGradient colors={["transparent", "rgba(246,247,246,0.9)", "#F6F7F6"]} style={styles.bottomGradient} />
-
-          {/* Back Button */}
-          <TouchableOpacity
-            style={[styles.backButton, { top: insets.top + 8 }]}
+          <LinearGradient colors={[theme.colors.overlayStrong, "transparent"]} style={styles.heroTop} />
+          <LinearGradient colors={["transparent", theme.colors.overlay]} style={styles.heroBottom} />
+          <IconButton
+            icon="arrow-back"
+            variant="overlay"
+            accessibilityLabel={t("common.back")}
             onPress={() => navigation.goBack()}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
-
-          {/* Safety Badge: shown for every status, including caution, avoid and unknown */}
-          <SafetyBadge status={safetyStatus} style={styles.safetyBadge} testID="recipe-safety-badge" />
+            style={[styles.back, { top: insets.top + theme.spacing.sm }]}
+          />
+          {/* Shown for every status, including caution, avoid and unknown */}
+          <SafetyBadge status={safetyStatus} style={styles.heroBadge} testID="recipe-safety-badge" />
         </View>
 
-        {/* Main Content */}
-        <View style={styles.contentContainer}>
-          {/* Title & Quick Stats */}
-          <View style={styles.titleSection}>
-            <Text style={styles.recipeTitle}>{recipeDetails.name}</Text>
-            <View style={styles.quickStats}>
-              <View style={styles.statItem}>
-                <Ionicons name="time-outline" size={18} color="#6B7280" />
-                <Text style={styles.statText}>{recipeDetails.totalTime}</Text>
-              </View>
-              <View style={styles.statItem}>
-                <Ionicons name="restaurant-outline" size={18} color="#6B7280" />
-                <Text style={styles.statText}>
+        <View style={styles.body}>
+          <View style={styles.titleBlock}>
+            <AppText variant="title">{recipeDetails.name}</AppText>
+            <View style={styles.stats}>
+              {recipeDetails.totalTime ? (
+                <View style={styles.stat}>
+                  <Ionicons name="time-outline" size={18} color={theme.colors.inkSecondary} />
+                  <AppText variant="caption" color="inkSecondary">
+                    {recipeDetails.totalTime}
+                  </AppText>
+                </View>
+              ) : null}
+              <View style={styles.stat}>
+                <Ionicons name="restaurant-outline" size={18} color={theme.colors.inkSecondary} />
+                <AppText variant="caption" color="inkSecondary">
                   {recipeDetails.servings} {t("recipeDetails.servings")}
-                </Text>
+                </AppText>
               </View>
-              <View style={styles.statItem}>
-                <Ionicons name="scale-outline" size={18} color="#6B7280" />
-                <Text style={styles.statText} testID="recipe-serving-weight">
+              <View style={styles.stat}>
+                <Ionicons name="scale-outline" size={18} color={theme.colors.inkSecondary} />
+                <AppText variant="caption" color="inkSecondary" testID="recipe-serving-weight">
                   {hasServingWeight
-                    ? `${servingWeight} ${t("weight.grams")} ${t("weight.perServing")}`
+                    ? `${fmt(servingWeight, "g")} ${t("common.units.perServing")}`
                     : t("safety.notAvailable")}
-                </Text>
+                </AppText>
               </View>
-              <View style={[styles.kidneyScoreItem, score === null && styles.kidneyScoreItemUnknown]}>
-                <Ionicons
-                  name={score === null ? "help-circle" : "fitness"}
-                  size={18}
-                  color={score === null ? "#6B7280" : "#4CAF50"}
-                />
-                <Text style={[styles.kidneyScoreText, score === null && styles.kidneyScoreTextUnknown]}>
-                  {score === null ? t("safety.scoreUnknown") : `${score}/10`}
-                </Text>
+              <View
+                style={[styles.scorePill, { backgroundColor: scoreTone.bg }]}
+                accessibilityRole="text"
+                accessibilityLabel={`${t("recipeDetails.kidneyScore")}: ${
+                  score === null ? t("safety.scoreUnknown") : t("recipeDetails.scoreOutOfTen", { score })
+                }`}
+              >
+                <Ionicons name={score === null ? "help-circle" : "fitness"} size={16} color={scoreTone.fg} />
+                <AppText variant="tiny" colorValue={scoreTone.ink}>
+                  {score === null ? t("safety.scoreUnknown") : t("recipeDetails.scoreOutOfTen", { score })}
+                </AppText>
               </View>
             </View>
           </View>
 
-          {/* Renal Safety Cards: level colour always paired with icon + text */}
-          <View style={styles.safetyCardsContainer}>
-            {mineralCards.map(({ symbol, level, value }) => (
-              <View key={symbol} style={styles.safetyCard}>
-                <View style={[styles.mineralBadge, { backgroundColor: LEVEL_PRESENTATION[level].bgColor }]}>
-                  <Text style={[styles.mineralSymbol, { color: LEVEL_PRESENTATION[level].color }]}>{symbol}</Text>
-                </View>
-                <SafetyBadge kind="level" status={level} variant="inline" size="sm" style={styles.mineralLevel} />
-                <Text style={styles.mineralValue}>
-                  {typeof value === "number" ? `${value}mg` : t("safety.notAvailable")}
-                </Text>
-              </View>
+          {/* K / P / Na: level colour always paired with icon + text */}
+          <View style={styles.levelRow}>
+            {mineralCards.map((card) => (
+              <NutrientLevelCard
+                key={card.symbol}
+                symbol={card.symbol}
+                name={card.name}
+                value={card.value}
+                level={card.level}
+                testID={`recipe-level-${card.symbol}`}
+              />
             ))}
           </View>
 
           {/* Medical disclaimer: once, next to the safety overview */}
-          <MedicalDisclaimer style={styles.disclaimer} />
+          <MedicalDisclaimer />
 
-          {/* Renal Modifications Box */}
-          {recipeDetails.renalModifications && recipeDetails.renalModifications.length > 0 && (
-            <View style={styles.modificationsBox}>
-              <View style={styles.modificationsHeader}>
-                <View style={styles.modificationsIcon}>
-                  <MaterialCommunityIcons name="medical-bag" size={20} color="#4CAF50" />
+          {modifications.length > 0 ? (
+            <Card tone="accent">
+              <View style={styles.calloutRow}>
+                <View style={styles.calloutIcon}>
+                  <MaterialCommunityIcons name="medical-bag" size={20} color={accentTone.fg} />
                 </View>
-                <View style={styles.modificationsTextContainer}>
-                  <Text style={styles.modificationsTitle}>{t("recipeDetails.renalModifications")}</Text>
-                  <Text style={styles.modificationsDescription}>{recipeDetails.renalModifications.join(" ")}</Text>
+                <View style={styles.calloutText}>
+                  <AppText variant="label" colorValue={accentTone.ink}>
+                    {t("recipeDetails.renalModifications")}
+                  </AppText>
+                  <AppText variant="caption" colorValue={accentTone.ink}>
+                    {modifications.join(" ")}
+                  </AppText>
                 </View>
               </View>
-            </View>
-          )}
+            </Card>
+          ) : null}
 
-          {/* Tabbed Content */}
-          <View style={styles.tabContainer}>
-            <View style={styles.tabHeader}>
-              <TouchableOpacity
-                style={[styles.tab, activeTab === "ingredients" && styles.activeTab]}
-                onPress={() => setActiveTab("ingredients")}
-              >
-                <Text style={[styles.tabText, activeTab === "ingredients" && styles.activeTabText]}>
-                  {t("recipeDetails.ingredients")}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.tab, activeTab === "instructions" && styles.activeTab]}
-                onPress={() => setActiveTab("instructions")}
-              >
-                <Text style={[styles.tabText, activeTab === "instructions" && styles.activeTabText]}>
-                  {t("recipeDetails.instructions")}
-                </Text>
-              </TouchableOpacity>
+          <View>
+            <View style={styles.tabs}>
+              {(["ingredients", "instructions"] as const).map((tab) => (
+                <Chip
+                  key={tab}
+                  label={t(`recipeDetails.${tab}`)}
+                  selected={activeTab === tab}
+                  onPress={() => setActiveTab(tab)}
+                  testID={`recipe-tab-${tab}`}
+                />
+              ))}
             </View>
 
-            {/* Tab Content */}
             {activeTab === "ingredients" ? (
-              <View style={styles.tabContent}>
+              <Card padding="sm">
                 {displayedIngredients.map((ingredient, index) => (
-                  <View key={index} style={styles.ingredientItem}>
-                    <View style={styles.ingredientInfo}>
-                      <View style={styles.ingredientImagePlaceholder}>
-                        <MaterialCommunityIcons name="food-variant" size={20} color="#9CA3AF" />
+                  <React.Fragment key={`${ingredient.name}-${index}`}>
+                    {index > 0 ? <Divider /> : null}
+                    <View style={styles.ingredientRow}>
+                      <View style={styles.ingredientIcon}>
+                        <MaterialCommunityIcons name="food-variant" size={20} color={theme.colors.inkMuted} />
                       </View>
                       <View style={styles.ingredientText}>
-                        <Text style={styles.ingredientName}>{ingredient.name}</Text>
-                        <Text style={styles.ingredientAmount}>
+                        <AppText variant="bodyStrong">{ingredient.name}</AppText>
+                        <AppText variant="caption" color="inkSecondary">
                           {ingredient.amount}
                           {ingredient.notes ? ` • ${ingredient.notes}` : ""}
-                        </Text>
+                        </AppText>
                       </View>
                     </View>
-                    <Ionicons name="checkmark-circle-outline" size={24} color="#D1D5DB" />
-                  </View>
+                  </React.Fragment>
                 ))}
-
-                {recipeDetails.ingredients.length > 4 && (
-                  <TouchableOpacity
-                    style={styles.seeAllButton}
-                    onPress={() => setShowAllIngredients(!showAllIngredients)}
-                  >
-                    <Text style={styles.seeAllText}>
-                      {showAllIngredients ? t("recipeDetails.showLess") : t("recipeDetails.seeAllIngredients")}
-                    </Text>
-                    <Ionicons name={showAllIngredients ? "chevron-up" : "chevron-down"} size={16} color="#4CAF50" />
-                  </TouchableOpacity>
-                )}
-              </View>
+                {ingredients.length > INGREDIENT_PREVIEW ? (
+                  <Button
+                    variant="ghost"
+                    icon={showAllIngredients ? "chevron-up" : "chevron-down"}
+                    label={showAllIngredients ? t("recipeDetails.showLess") : t("recipeDetails.seeAllIngredients")}
+                    onPress={() => setShowAllIngredients((v) => !v)}
+                  />
+                ) : null}
+              </Card>
             ) : (
-              <View style={styles.tabContent}>
-                {recipeDetails.instructions.map((instruction, index) => (
-                  <View key={index} style={styles.instructionItem}>
+              <Card>
+                {instructions.map((instruction, index) => (
+                  <View key={index} style={styles.step}>
                     <View style={styles.stepNumber}>
-                      <Text style={styles.stepNumberText}>{index + 1}</Text>
+                      <AppText variant="tiny" colorValue={theme.colors.onAccent}>
+                        {index + 1}
+                      </AppText>
                     </View>
-                    <Text style={styles.instructionText}>{instruction}</Text>
+                    <AppText variant="body" color="inkSecondary" style={styles.stepText}>
+                      {instruction}
+                    </AppText>
                   </View>
                 ))}
-              </View>
+              </Card>
             )}
           </View>
 
-          {/* Storage & Tips Row */}
-          <View style={styles.infoCardsRow}>
-            {/* Storage Card */}
-            {recipeDetails.storage && (
-              <View style={styles.infoCard}>
-                <View style={styles.infoCardIconContainer}>
-                  <MaterialCommunityIcons name="fridge-outline" size={20} color="#4CAF50" />
-                </View>
-                <Text style={styles.infoCardTitle}>{t("recipeDetails.storage")}</Text>
-                <Text style={styles.infoCardText}>{recipeDetails.storage}</Text>
-              </View>
-            )}
-
-            {/* Cooking Tips Card */}
-            {recipeDetails.tips && recipeDetails.tips.length > 0 && (
-              <View style={styles.infoCard}>
-                <View style={styles.infoCardIconContainer}>
-                  <MaterialCommunityIcons name="lightbulb-outline" size={20} color="#4CAF50" />
-                </View>
-                <Text style={styles.infoCardTitle}>{t("recipeDetails.dietitianTip")}</Text>
-                <Text style={styles.infoCardText}>{recipeDetails.tips[0]}</Text>
-              </View>
-            )}
-          </View>
+          {recipeDetails.storage || tips.length > 0 ? (
+            <View style={styles.infoRow}>
+              {recipeDetails.storage ? (
+                <Card tone="accent" style={styles.infoCard}>
+                  <View style={styles.infoBody}>
+                    <SectionHeader title={t("recipeDetails.storage")} icon="snow-outline" style={{ marginBottom: 0 }} />
+                    <AppText variant="caption" colorValue={accentTone.ink}>
+                      {recipeDetails.storage}
+                    </AppText>
+                  </View>
+                </Card>
+              ) : null}
+              {tips.length > 0 ? (
+                <Card tone="accent" style={styles.infoCard}>
+                  <View style={styles.infoBody}>
+                    <SectionHeader
+                      title={t("recipeDetails.dietitianTip")}
+                      icon="bulb-outline"
+                      style={{ marginBottom: 0 }}
+                    />
+                    <AppText variant="caption" colorValue={accentTone.ink}>
+                      {tips[0]}
+                    </AppText>
+                  </View>
+                </Card>
+              ) : null}
+            </View>
+          ) : null}
         </View>
-      </ScrollView>
+      </Screen>
 
-      {/* Sticky Footer */}
-      <View style={[styles.stickyFooter, { paddingBottom: insets.bottom + 16 }]}>
-        <TouchableOpacity
-          style={[styles.addToLogButton, (!hasServingWeight || addingToLog) && styles.buttonDisabled]}
-          onPress={() => {
-            void handleAddToLog();
-          }}
-          disabled={!hasServingWeight || addingToLog}
-          activeOpacity={0.9}
-          testID="recipe-add-to-log"
-        >
-          {addingToLog ? (
-            <ActivityIndicator size="small" color="#4CAF50" />
-          ) : (
-            <Ionicons name="add-circle-outline" size={22} color="#4CAF50" />
-          )}
-          <Text style={styles.addToLogButtonText}>{t("recipeDetails.addToLog")}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.analyzeButton, !hasServingWeight && styles.buttonDisabled]}
+      <FooterBar variant="attached">
+        <Button
+          variant="secondary"
+          icon="analytics-outline"
+          label={t("recipeDetails.viewDetailedNutrition")}
           onPress={viewNutritionAnalysis}
           disabled={!hasServingWeight}
-          activeOpacity={0.9}
           testID="recipe-analyze-nutrition"
-        >
-          <MaterialCommunityIcons name="chart-box-outline" size={22} color="#FFFFFF" />
-          <Text style={styles.analyzeButtonText}>{t("recipeDetails.analyzeNutrition")}</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+        />
+        <Button
+          size="lg"
+          icon={addedToLog ? "checkmark-circle" : "add-circle-outline"}
+          label={addedToLog ? t("common.added") : t("recipeDetails.addToLog")}
+          onPress={() => void handleAddToLog()}
+          disabled={!hasServingWeight || addedToLog}
+          loading={addingToLog}
+          testID="recipe-add-to-log"
+        />
+      </FooterBar>
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F6F7F6",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 160,
-  },
-
-  // Loading & Error States
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#111811",
-  },
-  loadingSubtext: {
-    marginTop: 8,
-    fontSize: 14,
-    color: "#6B7280",
-    textAlign: "center",
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  errorIconContainer: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: "#F3F4F6",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 20,
-  },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 8,
-  },
-  errorText: {
-    fontSize: 14,
-    color: "#6B7280",
-    textAlign: "center",
-    marginBottom: 24,
-  },
-  retryButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#4CAF50",
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 12,
-    gap: 8,
-  },
-  retryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  // Hero Section
-  heroContainer: {
-    width: SCREEN_WIDTH,
-    height: HERO_HEIGHT,
-    position: "relative",
-  },
-  heroImage: {
-    width: "100%",
-    height: "100%",
-    backgroundColor: "#E5E7EB",
-  },
-  heroPlaceholder: {
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  topGradient: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 100,
-  },
-  bottomGradient: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 120,
-  },
-  backButton: {
-    position: "absolute",
-    top: 8,
-    left: 16,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  safetyBadge: {
-    position: "absolute",
-    bottom: 24,
-    left: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 4,
-  },
-
-  // Content
-  contentContainer: {
-    paddingHorizontal: 16,
-    marginTop: -16,
-  },
-
-  // Title Section
-  titleSection: {
-    marginBottom: 20,
-  },
-  recipeTitle: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#111811",
-    lineHeight: 34,
-    marginBottom: 12,
-  },
-  quickStats: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 16,
-  },
-  statItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  statText: {
-    fontSize: 14,
-    color: "#6B7280",
-    fontWeight: "500",
-  },
-  statTextBold: {
-    fontSize: 14,
-    color: "#111811",
-    fontWeight: "600",
-  },
-  kidneyScoreItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(76, 175, 80, 0.1)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  kidneyScoreText: {
-    fontSize: 14,
-    color: "#4CAF50",
-    fontWeight: "bold",
-  },
-  kidneyScoreItemUnknown: {
-    backgroundColor: "#F3F4F6",
-  },
-  kidneyScoreTextUnknown: {
-    color: "#6B7280",
-  },
-
-  // Safety Cards
-  safetyCardsContainer: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 20,
-  },
-  safetyCard: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  mineralBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  mineralSymbol: {
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-  mineralLevel: {
-    alignSelf: "center",
-    marginBottom: 4,
-  },
-  mineralValue: {
-    fontSize: 12,
-    color: "#6B7280",
-  },
-
-  // Modifications Box
-  modificationsBox: {
-    backgroundColor: "#ECFDF5",
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: "#D1FAE5",
-  },
-  modificationsHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  modificationsIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(76, 175, 80, 0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  modificationsTextContainer: {
-    flex: 1,
-  },
-  modificationsTitle: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#065F46",
-    marginBottom: 4,
-  },
-  modificationsDescription: {
-    fontSize: 14,
-    color: "#047857",
-    lineHeight: 20,
-  },
-
-  // Tabs
-  tabContainer: {
-    marginBottom: 20,
-  },
-  tabHeader: {
-    flexDirection: "row",
-    backgroundColor: "rgba(226, 232, 240, 0.5)",
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 16,
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  activeTab: {
-    backgroundColor: "#FFFFFF",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  activeTabText: {
-    color: "#111811",
-  },
-  tabContent: {
-    gap: 12,
-  },
-
-  // Ingredients
-  ingredientItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  ingredientInfo: {
-    flexDirection: "row",
-    alignItems: "center",
-    flex: 1,
-    gap: 12,
-  },
-  ingredientImagePlaceholder: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: "#F3F4F6",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  ingredientText: {
-    flex: 1,
-  },
-  ingredientName: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#111811",
-    marginBottom: 2,
-  },
-  ingredientAmount: {
-    fontSize: 13,
-    color: "#6B7280",
-  },
-  seeAllButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 12,
-    gap: 4,
-  },
-  seeAllText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#4CAF50",
-  },
-
-  // Instructions
-  instructionItem: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 4,
-  },
-  stepNumber: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "#4CAF50",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  stepNumberText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-  instructionText: {
-    flex: 1,
-    fontSize: 15,
-    color: "#374151",
-    lineHeight: 22,
-  },
-
-  // Info Cards Row (Storage & Tips)
-  infoCardsRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 20,
-  },
-  infoCard: {
-    flex: 1,
-    backgroundColor: "#ECFDF5",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#D1FAE5",
-  },
-  infoCardIconContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(76, 175, 80, 0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  infoCardTitle: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#065F46",
-    marginBottom: 6,
-  },
-  infoCardText: {
-    fontSize: 13,
-    color: "#047857",
-    lineHeight: 18,
-  },
-
-  // Disclaimer
-  disclaimer: {
-    marginBottom: 20,
-  },
-
-  // Sticky Footer
-  stickyFooter: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: "rgba(246, 247, 246, 0.95)",
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    paddingBottom: 16,
-    borderTopWidth: 1,
-    borderTopColor: "#E5E7EB",
-  },
-  addToLogButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#4CAF50",
-    paddingVertical: 14,
-    borderRadius: 16,
-    gap: 8,
-    marginBottom: 10,
-  },
-  addToLogButtonText: {
-    color: "#4CAF50",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  buttonDisabled: {
-    opacity: 0.5,
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  analyzeButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#4CAF50",
-    paddingVertical: 16,
-    borderRadius: 16,
-    gap: 8,
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  analyzeButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-});

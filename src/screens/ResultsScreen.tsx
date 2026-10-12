@@ -1,36 +1,46 @@
 import React, { useState, useEffect, useRef } from "react";
-import {
-  View,
-  StyleSheet,
-  Text,
-  Image,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  Dimensions,
-  StatusBar,
-  ActivityIndicator,
-} from "react-native";
+import { Alert, Image, ScrollView, StyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import Svg, { Circle } from "react-native-svg";
-import { NutritionData } from "../types/nutrition";
-import { ResultsScreenProps } from "../types/navigation";
-import GeminiService from "../services/geminiService";
+import { LinearGradient } from "expo-linear-gradient";
+import * as FileSystem from "expo-file-system/legacy";
+import type { NutritionData } from "../types/nutrition";
+import type { ScreenProps } from "../types/navigation";
+import geminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
 import searchHistoryService from "../services/searchHistoryService";
 import foodLogService from "../services/foodLogService";
-import imageGenerationService from "../services/imageGenerationService";
-import * as FileSystem from "expo-file-system/legacy";
+import { getCachedImage, generateFoodImage } from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
 import { toLocalDateString } from "../utils/date";
 import SafetyBadge from "../components/SafetyBadge";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
+import {
+  AppText,
+  Button,
+  Card,
+  Chip,
+  Divider,
+  ErrorState,
+  EmptyState,
+  FooterBar,
+  FOOTER_SPACE,
+  LimitRing,
+  LoadingState,
+  NutrientRow,
+  Screen,
+  ScreenHeader,
+  SectionHeader,
+  Spinner,
+  useFormatAmount,
+  type Unit,
+} from "../components/ui";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { toneColors } from "../theme/tones";
 import { CKD_DAILY_LIMITS, percentOfLimit } from "../constants/ckdLimits";
 import {
   ACID_LOAD_LABEL_KEYS,
-  LEVEL_PRESENTATION,
   SAFETY_PRESENTATION,
   acidLoad,
   confidencePercent,
@@ -38,11 +48,9 @@ import {
   fluidContentPercent,
   nutrientLevel,
   overallSafety,
+  type LevelStatus,
+  type SafetyStatus,
 } from "../utils/safety";
-
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-
-const UNKNOWN_COLOR = LEVEL_PRESENTATION.unknown.color;
 
 /** Reading the camera file failed before the model was called; shown with its own copy, never as an AI error. */
 class ImageProcessingError extends Error {
@@ -53,21 +61,18 @@ class ImageProcessingError extends Error {
 }
 
 /**
- * Rebuild NutritionData from a history item. Legacy items may lack whole blocks: missing numeric
- * blocks render as "not available"; a missing renalDiet (or one without a flag) renders as
- * "unknown". Never invent "safe" here.
+ * Normalise a passed analysis (history / recipe / food log). Legacy items may lack whole blocks:
+ * missing numeric blocks render as "not available"; a missing renalDiet (or one without a flag)
+ * renders as "unknown". Never invent "safe" here. Calories and confidence come from the data only.
  */
-const nutritionFromSaved = (
-  saved: Partial<NutritionData>,
-  fallbackName: string,
-  calories: number,
-  confidence: number | undefined
-): NutritionData => {
+const nutritionFromSaved = (saved: Partial<NutritionData>, fallbackName: string): NutritionData => {
   const savedRenalDiet = (saved.renalDiet ?? {}) as Partial<NutritionData["renalDiet"]>;
   return {
     food: saved.food || fallbackName,
-    calories,
-    confidence,
+    // NaN keeps the type honest for legacy items without calories: it formats as "Not available"
+    // and fails the add-to-log completeness guard.
+    calories: typeof saved.calories === "number" ? saved.calories : Number.NaN,
+    confidence: saved.confidence,
     macros: saved.macros ?? ({} as NutritionData["macros"]),
     vitamins: saved.vitamins ?? ({} as NutritionData["vitamins"]),
     minerals: saved.minerals ?? ({} as NutritionData["minerals"]),
@@ -78,113 +83,166 @@ const nutritionFromSaved = (
   };
 };
 
-/** Ring colour for the daily-limit gauges; null (not available) is grey. */
-const gaugeColor = (percent: number | null): string =>
-  percent === null ? UNKNOWN_COLOR : percent > 60 ? LEVEL_PRESENTATION.moderate.color : "#4CAF50";
-
 /** Threshold-based level for oxalates / purines. A missing number is unknown, never "low". */
-const thresholdLevel = (value: unknown, highAbove: number): "low" | "high" | "unknown" => {
+const thresholdLevel = (value: unknown, highAbove: number): LevelStatus => {
   if (typeof value !== "number" || !Number.isFinite(value)) return "unknown";
   return value > highAbove ? "high" : "low";
 };
 
-const thresholdLabel = (t: (key: string) => string, value: unknown, highAbove: number): string => {
-  const level = thresholdLevel(value, highAbove);
-  const text = t(LEVEL_PRESENTATION[level].labelKey);
-  return level === "unknown" ? text : `${text} (${value as number}mg)`;
-};
+/** Units are pinned in src/services/ai/schemas.ts; the UI must match them exactly. */
+const MACRO_ROWS: { key: keyof NutritionData["macros"]; labelKey: string }[] = [
+  { key: "protein", labelKey: "results.protein" },
+  { key: "carbs", labelKey: "results.carbs" },
+  { key: "fat", labelKey: "results.fat" },
+  { key: "fiber", labelKey: "results.fiber" },
+  { key: "sugar", labelKey: "results.sugar" },
+];
 
-// Circular Progress Component with SVG. `percentage` null = value not available: empty grey ring, no "0%".
-const CircularProgress: React.FC<{
-  percentage: number | null;
-  value: number | null | undefined;
-  label: string;
-  color: string;
-}> = ({ percentage, value, label, color }) => {
+const HEADLINE_MINERALS: {
+  key: "potassium" | "phosphorus" | "sodium";
+  levelKey: "potassiumLevel" | "phosphorusLevel" | "sodiumLevel";
+  labelKey: string;
+  limit: number;
+}[] = [
+  { key: "potassium", levelKey: "potassiumLevel", labelKey: "results.potassium", limit: CKD_DAILY_LIMITS.potassium },
+  {
+    key: "phosphorus",
+    levelKey: "phosphorusLevel",
+    labelKey: "results.phosphorus",
+    limit: CKD_DAILY_LIMITS.phosphorus,
+  },
+  { key: "sodium", levelKey: "sodiumLevel", labelKey: "results.sodium", limit: CKD_DAILY_LIMITS.sodium },
+];
+
+const OTHER_MINERAL_ROWS: { key: keyof NutritionData["minerals"]; labelKey: string; unit: Unit }[] = [
+  { key: "calcium", labelKey: "results.calcium", unit: "mg" },
+  { key: "iron", labelKey: "results.iron", unit: "mg" },
+  { key: "magnesium", labelKey: "results.magnesium", unit: "mg" },
+  { key: "zinc", labelKey: "results.zinc", unit: "mg" },
+  { key: "selenium", labelKey: "results.selenium", unit: "mcg" },
+];
+
+const VITAMIN_ROWS: { key: keyof NutritionData["vitamins"]; labelKey: string; unit: Unit }[] = [
+  { key: "vitaminA", labelKey: "results.vitaminA", unit: "iu" },
+  { key: "vitaminC", labelKey: "results.vitaminC", unit: "mg" },
+  { key: "vitaminD", labelKey: "results.vitaminD", unit: "iu" },
+  { key: "vitaminE", labelKey: "results.vitaminE", unit: "mg" },
+  { key: "vitaminK", labelKey: "results.vitaminK", unit: "mcg" },
+  { key: "vitaminB1", labelKey: "results.vitaminB1", unit: "mg" },
+  { key: "vitaminB2", labelKey: "results.vitaminB2", unit: "mg" },
+  { key: "vitaminB3", labelKey: "results.vitaminB3", unit: "mg" },
+  { key: "vitaminB6", labelKey: "results.vitaminB6", unit: "mg" },
+  { key: "vitaminB12", labelKey: "results.vitaminB12", unit: "mcg" },
+  { key: "folate", labelKey: "results.folate", unit: "mcg" },
+];
+
+const LEVEL_TAGS = [
+  { key: "potassiumLevel", labelKey: "results.potassium" },
+  { key: "phosphorusLevel", labelKey: "results.phosphorus" },
+  { key: "sodiumLevel", labelKey: "results.sodium" },
+  { key: "proteinLevel", labelKey: "results.protein" },
+] as const;
+
+const HERO_HEIGHT = 220;
+
+const useStyles = makeStyles((t) => ({
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: t.spacing.lg, gap: t.spacing.lg },
+  heroImageCard: { height: HERO_HEIGHT },
+  heroScrim: { position: "absolute", left: 0, right: 0, bottom: 0, height: HERO_HEIGHT / 2 },
+  heroCaption: {
+    position: "absolute",
+    left: t.spacing.xl,
+    right: t.spacing.xl,
+    bottom: t.spacing.xl,
+    gap: t.spacing.xs,
+  },
+  heroPlaceholder: { minHeight: 180, alignItems: "center", justifyContent: "center", gap: t.spacing.sm },
+  aiBadge: {
+    position: "absolute",
+    top: t.spacing.lg,
+    right: t.spacing.lg,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: t.spacing.xs,
+    backgroundColor: t.colors.surface,
+    opacity: 0.92,
+    paddingHorizontal: t.spacing.md,
+    paddingVertical: t.spacing.xs + 2,
+    borderRadius: t.radii.pill,
+  },
+  confidenceBadge: {
+    alignSelf: "flex-start",
+    backgroundColor: t.colors.accentSoft,
+    paddingHorizontal: t.spacing.md,
+    paddingVertical: t.spacing.xs + 2,
+    borderRadius: t.radii.pill,
+  },
+  renalTop: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: t.spacing.sm },
+  renalBody: { gap: t.spacing.sm, marginTop: t.spacing.sm },
+  levelTags: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm, marginTop: t.spacing.xs },
+  levelTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: t.spacing.xs,
+    backgroundColor: t.colors.surface,
+    paddingHorizontal: t.spacing.md,
+    paddingVertical: t.spacing.xs,
+    borderRadius: t.radii.md,
+    borderWidth: 1,
+    borderColor: t.colors.border,
+  },
+  bulletRow: { flexDirection: "row", gap: t.spacing.sm },
+  bullet: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
+  subBlock: { marginTop: t.spacing.sm, paddingTop: t.spacing.sm, gap: t.spacing.xs },
+  portionRow: { flexDirection: "row", alignItems: "center", gap: t.spacing.md },
+  ringsRow: { flexDirection: "row", justifyContent: "space-around", gap: t.spacing.md },
+  infoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: t.spacing.md,
+    paddingVertical: t.spacing.md,
+    paddingHorizontal: t.spacing.lg,
+  },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm },
+  footerButton: { flex: 1 },
+  footerPrimary: { flex: 1.4 },
+}));
+
+export default function ResultsScreen({ navigation, route }: ScreenProps<"Results">) {
   const { t } = useTranslation();
-  const size = 64;
-  const strokeWidth = 6;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = radius * 2 * Math.PI;
-  const strokeDashoffset = circumference - ((percentage ?? 0) / 100) * circumference;
-  const ringColor = percentage === null ? UNKNOWN_COLOR : color;
-
-  return (
-    <View style={styles.circularContainer}>
-      <View style={{ width: size, height: size }}>
-        <Svg width={size} height={size}>
-          {/* Background circle */}
-          <Circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke="#F3F4F6"
-            strokeWidth={strokeWidth}
-            fill="transparent"
-          />
-          {/* Progress circle */}
-          <Circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke={ringColor}
-            strokeWidth={strokeWidth}
-            fill="transparent"
-            strokeDasharray={circumference}
-            strokeDashoffset={strokeDashoffset}
-            strokeLinecap="round"
-            transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          />
-        </Svg>
-        <View style={styles.circularInner}>
-          {percentage === null ? (
-            <Ionicons name="help-circle-outline" size={18} color={UNKNOWN_COLOR} />
-          ) : (
-            <Text style={styles.circularPercentage}>{Math.round(percentage)}%</Text>
-          )}
-        </View>
-      </View>
-      <View style={styles.circularLabels}>
-        <Text style={styles.circularLabelText}>{label.toUpperCase()}</Text>
-        <Text style={[styles.circularValue, { color: ringColor }]}>
-          {percentage === null ? t("safety.notAvailable") : `${value}mg`}
-        </Text>
-      </View>
-    </View>
-  );
-};
-
-export default function ResultsScreen({ navigation, route }: ResultsScreenProps) {
-  const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const fmt = useFormatAmount();
   const insets = useSafeAreaInsets();
   const {
-    imageUri,
+    source,
     weight,
-    calories,
-    confidence,
-    nutritionData: savedNutritionData,
+    imageUri,
     searchText,
+    nutritionData: passedNutritionData,
+    foodName,
+    historyId,
     generatedImageUrl: passedGeneratedImageUrl,
   } = route.params;
-  // A history item arrives fully formed: derive it once, no loading state, no effect needed.
+
+  // Camera and text runs call the model; everything else arrives fully formed (no loading state, no
+  // effect needed). A non-analysable source with no data is an explicit empty state, never a call.
+  const canAnalyze = source === "camera" || source === "text";
   const [nutritionData, setNutritionData] = useState<NutritionData | null>(() =>
-    savedNutritionData
-      ? nutritionFromSaved(
-          savedNutritionData as Partial<NutritionData>,
-          searchText || t("results.previousAnalysis"),
-          calories,
-          confidence
-        )
+    passedNutritionData
+      ? nutritionFromSaved(passedNutritionData, foodName || searchText || t("results.previousAnalysis"))
       : null
   );
-  const [isLoading, setIsLoading] = useState(!savedNutritionData);
+  const [isLoading, setIsLoading] = useState(!passedNutritionData && canAnalyze);
   const [error, setError] = useState<string | null>(null);
   const [addingToLog, setAddingToLog] = useState(false);
   const [addedToLog, setAddedToLog] = useState(false);
   const [generatedImage, setGeneratedImage] = useState<string | null>(passedGeneratedImageUrl || null);
-  // A camera scan already has a photo and a history item may carry its image; everything else gets a
-  // hero image, and that load starts as soon as nutrition data exists, so the spinner is on from the start.
-  const needsHeroImage = !(imageUri && !searchText) && !passedGeneratedImageUrl;
+  // Anything without a photo or a stored generated image gets a hero image; that load starts as soon as
+  // nutrition data exists, so the spinner is on from the start.
+  const needsHeroImage = !imageUri && !passedGeneratedImageUrl;
   const [isGeneratingImage, setIsGeneratingImage] = useState(needsHeroImage);
 
   // Analysis and image generation outlive a quick back-press; state updates after unmount are skipped
@@ -199,34 +257,9 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
     };
   }, []);
 
+  /** The model's clean name is the history name; the raw search text is kept separately. */
   const saveToHistory = async (data: NutritionData): Promise<string | null> => {
     try {
-      const vitaminsArray = [
-        { name: "Vitamin A", amount: `${data.vitamins.vitaminA}`, dailyValue: "IU" },
-        { name: "Vitamin C", amount: `${data.vitamins.vitaminC}`, dailyValue: "mg" },
-        { name: "Vitamin D", amount: `${data.vitamins.vitaminD}`, dailyValue: "IU" },
-        { name: "Vitamin E", amount: `${data.vitamins.vitaminE}`, dailyValue: "mg" },
-        { name: "Vitamin K", amount: `${data.vitamins.vitaminK}`, dailyValue: "mcg" },
-        { name: "B1 (Thiamine)", amount: `${data.vitamins.vitaminB1}`, dailyValue: "mg" },
-        { name: "B2 (Riboflavin)", amount: `${data.vitamins.vitaminB2}`, dailyValue: "mg" },
-        { name: "B3 (Niacin)", amount: `${data.vitamins.vitaminB3}`, dailyValue: "mg" },
-        { name: "B6", amount: `${data.vitamins.vitaminB6}`, dailyValue: "mg" },
-        { name: "B12", amount: `${data.vitamins.vitaminB12}`, dailyValue: "mcg" },
-        { name: "Folate", amount: `${data.vitamins.folate}`, dailyValue: "mcg" },
-      ];
-
-      const mineralsArray = [
-        { name: "Calcium", amount: `${data.minerals.calcium}`, dailyValue: "mg" },
-        { name: "Iron", amount: `${data.minerals.iron}`, dailyValue: "mg" },
-        { name: "Magnesium", amount: `${data.minerals.magnesium}`, dailyValue: "mg" },
-        { name: "Phosphorus", amount: `${data.minerals.phosphorus}`, dailyValue: "mg" },
-        { name: "Potassium", amount: `${data.minerals.potassium}`, dailyValue: "mg" },
-        { name: "Sodium", amount: `${data.minerals.sodium}`, dailyValue: "mg" },
-        { name: "Zinc", amount: `${data.minerals.zinc}`, dailyValue: "mg" },
-        { name: "Selenium", amount: `${data.minerals.selenium}`, dailyValue: "mcg" },
-      ];
-
-      // The model's clean name is the history name; the raw search text is kept separately.
       return await searchHistoryService.saveSearch({
         imageUri: imageUri || data.imageUrl || "",
         generatedImageUrl: passedGeneratedImageUrl || undefined,
@@ -235,18 +268,12 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         calories: data.calories,
         confidence: data.confidence,
         searchText: searchText || undefined,
+        searchType: source === "camera" ? "food_scan" : "text_search",
         nutritionData: {
           macros: data.macros,
           vitamins: data.vitamins,
           minerals: data.minerals,
           renalDiet: data.renalDiet,
-        },
-        summary: {
-          macros: data.macros,
-          vitamins: vitaminsArray,
-          minerals: mineralsArray,
-          warnings: data.renalDiet.warnings,
-          tips: data.renalDiet.modifications ? [data.renalDiet.modifications] : [],
         },
       });
     } catch (error) {
@@ -256,16 +283,16 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   };
 
   /**
-   * Hero image for text searches (a camera scan already has a photo). Runs after the history item
-   * exists so the image can be linked to it; `historyId` is null for items opened from history.
+   * Hero image when there is no photo. Runs after the history item exists so the image can be linked
+   * to it: `id` is the passed `historyId` for stored items or the id returned by `saveToHistory`.
    */
-  const loadHeroImage = async (foodName: string, historyId: string | null) => {
+  const loadHeroImage = async (food: string, id: string | null) => {
     if (!needsHeroImage) return;
 
     let imageUrl: string | null = null;
     try {
-      imageUrl = await imageGenerationService.getCachedImage(foodName, "hero");
-      if (!imageUrl) imageUrl = await imageGenerationService.generateFoodImage(foodName, "hero");
+      imageUrl = await getCachedImage(food, "hero");
+      if (!imageUrl) imageUrl = await generateFoodImage(food, "hero");
     } catch (error) {
       logger.warn("Failed to load hero image:", error);
     }
@@ -277,14 +304,14 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
 
     // Sequential writes to the same storage key; never run these concurrently.
     try {
-      await searchHistoryService.updateImageForSameFood(foodName, imageUrl);
-      if (historyId) await searchHistoryService.updateGeneratedImageUrl(historyId, imageUrl);
+      await searchHistoryService.updateImageForSameFood(food, imageUrl);
+      if (id) await searchHistoryService.updateGeneratedImageUrl(id, imageUrl);
     } catch (error) {
       logger.warn("Failed to link hero image to history:", error);
     }
   };
 
-  const convertImageToBase64 = async (uri: string): Promise<string> => {
+  const convertImageToBase64 = async (uri: string | undefined): Promise<string> => {
     try {
       if (!uri) {
         throw new Error("No image URI provided");
@@ -313,11 +340,11 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   const analyzeFood = async () => {
     let result: NutritionData;
     try {
-      if (searchText) {
-        result = await GeminiService.analyzeFoodFromText(searchText, weight, "g");
+      if (source === "text") {
+        result = await geminiService.analyzeFoodFromText(searchText ?? "", weight, "g");
       } else {
         const base64Image = await convertImageToBase64(imageUri);
-        result = await GeminiService.analyzeFood(base64Image, weight);
+        result = await geminiService.analyzeFood(base64Image, weight);
       }
     } catch (error) {
       logger.error("Error analyzing food:", error);
@@ -345,8 +372,8 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   // Mount-only: a passed item needs at most its hero image; otherwise run the analysis.
   useEffect(() => {
     if (nutritionData) {
-      loadHeroImage(nutritionData.food, null);
-    } else {
+      loadHeroImage(nutritionData.food, historyId ?? null);
+    } else if (canAnalyze) {
       analyzeFood();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once per screen instance
@@ -407,1202 +434,385 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
 
   if (isLoading) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar barStyle="dark-content" />
-        <View style={styles.loadingContainer}>
-          <Text style={styles.loadingEmoji}>🔍</Text>
-          <Text style={styles.loadingTitle}>{t("results.analyzingFood")}</Text>
-          <Text style={styles.loadingSubtitle}>{t("results.analyzingSubtitle")}</Text>
-        </View>
-      </View>
+      <Screen scroll={false}>
+        <ScreenHeader title={t("results.title")} onBack={goBack} />
+        <LoadingState title={t("results.analyzingFood")} subtitle={t("results.analyzingSubtitle")} />
+      </Screen>
     );
   }
 
   if (error) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar barStyle="dark-content" />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorEmoji}>❌</Text>
-          <Text style={styles.errorTitle}>{t("results.analysisFailed")}</Text>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={retryAnalysis}>
-            <Text style={styles.retryButtonText}>{t("results.tryAgain")}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.secondaryButton} onPress={scanAnother}>
-            <Text style={styles.secondaryButtonText}>{t("results.scanAnother")}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <Screen scroll={false}>
+        <ScreenHeader title={t("results.title")} onBack={goBack} />
+        <ErrorState message={error} onRetry={retryAnalysis} onBack={goBack} />
+      </Screen>
     );
   }
 
   if (!nutritionData) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar barStyle="dark-content" />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{t("results.noNutritionData")}</Text>
-        </View>
-      </View>
+      <Screen scroll={false}>
+        <ScreenHeader title={t("results.title")} onBack={goBack} />
+        <EmptyState icon="nutrition-outline" title={t("results.noNutritionData")} />
+      </Screen>
     );
   }
 
   const renalDiet = nutritionData.renalDiet;
   const safetyStatus = overallSafety(renalDiet);
   const safetyPresentation = SAFETY_PRESENTATION[safetyStatus];
+  const safetyTone = toneColors(theme, safetyPresentation.tone);
   const confidencePct = confidencePercent(nutritionData.confidence);
-  const potassiumPercentage = percentOfLimit(nutritionData.minerals?.potassium, CKD_DAILY_LIMITS.potassium);
-  const phosphorusPercentage = percentOfLimit(nutritionData.minerals?.phosphorus, CKD_DAILY_LIMITS.phosphorus);
-  const sodiumPercentage = percentOfLimit(nutritionData.minerals?.sodium, CKD_DAILY_LIMITS.sodium);
   const acidLoadStatus = acidLoad(renalDiet);
   const dialysisStatus = dialysisFriendly(renalDiet);
   const dialysisKey = dialysisStatus === null ? "unknown" : dialysisStatus ? "yes" : "no";
+  const dialysisSafety: SafetyStatus = dialysisStatus === null ? "unknown" : dialysisStatus ? "safe" : "caution";
   const fluidPct = fluidContentPercent(renalDiet.kidneySpecificInfo?.fluidContent);
   const primaryConcern = renalDiet.primaryConcerns?.[0];
   const recommendationLead = renalDiet.recommendation?.split(".")[0];
-  const nutrientLevelRows = [
-    { key: "potassiumLevel", labelKey: "results.potassium" },
-    { key: "phosphorusLevel", labelKey: "results.phosphorus" },
-    { key: "sodiumLevel", labelKey: "results.sodium" },
-    { key: "proteinLevel", labelKey: "results.protein" },
-  ] as const;
+  const heroUri = imageUri || generatedImage;
+  const heroIcon = source === "camera" ? "camera" : "sparkles";
+  const additional = renalDiet.additionalMinerals;
+  const kidneyInfo = renalDiet.kidneySpecificInfo;
+  const antioxidants = renalDiet.antioxidants;
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar barStyle="dark-content" />
+    <Screen scroll={false}>
+      <ScreenHeader title={t("results.title")} onBack={goBack} />
 
-      {/* Sticky Header */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.headerButton} onPress={goBack}>
-          <Ionicons name="arrow-back" size={24} color="#111811" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t("results.title")}</Text>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Hero Image Section */}
-        <View style={styles.heroSection}>
-          {searchText && !imageUri ? (
-            // Text search - show generated image if available, otherwise show placeholder
-            generatedImage ? (
-              <View style={styles.heroImageContainer}>
-                <Image source={{ uri: generatedImage }} style={styles.heroImage} />
-                <View style={styles.heroOverlay} />
-                <View style={styles.aiBadge}>
-                  <Ionicons name="sparkles" size={12} color="#4CAF50" />
-                  <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-                </View>
-                <View style={styles.heroContent}>
-                  <Text style={styles.heroFoodName}>{nutritionData.food}</Text>
-                  <Text style={styles.heroWeight}>{weight}g</Text>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.heroTextSearch}>
-                <View style={styles.aiBadge}>
-                  <Ionicons name="sparkles" size={12} color="#4CAF50" />
-                  <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-                </View>
-                {isGeneratingImage ? (
-                  <ActivityIndicator size="large" color="#4CAF50" style={{ marginVertical: 20 }} />
-                ) : (
-                  <Ionicons name="restaurant" size={48} color="#9CA3AF" style={{ marginVertical: 10 }} />
-                )}
-                <Text style={[styles.heroFoodName, { color: "#111811" }]}>{nutritionData.food}</Text>
-                <Text style={[styles.heroWeight, { color: "#608562" }]}>{weight}g</Text>
-              </View>
-            )
-          ) : // Camera image or fallback
-          imageUri || generatedImage ? (
-            <View style={styles.heroImageContainer}>
-              <Image source={{ uri: imageUri || generatedImage! }} style={styles.heroImage} />
-              <View style={styles.heroOverlay} />
-              <View style={styles.aiBadge}>
-                <Ionicons name="camera" size={12} color="#4CAF50" />
-                <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-              </View>
-              <View style={styles.heroContent}>
-                <Text style={styles.heroFoodName}>{nutritionData.food}</Text>
-                <Text style={styles.heroWeight}>{weight}g</Text>
-              </View>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + FOOTER_SPACE + theme.spacing.lg }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Hero: the photo, the generated image, or a placeholder card while one is produced */}
+        {heroUri ? (
+          <Card padding="none" style={styles.heroImageCard}>
+            <Image source={{ uri: heroUri }} style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
+            <LinearGradient colors={["transparent", theme.colors.overlayStrong]} style={styles.heroScrim} />
+            <View style={styles.aiBadge}>
+              <Ionicons name={heroIcon} size={12} color={theme.colors.accent} />
+              <AppText variant="tiny">{t("camera.aiScanner")}</AppText>
             </View>
-          ) : (
-            <View style={styles.heroTextSearch}>
-              <View style={styles.aiBadge}>
-                <Ionicons name="camera" size={12} color="#4CAF50" />
-                <Text style={styles.aiBadgeText}>{t("camera.aiScanner")}</Text>
-              </View>
-              {isGeneratingImage ? (
-                <ActivityIndicator size="large" color="#4CAF50" style={{ marginVertical: 20 }} />
-              ) : (
-                <Ionicons name="restaurant" size={48} color="#9CA3AF" style={{ marginVertical: 10 }} />
-              )}
-              <Text style={[styles.heroFoodName, { color: "#111811" }]}>{nutritionData.food}</Text>
-              <Text style={[styles.heroWeight, { color: "#608562" }]}>{weight}g</Text>
+            <View style={styles.heroCaption}>
+              <AppText variant="title" color="inkInverse" numberOfLines={2}>
+                {nutritionData.food}
+              </AppText>
+              <AppText variant="label" color="inkInverse">
+                {fmt(weight, "g")}
+              </AppText>
             </View>
-          )}
-        </View>
+          </Card>
+        ) : (
+          <Card tone="accent" style={styles.heroPlaceholder}>
+            <View style={styles.aiBadge}>
+              <Ionicons name={heroIcon} size={12} color={theme.colors.accent} />
+              <AppText variant="tiny">{t("camera.aiScanner")}</AppText>
+            </View>
+            {isGeneratingImage ? <Spinner /> : <Ionicons name="restaurant" size={48} color={theme.colors.inkMuted} />}
+            <AppText variant="title" center numberOfLines={2}>
+              {nutritionData.food}
+            </AppText>
+            <AppText variant="label" color="inkSecondary">
+              {fmt(weight, "g")}
+            </AppText>
+          </Card>
+        )}
 
-        {/* Confidence Badge: only when the model actually scored this result */}
+        {/* Confidence: only when the model actually scored this result */}
         {confidencePct !== null && (
-          <View style={styles.confidenceSection}>
-            <View style={styles.confidenceBadge}>
-              <Text style={styles.confidenceText}>{t("safety.confidence", { percent: confidencePct })}</Text>
-            </View>
+          <View style={styles.confidenceBadge} accessibilityRole="text">
+            <AppText variant="tiny" color="accentInk">
+              {t("safety.confidence", { percent: confidencePct })}
+            </AppText>
           </View>
         )}
 
-        <MedicalDisclaimer style={styles.disclaimerBanner} />
+        <MedicalDisclaimer />
 
-        {/* Renal Diet Assessment Card */}
-        <View style={styles.section}>
-          <View style={[styles.renalCard, { backgroundColor: safetyPresentation.bgColor }]}>
-            <SafetyBadge status={safetyStatus} variant="pill" size="sm" style={styles.cautionBadge} />
-
-            <Text style={styles.renalLabel}>{t("results.renalDiet").toUpperCase()}</Text>
-            <Text style={styles.renalTitle}>
+        {/* Renal diet assessment */}
+        <Card tone={safetyPresentation.tone}>
+          <View style={styles.renalTop}>
+            <AppText variant="tiny" colorValue={safetyTone.ink} style={{ flex: 1 }}>
+              {t("results.renalDiet")}
+            </AppText>
+            <SafetyBadge status={safetyStatus} variant="pill" size="sm" />
+          </View>
+          <View style={styles.renalBody}>
+            <AppText variant="heading">
               {primaryConcern || recommendationLead || t(safetyPresentation.labelKey)}
-            </Text>
-            {safetyStatus === "unknown" && <Text style={styles.renalDescription}>{t("safety.unknownHint")}</Text>}
-            {!!renalDiet.recommendation && <Text style={styles.renalDescription}>{renalDiet.recommendation}</Text>}
+            </AppText>
+            {safetyStatus === "unknown" && (
+              <AppText variant="caption" color="inkSecondary">
+                {t("safety.unknownHint")}
+              </AppText>
+            )}
+            {!!renalDiet.recommendation && (
+              <AppText variant="caption" color="inkSecondary">
+                {renalDiet.recommendation}
+              </AppText>
+            )}
 
-            {/* Nutrient Levels */}
-            <View style={styles.levelTagsContainer}>
-              {nutrientLevelRows.map(({ key, labelKey }) => (
+            <View style={styles.levelTags}>
+              {LEVEL_TAGS.map(({ key, labelKey }) => (
                 <View key={key} style={styles.levelTag}>
-                  <Text style={styles.levelTagLabel}>{t(labelKey)}: </Text>
+                  <AppText variant="tiny" color="inkSecondary">
+                    {t(labelKey)}
+                  </AppText>
                   <SafetyBadge kind="level" status={nutrientLevel(renalDiet, key)} variant="inline" size="sm" />
                 </View>
               ))}
             </View>
 
-            {/* Warnings */}
-            {nutritionData.renalDiet.warnings && nutritionData.renalDiet.warnings.length > 0 && (
-              <View style={styles.warningsContainer}>
-                <Text style={styles.warningsTitle}>{t("results.warnings")}</Text>
-                {nutritionData.renalDiet.warnings.map((warning, index) => (
-                  <View key={index} style={styles.warningItem}>
-                    <Text style={styles.warningBullet}>•</Text>
-                    <Text style={styles.warningText}>{warning}</Text>
+            {renalDiet.warnings && renalDiet.warnings.length > 0 && (
+              <View style={styles.subBlock}>
+                <Divider />
+                <AppText variant="label" colorValue={safetyTone.ink}>
+                  {t("results.warnings")}
+                </AppText>
+                {renalDiet.warnings.map((warning, index) => (
+                  <View key={index} style={styles.bulletRow}>
+                    <View style={[styles.bullet, { backgroundColor: safetyTone.fg }]} />
+                    <AppText variant="caption" style={{ flex: 1 }}>
+                      {warning}
+                    </AppText>
                   </View>
                 ))}
               </View>
             )}
 
-            {/* Modifications */}
-            {nutritionData.renalDiet.modifications && (
-              <View style={styles.modificationsContainer}>
-                <Text style={styles.modificationsTitle}>{t("results.modifications")}</Text>
-                <Text style={styles.modificationsText}>{nutritionData.renalDiet.modifications}</Text>
+            {!!renalDiet.modifications && (
+              <View style={styles.subBlock}>
+                <Divider />
+                <AppText variant="label">{t("results.modifications")}</AppText>
+                <AppText variant="caption" color="inkSecondary">
+                  {renalDiet.modifications}
+                </AppText>
               </View>
             )}
           </View>
-        </View>
+        </Card>
 
-        {/* Recommended Portion */}
-        {nutritionData.renalDiet.recommendedPortionGrams && (
-          <View style={styles.section}>
-            <View style={styles.portionCard}>
-              <View style={styles.portionIcon}>
-                <Text style={{ fontSize: 24 }}>⚖️</Text>
-              </View>
-              <View style={styles.portionContent}>
-                <Text style={styles.portionLabel}>{t("results.recommendedPortion")}</Text>
-                <Text style={styles.portionValue}>{nutritionData.renalDiet.recommendedPortionGrams}g</Text>
-                <Text style={styles.portionNote}>{t("results.maxDailyAmount")}</Text>
+        {/* Recommended portion */}
+        {typeof renalDiet.recommendedPortionGrams === "number" && (
+          <Card tone="warning">
+            <View style={styles.portionRow}>
+              <Ionicons name="scale-outline" size={28} color={theme.colors.warningInk} />
+              <View style={{ flex: 1 }}>
+                <AppText variant="tiny" color="warning">
+                  {t("results.recommendedPortion")}
+                </AppText>
+                <AppText variant="title" colorValue={theme.colors.warningInk}>
+                  {fmt(renalDiet.recommendedPortionGrams, "g")}
+                </AppText>
+                <AppText variant="tiny" colorValue={theme.colors.warningInk}>
+                  {t("results.maxDailyAmount")}
+                </AppText>
               </View>
             </View>
-          </View>
+          </Card>
         )}
 
-        {/* Daily Limits Section */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Ionicons name="pie-chart" size={20} color="#4CAF50" />
-            <Text style={styles.sectionTitle}>{t("results.dailyLimits")}</Text>
-          </View>
-          <View style={styles.limitsGrid}>
-            <CircularProgress
-              percentage={potassiumPercentage}
-              value={nutritionData.minerals.potassium}
-              label={t("results.potassium")}
-              color={gaugeColor(potassiumPercentage)}
-            />
-            <CircularProgress
-              percentage={phosphorusPercentage}
-              value={nutritionData.minerals.phosphorus}
-              label={t("results.phosphorus")}
-              color={gaugeColor(phosphorusPercentage)}
-            />
-            <CircularProgress
-              percentage={sodiumPercentage}
-              value={nutritionData.minerals.sodium}
-              label={t("results.sodium")}
-              color={gaugeColor(sodiumPercentage)}
-            />
-          </View>
+        {/* Daily limits: share of the CKD allowance; unknown values show an empty ring, never 0 % */}
+        <View>
+          <SectionHeader title={t("results.dailyLimits")} icon="pie-chart" />
+          <Card>
+            <View style={styles.ringsRow}>
+              {HEADLINE_MINERALS.map(({ key, labelKey, limit }) => (
+                <LimitRing
+                  key={key}
+                  label={t(labelKey)}
+                  value={nutritionData.minerals?.[key]}
+                  percent={percentOfLimit(nutritionData.minerals?.[key], limit)}
+                  testID={`results-ring-${key}`}
+                />
+              ))}
+            </View>
+          </Card>
         </View>
 
-        {/* Macronutrients Card */}
-        <View style={styles.section}>
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Ionicons name="analytics" size={20} color="#3B82F6" />
-              <Text style={styles.cardTitle}>{t("results.macronutrients")}</Text>
-            </View>
-            <View style={styles.cardContent}>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.calories")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.calories} kcal</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.carbs")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.macros.carbs}g</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <View style={styles.nutrientLabelRow}>
-                  <Text style={styles.nutrientLabel}>{t("results.fiber")}</Text>
-                  {nutritionData.macros.fiber > 3 && (
-                    <View style={styles.goodBadge}>
-                      <Text style={styles.goodBadgeText}>Good</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.nutrientValue}>{nutritionData.macros.fiber}g</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.sugar")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.macros.sugar}g</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.protein")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.macros.protein}g</Text>
-              </View>
-              <View style={[styles.nutrientRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.nutrientLabel}>{t("results.fat")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.macros.fat}g</Text>
-              </View>
-            </View>
-          </View>
+        {/* Macronutrients */}
+        <View>
+          <SectionHeader title={t("results.macronutrients")} icon="analytics" />
+          <Card padding="none">
+            <NutrientRow label={t("results.calories")} value={nutritionData.calories} unit="kcal" />
+            {MACRO_ROWS.map(({ key, labelKey }, index) => (
+              <NutrientRow
+                key={key}
+                label={t(labelKey)}
+                value={nutritionData.macros?.[key]}
+                unit="g"
+                last={index === MACRO_ROWS.length - 1}
+              />
+            ))}
+          </Card>
         </View>
 
-        {/* Kidney Specific Info Card */}
-        {nutritionData.renalDiet.kidneySpecificInfo && (
-          <View style={styles.section}>
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="fitness" size={20} color="#9333EA" />
-                <Text style={styles.cardTitle}>{t("results.kidneySpecificInfo")}</Text>
-              </View>
-              <View style={styles.kidneyInfoGrid}>
-                <View style={[styles.kidneyInfoCard, { backgroundColor: LEVEL_PRESENTATION[acidLoadStatus].bgColor }]}>
-                  <Text style={styles.kidneyInfoLabel}>{t("results.acidLoad").toUpperCase()}</Text>
-                  <SafetyBadge
-                    kind="level"
-                    status={acidLoadStatus}
-                    variant="inline"
-                    label={t(ACID_LOAD_LABEL_KEYS[acidLoadStatus])}
-                  />
-                </View>
-                <View
-                  style={[
-                    styles.kidneyInfoCard,
-                    {
-                      backgroundColor:
-                        SAFETY_PRESENTATION[dialysisStatus === null ? "unknown" : dialysisStatus ? "safe" : "caution"]
-                          .bgColor,
-                    },
-                  ]}
-                >
-                  <Text style={styles.kidneyInfoLabel}>{t("results.dialysisFriendly").toUpperCase()}</Text>
-                  <SafetyBadge
-                    status={dialysisStatus === null ? "unknown" : dialysisStatus ? "safe" : "caution"}
-                    variant="inline"
-                    label={t(`safety.dialysis.${dialysisKey}`)}
-                  />
-                </View>
-                <View style={[styles.kidneyInfoCardFull, styles.kidneyInfoGray]}>
-                  <View style={styles.fluidContentRow}>
-                    <View>
-                      <Text style={styles.kidneyInfoLabel}>{t("results.fluidContent").toUpperCase()}</Text>
-                      <Text style={styles.kidneyInfoValueLarge}>
-                        {fluidPct === null ? t("safety.notAvailable") : `~${fluidPct}%`}
-                      </Text>
-                    </View>
-                    <Ionicons name="water" size={32} color="#93C5FD" />
-                  </View>
-                </View>
-              </View>
+        {/* Minerals: K / P / Na first with their renal level, then the rest */}
+        <View>
+          <SectionHeader title={t("results.minerals")} icon="diamond" />
+          <Card padding="none">
+            {HEADLINE_MINERALS.map(({ key, levelKey, labelKey }) => (
+              <NutrientRow
+                key={key}
+                label={t(labelKey)}
+                value={nutritionData.minerals?.[key]}
+                unit="mg"
+                level={nutrientLevel(renalDiet, levelKey)}
+              />
+            ))}
+            {OTHER_MINERAL_ROWS.map(({ key, labelKey, unit }, index) => (
+              <NutrientRow
+                key={key}
+                label={t(labelKey)}
+                value={nutritionData.minerals?.[key]}
+                unit={unit}
+                last={!additional && index === OTHER_MINERAL_ROWS.length - 1}
+              />
+            ))}
+            {additional && (
+              <>
+                <NutrientRow
+                  label={t("results.oxalates")}
+                  value={additional.oxalates}
+                  unit="mg"
+                  level={thresholdLevel(additional.oxalates, 50)}
+                />
+                <NutrientRow
+                  label={t("results.purines")}
+                  value={additional.purines}
+                  unit="mg"
+                  level={thresholdLevel(additional.purines, 100)}
+                />
+                <NutrientRow label={t("results.chloride")} value={additional.chloride} unit="mg" />
+                <NutrientRow label={t("results.sulfur")} value={additional.sulfur} unit="mg" last />
+              </>
+            )}
+          </Card>
+        </View>
 
-              {/* CKD Stage Recommendations */}
-              {nutritionData.renalDiet.kidneySpecificInfo.ckdStageRecommendations && (
-                <View style={styles.ckdRecommendationsContainer}>
-                  <Text style={styles.ckdRecommendationsTitle}>{t("results.ckdRecommendations")}</Text>
-                  <Text style={styles.ckdRecommendationsText}>
-                    {nutritionData.renalDiet.kidneySpecificInfo.ckdStageRecommendations}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Antioxidants Card */}
-        {nutritionData.renalDiet.antioxidants?.hasAntioxidants && (
-          <View style={styles.section}>
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="shield-checkmark" size={20} color="#10B981" />
-                <Text style={styles.cardTitle}>{t("results.antioxidants")}</Text>
+        {/* Kidney-specific information */}
+        {kidneyInfo && (
+          <View>
+            <SectionHeader title={t("results.kidneySpecificInfo")} icon="fitness" />
+            <Card padding="none">
+              <View style={styles.infoRow}>
+                <AppText variant="body" color="inkSecondary" style={{ flex: 1 }}>
+                  {t("results.acidLoad")}
+                </AppText>
+                <SafetyBadge
+                  kind="level"
+                  status={acidLoadStatus}
+                  variant="inline"
+                  size="sm"
+                  label={t(ACID_LOAD_LABEL_KEYS[acidLoadStatus])}
+                />
               </View>
-              <View style={styles.cardContentPadded}>
-                {nutritionData.renalDiet.antioxidants.types &&
-                  nutritionData.renalDiet.antioxidants.types.length > 0 && (
-                    <View style={styles.antioxidantTypesContainer}>
-                      <Text style={styles.antioxidantTypesLabel}>{t("results.typesPresent")}:</Text>
-                      <View style={styles.antioxidantTags}>
-                        {nutritionData.renalDiet.antioxidants.types.map((type, index) => (
-                          <View key={index} style={styles.antioxidantTag}>
-                            <Text style={styles.antioxidantTagText}>{type}</Text>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  )}
-                {nutritionData.renalDiet.antioxidants.kidneyBenefits &&
-                  nutritionData.renalDiet.antioxidants.kidneyBenefits.length > 0 && (
-                    <View style={styles.kidneyBenefitsContainer}>
-                      <Text style={styles.kidneyBenefitsLabel}>{t("results.kidneyBenefits")}:</Text>
-                      {nutritionData.renalDiet.antioxidants.kidneyBenefits.map((benefit, index) => (
-                        <View key={index} style={styles.benefitItem}>
-                          <Text style={styles.benefitBullet}>•</Text>
-                          <Text style={styles.benefitText}>{benefit}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
+              <Divider />
+              <View style={styles.infoRow}>
+                <AppText variant="body" color="inkSecondary" style={{ flex: 1 }}>
+                  {t("results.dialysisFriendly")}
+                </AppText>
+                <SafetyBadge
+                  status={dialysisSafety}
+                  variant="inline"
+                  size="sm"
+                  label={t(`safety.dialysis.${dialysisKey}`)}
+                />
               </View>
-            </View>
-          </View>
-        )}
-
-        {/* Minerals & Trace Elements Card */}
-        <View style={styles.section}>
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Ionicons name="diamond" size={20} color="#F97316" />
-              <Text style={styles.cardTitle}>{t("results.minerals")}</Text>
-            </View>
-            <View style={styles.cardContent}>
-              {/* Additional Minerals (Oxalates, Purines, etc.) */}
-              {nutritionData.renalDiet.additionalMinerals && (
+              <Divider />
+              <View style={styles.infoRow}>
+                <AppText variant="body" color="inkSecondary" style={{ flex: 1 }}>
+                  {t("results.fluidContent")}
+                </AppText>
+                <Ionicons name="water" size={18} color={theme.colors.info} />
+                <AppText variant="bodyStrong">{fmt(fluidPct, "percent")}</AppText>
+              </View>
+              {!!kidneyInfo.ckdStageRecommendations && (
                 <>
-                  <View style={[styles.nutrientRow, styles.warningRow]}>
-                    <Text style={[styles.nutrientLabel, { color: "#92400E" }]}>{t("results.oxalates")}</Text>
-                    <SafetyBadge
-                      kind="level"
-                      status={thresholdLevel(nutritionData.renalDiet.additionalMinerals.oxalates, 50)}
-                      variant="inline"
-                      size="sm"
-                      label={thresholdLabel(t, nutritionData.renalDiet.additionalMinerals.oxalates, 50)}
-                    />
-                  </View>
-                  <View style={styles.nutrientRow}>
-                    <Text style={styles.nutrientLabel}>{t("results.purines")}</Text>
-                    <SafetyBadge
-                      kind="level"
-                      status={thresholdLevel(nutritionData.renalDiet.additionalMinerals.purines, 100)}
-                      variant="inline"
-                      size="sm"
-                      label={thresholdLabel(t, nutritionData.renalDiet.additionalMinerals.purines, 100)}
-                    />
-                  </View>
-                  <View style={styles.nutrientRow}>
-                    <Text style={styles.nutrientLabel}>{t("results.chloride")}</Text>
-                    <Text style={styles.nutrientValue}>{nutritionData.renalDiet.additionalMinerals.chloride}mg</Text>
-                  </View>
-                  <View style={styles.nutrientRow}>
-                    <Text style={styles.nutrientLabel}>{t("results.sulfur")}</Text>
-                    <Text style={styles.nutrientValue}>{nutritionData.renalDiet.additionalMinerals.sulfur}mg</Text>
+                  <Divider />
+                  <View style={{ padding: theme.spacing.lg, gap: theme.spacing.xs }}>
+                    <AppText variant="label" color="accentInk">
+                      {t("results.ckdRecommendations")}
+                    </AppText>
+                    <AppText variant="caption" color="inkSecondary">
+                      {kidneyInfo.ckdStageRecommendations}
+                    </AppText>
                   </View>
                 </>
               )}
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.calcium")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.minerals.calcium}mg</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.iron")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.minerals.iron}mg</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.magnesium")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.minerals.magnesium}mg</Text>
-              </View>
-              <View style={styles.nutrientRow}>
-                <Text style={styles.nutrientLabel}>{t("results.zinc")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.minerals.zinc}mg</Text>
-              </View>
-              <View style={[styles.nutrientRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.nutrientLabel}>{t("results.selenium")}</Text>
-                <Text style={styles.nutrientValue}>{nutritionData.minerals.selenium}mcg</Text>
-              </View>
-            </View>
+            </Card>
           </View>
-        </View>
+        )}
 
-        {/* Vitamins Card - Full List */}
-        <View style={styles.section}>
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Ionicons name="medical" size={20} color="#22C55E" />
-              <Text style={styles.cardTitle}>{t("results.vitamins")}</Text>
-            </View>
-            <View style={styles.vitaminsGrid}>
-              <View style={styles.vitaminCell}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminA")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminA} IU</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight]}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminC")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminC} mg</Text>
-              </View>
-              <View style={styles.vitaminCell}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminD")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminD} IU</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight]}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminE")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminE} mg</Text>
-              </View>
-              <View style={styles.vitaminCell}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminK")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminK} mcg</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight]}>
-                <Text style={styles.vitaminLabel}>{t("results.folate")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.folate} mcg</Text>
-              </View>
-              <View style={styles.vitaminCell}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminB1")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminB1} mg</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight]}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminB2")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminB2} mg</Text>
-              </View>
-              <View style={styles.vitaminCell}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminB3")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminB3} mg</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight]}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminB6")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminB6} mg</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellBottom]}>
-                <Text style={styles.vitaminLabel}>{t("results.vitaminB12")}</Text>
-                <Text style={styles.vitaminValue}>{nutritionData.vitamins.vitaminB12} mcg</Text>
-              </View>
-              <View style={[styles.vitaminCell, styles.vitaminCellRight, styles.vitaminCellBottom]}>
-                <Text style={styles.vitaminLabel}></Text>
-                <Text style={styles.vitaminValue}></Text>
-              </View>
-            </View>
+        {/* Antioxidants */}
+        {antioxidants?.hasAntioxidants && (
+          <View>
+            <SectionHeader title={t("results.antioxidants")} icon="shield-checkmark" />
+            <Card style={{ gap: theme.spacing.md }}>
+              {antioxidants.types && antioxidants.types.length > 0 && (
+                <View style={{ gap: theme.spacing.sm }}>
+                  <AppText variant="label">{t("results.typesPresent")}</AppText>
+                  <View style={styles.chips}>
+                    {antioxidants.types.map((type, index) => (
+                      <Chip key={`${type}-${index}`} label={type} size="sm" />
+                    ))}
+                  </View>
+                </View>
+              )}
+              {antioxidants.kidneyBenefits && antioxidants.kidneyBenefits.length > 0 && (
+                <View style={{ gap: theme.spacing.xs }}>
+                  <AppText variant="label">{t("results.kidneyBenefits")}</AppText>
+                  {antioxidants.kidneyBenefits.map((benefit, index) => (
+                    <View key={index} style={styles.bulletRow}>
+                      <View style={[styles.bullet, { backgroundColor: theme.colors.success }]} />
+                      <AppText variant="caption" color="inkSecondary" style={{ flex: 1 }}>
+                        {benefit}
+                      </AppText>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </Card>
           </View>
-        </View>
+        )}
 
-        <View style={{ height: 120 }} />
+        {/* Vitamins: one row each, units per schema */}
+        <View>
+          <SectionHeader title={t("results.vitamins")} icon="medical" />
+          <Card padding="none">
+            {VITAMIN_ROWS.map(({ key, labelKey, unit }, index) => (
+              <NutrientRow
+                key={key}
+                label={t(labelKey)}
+                value={nutritionData.vitamins?.[key]}
+                unit={unit}
+                last={index === VITAMIN_ROWS.length - 1}
+              />
+            ))}
+          </Card>
+        </View>
       </ScrollView>
 
-      {/* Fixed Bottom Buttons */}
-      <View style={[styles.bottomButtons, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <TouchableOpacity style={styles.scanAnotherButton} onPress={scanAnother}>
-          <Ionicons name="scan" size={20} color="#4CAF50" />
-          <Text style={styles.scanAnotherText}>{t("results.scanAnother")}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
+      <FooterBar row variant="attached">
+        <Button
+          label={t("results.scanAnother")}
+          icon="scan"
+          variant="secondary"
+          onPress={scanAnother}
+          style={styles.footerButton}
+        />
+        <Button
           testID="results-add-to-log"
-          style={[styles.addToLogButton, (addingToLog || addedToLog) && styles.buttonDisabled]}
+          label={addedToLog ? t("common.added") : t("recipeDetails.addToLog")}
+          icon={addedToLog ? "checkmark-circle" : "add-circle"}
           onPress={handleAddToLog}
+          loading={addingToLog}
           disabled={addingToLog || addedToLog}
-          accessibilityState={{ disabled: addingToLog || addedToLog }}
-        >
-          <Ionicons name={addedToLog ? "checkmark-circle" : "add-circle"} size={20} color="#FFFFFF" />
-          <Text style={styles.addToLogText}>{t("recipeDetails.addToLog")}</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+          style={styles.footerPrimary}
+        />
+      </FooterBar>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F6F7F6",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  // Loading & Error States
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  loadingEmoji: {
-    fontSize: 60,
-    marginBottom: 20,
-  },
-  loadingTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 8,
-  },
-  loadingSubtitle: {
-    fontSize: 16,
-    color: "#608562",
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  errorEmoji: {
-    fontSize: 60,
-    marginBottom: 20,
-  },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 8,
-  },
-  errorText: {
-    fontSize: 16,
-    color: "#608562",
-    textAlign: "center",
-    marginBottom: 24,
-  },
-  retryButton: {
-    backgroundColor: "#4CAF50",
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 32,
-    marginBottom: 12,
-  },
-  retryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  secondaryButton: {
-    borderWidth: 2,
-    borderColor: "#4CAF50",
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-  },
-  secondaryButtonText: {
-    color: "#4CAF50",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-
-  // Header
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: "#F6F7F6",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(0,0,0,0.05)",
-  },
-  headerButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  headerSpacer: {
-    width: 48,
-  },
-
-  // Hero Section
-  heroSection: {
-    marginBottom: 8,
-  },
-  heroImageContainer: {
-    height: 220,
-    position: "relative",
-  },
-  heroImage: {
-    width: "100%",
-    height: "100%",
-  },
-  heroOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.3)",
-  },
-  heroTextSearch: {
-    height: 180,
-    backgroundColor: "#E8F5E9",
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  textSearchIcon: {
-    fontSize: 48,
-    marginBottom: 12,
-  },
-  aiBadge: {
-    position: "absolute",
-    top: 16,
-    right: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(255,255,255,0.9)",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  aiBadgeText: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  heroContent: {
-    position: "absolute",
-    bottom: 20,
-    left: 20,
-  },
-  heroFoodName: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    textShadowColor: "rgba(0,0,0,0.5)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
-  heroWeight: {
-    fontSize: 14,
-    color: "rgba(255,255,255,0.9)",
-    marginTop: 4,
-  },
-
-  // Confidence
-  confidenceSection: {
-    paddingHorizontal: 16,
-    marginBottom: 8,
-    alignItems: "flex-start",
-  },
-  confidenceBadge: {
-    backgroundColor: "rgba(76,175,80,0.1)",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  confidenceText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#4CAF50",
-  },
-
-  // Sections
-  section: {
-    paddingHorizontal: 16,
-    marginBottom: 16,
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-
-  // Renal Card
-  renalCard: {
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: "rgba(0,0,0,0.05)",
-    position: "relative",
-  },
-  cautionBadge: {
-    position: "absolute",
-    top: 16,
-    right: 16,
-  },
-  renalLabel: {
-    fontSize: 10,
-    fontWeight: "bold",
-    color: "#92400E",
-    letterSpacing: 1,
-    marginBottom: 8,
-  },
-  renalTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#111811",
-    marginBottom: 8,
-    paddingRight: 80,
-  },
-  renalDescription: {
-    fontSize: 14,
-    color: "#374151",
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  levelTagsContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 8,
-    marginBottom: 12,
-  },
-  levelTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.6)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  levelTagLabel: {
-    fontSize: 12,
-    color: "#374151",
-  },
-  warningsContainer: {
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(0,0,0,0.1)",
-  },
-  warningsTitle: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#B45309",
-    marginBottom: 8,
-  },
-  warningItem: {
-    flexDirection: "row",
-    marginBottom: 4,
-  },
-  warningBullet: {
-    fontSize: 14,
-    color: "#B45309",
-    marginRight: 8,
-  },
-  warningText: {
-    fontSize: 13,
-    color: "#92400E",
-    flex: 1,
-    lineHeight: 18,
-  },
-  modificationsContainer: {
-    marginTop: 12,
-    backgroundColor: "rgba(255,255,255,0.5)",
-    padding: 12,
-    borderRadius: 8,
-  },
-  modificationsTitle: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#374151",
-    marginBottom: 4,
-  },
-  modificationsText: {
-    fontSize: 13,
-    color: "#4B5563",
-    lineHeight: 18,
-  },
-
-  // Portion Card
-  portionCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFF7ED",
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#FDBA74",
-  },
-  portionIcon: {
-    marginRight: 12,
-  },
-  portionContent: {
-    flex: 1,
-  },
-  portionLabel: {
-    fontSize: 12,
-    color: "#9A3412",
-    fontWeight: "600",
-  },
-  portionValue: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#C2410C",
-  },
-  portionNote: {
-    fontSize: 11,
-    color: "#9A3412",
-  },
-
-  // Daily Limits
-  limitsGrid: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  circularContainer: {
-    flex: 1,
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#F3F4F6",
-  },
-  circularInner: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  circularPercentage: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  circularLabels: {
-    alignItems: "center",
-    marginTop: 8,
-  },
-  circularLabelText: {
-    fontSize: 9,
-    fontWeight: "bold",
-    color: "#9CA3AF",
-    letterSpacing: 0.5,
-  },
-  circularValue: {
-    fontSize: 14,
-    fontWeight: "bold",
-    marginTop: 2,
-  },
-
-  // Cards
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#F3F4F6",
-    overflow: "hidden",
-  },
-  cardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#FAFAFA",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F3F4F6",
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  cardContent: {
-    padding: 0,
-  },
-  cardContentPadded: {
-    padding: 16,
-  },
-  nutrientRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F3F4F6",
-  },
-  nutrientLabelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  nutrientLabel: {
-    fontSize: 14,
-    color: "#608562",
-  },
-  nutrientValue: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  goodBadge: {
-    backgroundColor: "#DCFCE7",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  goodBadgeText: {
-    fontSize: 10,
-    fontWeight: "bold",
-    color: "#15803D",
-  },
-  warningRow: {
-    backgroundColor: "rgba(254,243,199,0.5)",
-  },
-
-  // Kidney Info Grid
-  kidneyInfoGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    padding: 12,
-    gap: 12,
-  },
-  kidneyInfoCard: {
-    width: (SCREEN_WIDTH - 64 - 12) / 2,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  kidneyInfoCardFull: {
-    width: "100%",
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  kidneyInfoBlue: {
-    backgroundColor: "rgba(219,234,254,0.5)",
-    borderColor: "rgba(147,197,253,0.3)",
-  },
-  kidneyInfoGreen: {
-    backgroundColor: "rgba(220,252,231,0.5)",
-    borderColor: "rgba(134,239,172,0.3)",
-  },
-  kidneyInfoGray: {
-    backgroundColor: "#FAFAFA",
-    borderColor: "rgba(0,0,0,0.05)",
-  },
-  kidneyInfoLabel: {
-    fontSize: 10,
-    fontWeight: "bold",
-    color: "#608562",
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  kidneyInfoValueRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  kidneyInfoValue: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  kidneyInfoValueLarge: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-  kidneyInfoSubtext: {
-    fontSize: 10,
-    color: "#9CA3AF",
-    marginTop: 2,
-  },
-  fluidContentRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  ckdRecommendationsContainer: {
-    marginHorizontal: 12,
-    marginBottom: 12,
-    padding: 12,
-    backgroundColor: "#F0FDF4",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-  },
-  ckdRecommendationsTitle: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#166534",
-    marginBottom: 4,
-  },
-  ckdRecommendationsText: {
-    fontSize: 12,
-    color: "#15803D",
-    lineHeight: 18,
-  },
-
-  // Antioxidants
-  antioxidantTypesContainer: {
-    marginBottom: 12,
-  },
-  antioxidantTypesLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#374151",
-    marginBottom: 8,
-  },
-  antioxidantTags: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  antioxidantTag: {
-    backgroundColor: "#DCFCE7",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-  },
-  antioxidantTagText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "#166534",
-  },
-  kidneyBenefitsContainer: {
-    marginTop: 8,
-  },
-  kidneyBenefitsLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#374151",
-    marginBottom: 8,
-  },
-  benefitItem: {
-    flexDirection: "row",
-    marginBottom: 4,
-  },
-  benefitBullet: {
-    fontSize: 14,
-    color: "#22C55E",
-    marginRight: 8,
-  },
-  benefitText: {
-    fontSize: 13,
-    color: "#374151",
-    flex: 1,
-    lineHeight: 18,
-  },
-
-  // Vitamins Grid
-  vitaminsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  vitaminCell: {
-    width: "50%",
-    padding: 12,
-    paddingLeft: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F3F4F6",
-  },
-  vitaminCellRight: {
-    borderLeftWidth: 1,
-    borderLeftColor: "#F3F4F6",
-  },
-  vitaminCellBottom: {
-    borderBottomWidth: 0,
-  },
-  vitaminLabel: {
-    fontSize: 12,
-    color: "#608562",
-    marginBottom: 4,
-  },
-  vitaminValue: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#111811",
-  },
-
-  // Disclaimer
-  disclaimerBanner: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-
-  // Bottom Buttons
-  bottomButtons: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    backgroundColor: "rgba(255,255,255,0.95)",
-    borderTopWidth: 1,
-    borderTopColor: "#F3F4F6",
-  },
-  scanAnotherButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: "rgba(76,175,80,0.2)",
-    backgroundColor: "#FFFFFF",
-  },
-  scanAnotherText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#4CAF50",
-  },
-  addToLogButton: {
-    flex: 1.5,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 12,
-    backgroundColor: "#4CAF50",
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  addToLogText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-});

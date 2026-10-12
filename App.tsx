@@ -5,16 +5,14 @@ import * as Notifications from "expo-notifications";
 import { NavigationContainer } from "@react-navigation/native";
 import { createStackNavigator } from "@react-navigation/stack";
 import { StatusBar } from "expo-status-bar";
-import * as eva from "@ui-kitten/eva";
-import { ApplicationProvider } from "@ui-kitten/components";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { greenTheme } from "./src/theme/greenTheme";
+import { useTranslation } from "react-i18next";
+import { ThemeProvider, useAppTheme } from "./src/theme/ThemeProvider";
 import reminderService from "./src/services/reminderService";
 
 // Initialize i18n
 import "./src/i18n/i18n";
 
-// Import screens
 import HomeScreen from "./src/screens/HomeScreen";
 import CameraScreen from "./src/screens/CameraScreen";
 import WeightInputScreen from "./src/screens/WeightInputScreen";
@@ -24,11 +22,41 @@ import RecipeSearchScreen from "./src/screens/RecipeSearchScreen";
 import RecipeDetailsScreen from "./src/screens/RecipeDetailsScreen";
 import FoodLogScreen from "./src/screens/FoodLogScreen";
 import RemindersScreen from "./src/screens/RemindersScreen";
-
-// Import navigation types
 import { RootStackParamList } from "./src/types/navigation";
 
 const Stack = createStackNavigator<RootStackParamList>();
+
+/** Lives inside ThemeProvider so the native stack header can read theme colours and i18n. */
+function RootNavigator() {
+  const theme = useAppTheme();
+  const { t } = useTranslation();
+  return (
+    <Stack.Navigator
+      initialRouteName="Home"
+      screenOptions={{
+        headerShown: false,
+        headerStyle: { backgroundColor: theme.colors.accent },
+        headerTintColor: theme.colors.onAccent,
+        headerTitleStyle: { fontWeight: "bold" },
+        headerTitleAlign: "center",
+      }}
+    >
+      <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="Camera" component={CameraScreen} />
+      <Stack.Screen
+        name="WeightInput"
+        component={WeightInputScreen}
+        options={{ headerShown: true, title: t("weightInput.title"), headerBackTitle: "" }}
+      />
+      <Stack.Screen name="TextSearch" component={TextSearchScreen} />
+      <Stack.Screen name="RecipeSearch" component={RecipeSearchScreen} />
+      <Stack.Screen name="RecipeDetails" component={RecipeDetailsScreen} />
+      <Stack.Screen name="FoodLog" component={FoodLogScreen} />
+      <Stack.Screen name="Reminders" component={RemindersScreen} />
+      <Stack.Screen name="Results" component={ResultsScreen} />
+    </Stack.Navigator>
+  );
+}
 
 export default function App() {
   // Repeats without a native trigger are one-shots; re-arm them at start, on foreground and when one fires.
@@ -49,38 +77,12 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <ApplicationProvider {...eva} theme={greenTheme}>
+      <ThemeProvider>
         <NavigationContainer>
           <StatusBar style="auto" />
-          <Stack.Navigator
-            initialRouteName="Home"
-            screenOptions={{
-              headerStyle: {
-                backgroundColor: "#4CAF50",
-              },
-              headerTintColor: "#fff",
-              headerTitleStyle: {
-                fontWeight: "bold",
-              },
-              headerTitleAlign: "center",
-            }}
-          >
-            <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="Camera" component={CameraScreen} options={{ headerShown: false }} />
-            <Stack.Screen
-              name="WeightInput"
-              component={WeightInputScreen}
-              options={{ title: "Verify Weight", headerBackTitle: "" }}
-            />
-            <Stack.Screen name="TextSearch" component={TextSearchScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="RecipeSearch" component={RecipeSearchScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="RecipeDetails" component={RecipeDetailsScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="FoodLog" component={FoodLogScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="Reminders" component={RemindersScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="Results" component={ResultsScreen} options={{ headerShown: false }} />
-          </Stack.Navigator>
+          <RootNavigator />
         </NavigationContainer>
-      </ApplicationProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

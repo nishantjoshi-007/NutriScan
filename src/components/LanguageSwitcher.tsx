@@ -1,75 +1,44 @@
 import React from "react";
-import { View, StyleSheet, TouchableOpacity } from "react-native";
-import { Text } from "@ui-kitten/components";
+import { View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { LanguageSwitcherProps } from "../types/components";
+import { makeStyles } from "../theme/ThemeProvider";
+import { HIT_TARGET } from "../theme/tokens";
+import { Chip } from "./ui";
+import type { LanguageSwitcherProps } from "../types/components";
 
-const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ style }) => {
-  const { i18n } = useTranslation();
+const LANGUAGES = [
+  { code: "en", labelKey: "language.shortEn" },
+  { code: "gu", labelKey: "language.shortGu" },
+] as const;
+
+const useStyles = makeStyles((t) => ({
+  row: { flexDirection: "row", gap: t.spacing.xs },
+  chip: { minHeight: HIT_TARGET },
+}));
+
+/** EN / GU toggle built from two selectable chips. */
+export default function LanguageSwitcher({ style, onLanguageChange }: LanguageSwitcherProps) {
+  const { t, i18n } = useTranslation();
+  const styles = useStyles();
 
   const setLanguage = (language: string) => {
-    if (i18n.language !== language) {
-      i18n.changeLanguage(language);
-    }
+    if (i18n.language === language) return;
+    void i18n.changeLanguage(language);
+    onLanguageChange?.(language);
   };
 
-  const isEnglish = i18n.language === "en";
-
   return (
-    <View style={[styles.container, style]}>
-      <TouchableOpacity
-        style={[styles.languageButton, isEnglish && styles.activeButton]}
-        onPress={() => setLanguage("en")}
-        activeOpacity={0.8}
-      >
-        <Text style={[styles.languageText, isEnglish && styles.activeText]}>EN</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={[styles.languageButton, !isEnglish && styles.activeButton]}
-        onPress={() => setLanguage("gu")}
-        activeOpacity={0.8}
-      >
-        <Text style={[styles.languageText, !isEnglish && styles.activeText]}>GJ</Text>
-      </TouchableOpacity>
+    <View style={[styles.row, style]} accessibilityRole="radiogroup" accessibilityLabel={t("language.changeLanguage")}>
+      {LANGUAGES.map((lang) => (
+        <Chip
+          key={lang.code}
+          label={t(lang.labelKey)}
+          selected={i18n.language === lang.code}
+          onPress={() => setLanguage(lang.code)}
+          style={styles.chip}
+          testID={`language-${lang.code}`}
+        />
+      ))}
     </View>
   );
-};
-
-const styles = StyleSheet.create({
-  container: {
-    flexDirection: "row",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  languageButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  activeButton: {
-    backgroundColor: "#4CAF50",
-    shadowColor: "#4CAF50",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  languageText: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#9CA3AF",
-  },
-  activeText: {
-    color: "#FFFFFF",
-  },
-});
-
-export default LanguageSwitcher;
+}

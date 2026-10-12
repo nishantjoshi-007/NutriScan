@@ -3,6 +3,8 @@ import { StyleSheet, Text, View, ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { LEVEL_PRESENTATION, LevelStatus, SAFETY_PRESENTATION, SafetyStatus } from "../utils/safety";
+import { useAppTheme } from "../theme/ThemeProvider";
+import { toneColors } from "../theme/tones";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -36,7 +38,9 @@ export type SafetyBadgeProps = SafetyProps | LevelProps;
 export default function SafetyBadge(props: SafetyBadgeProps) {
   const { t } = useTranslation();
   const { variant = "pill", size = "md", style, label, testID } = props;
+  const theme = useAppTheme();
   const presentation = props.kind === "level" ? LEVEL_PRESENTATION[props.status] : SAFETY_PRESENTATION[props.status];
+  const tone = toneColors(theme, presentation.tone);
   const text = label ?? t(presentation.labelKey);
   const iconSize = size === "sm" ? 14 : 18;
   const fontSize = size === "sm" ? 12 : 14;
@@ -44,7 +48,7 @@ export default function SafetyBadge(props: SafetyBadgeProps) {
   if (variant === "dot") {
     return (
       <View style={style} accessibilityRole="image" accessibilityLabel={text} testID={testID}>
-        <Ionicons name={presentation.icon as IoniconName} size={iconSize} color={presentation.color} />
+        <Ionicons name={presentation.icon as IoniconName} size={iconSize} color={tone.fg} />
       </View>
     );
   }
@@ -53,7 +57,7 @@ export default function SafetyBadge(props: SafetyBadgeProps) {
     <View
       style={[
         styles.row,
-        variant === "pill" && [styles.pill, { backgroundColor: presentation.bgColor }],
+        variant === "pill" && [styles.pill, { backgroundColor: tone.bg }],
         size === "sm" && variant === "pill" && styles.pillSm,
         style,
       ]}
@@ -61,8 +65,8 @@ export default function SafetyBadge(props: SafetyBadgeProps) {
       accessibilityLabel={text}
       testID={testID}
     >
-      <Ionicons name={presentation.icon as IoniconName} size={iconSize} color={presentation.color} />
-      <Text style={[styles.label, { color: presentation.color, fontSize }]} numberOfLines={2}>
+      <Ionicons name={presentation.icon as IoniconName} size={iconSize} color={tone.fg} />
+      <Text style={[styles.label, { color: tone.fg, fontSize }]} numberOfLines={2}>
         {text}
       </Text>
     </View>

@@ -103,7 +103,7 @@ describe("generateJson", () => {
     const saved = process.env.EXPO_PUBLIC_GEMINI_API;
     process.env.EXPO_PUBLIC_GEMINI_API = "";
     jest.resetModules();
-    const { generateJson: freshGenerate } = require("../geminiClient") as typeof import("../geminiClient");
+    const { generateJson: freshGenerate } = jest.requireActual<typeof import("../geminiClient")>("../geminiClient");
     await expect(freshGenerate({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "config" });
     expect(fetchMock).not.toHaveBeenCalled();
     process.env.EXPO_PUBLIC_GEMINI_API = saved;

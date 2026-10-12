@@ -1,6 +1,7 @@
 import { CKD_DAILY_LIMITS } from "../../constants/ckdLimits";
 import { AiError } from "../ai/errors";
 import { retryPolicy } from "../ai/geminiClient";
+import geminiService from "../geminiService";
 
 jest.mock("expo-file-system/legacy", () => ({
   readAsStringAsync: jest.fn().mockResolvedValue("QUJD"),
@@ -16,8 +17,6 @@ jest.mock("../foodLogService", () => ({
     }),
   },
 }));
-
-import geminiService from "../geminiService";
 
 const minimalNutrition = {
   food: "Rice",
