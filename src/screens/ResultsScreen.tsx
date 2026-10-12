@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import * as FileSystem from "expo-file-system/legacy";
+import { File } from "expo-file-system";
 import type { NutritionData } from "../types/nutrition";
 import type { ScreenProps } from "../types/navigation";
 import geminiService from "../services/geminiService";
@@ -317,17 +317,15 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         throw new Error("No image URI provided");
       }
 
-      const fileInfo = await FileSystem.getInfoAsync(uri);
+      const file = new File(uri);
 
-      if (fileInfo.exists && "size" in fileInfo && fileInfo.size > 4 * 1024 * 1024) {
-        Alert.alert(t("results.largeImageWarning"), t("results.largeImageMessage", { size: fileInfo.size }), [
+      if (file.exists && file.size > 4 * 1024 * 1024) {
+        Alert.alert(t("results.largeImageWarning"), t("results.largeImageMessage", { size: file.size }), [
           { text: t("common.ok") },
         ]);
       }
 
-      return await FileSystem.readAsStringAsync(uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      return await file.base64();
     } catch (error) {
       logger.error("Error converting image to base64:", error);
       // No alert here: analyzeFood shows exactly one.

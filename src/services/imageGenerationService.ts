@@ -1,12 +1,13 @@
 // Image generation service: food / recipe pictures from the Gemini image model via generateContent.
-// Features: serial queue, on-disk cache with a persisted index, food name normalization for reuse.
+// Features: serial queue, on-disk cache with a persisted index and a size cap, food name
+// normalization for reuse.
 //
 // Imagen was shut down by Google; this talks to `config.gemini.imageModel` with
 // `responseModalities: ["IMAGE"]`. Failures are typed `AiError`s internally, but the public
 // functions keep their `Promise<string | null>` contract: screens treat null as "no picture".
 // Never log prompts, base64 payloads or full responses here.
 import { config } from "../config";
-import * as FileSystem from "expo-file-system/legacy";
+import { Directory, File, Paths } from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "../utils/logger";
 import { normalizeFoodName } from "../utils/foodName";
@@ -17,8 +18,14 @@ export { normalizeFoodName };
 // Storage keys
 const IMAGE_CACHE_STORAGE_KEY = "@NutriScan:GeneratedImageCache";
 
-// In-memory cache for quick access
-let memoryCache: Map<string, string> = new Map();
+/** One cached picture: its `file://` URI and when it was written (drives eviction order). */
+interface CacheEntry {
+  imagePath: string;
+  timestamp: number;
+}
+
+// In-memory cache for quick access; mirrors the persisted index.
+const memoryCache: Map<string, CacheEntry> = new Map();
 
 type ImageStyle = "thumbnail" | "hero" | "list";
 
@@ -31,8 +38,17 @@ const imageQueue: {
   reject: (error: Error) => void;
 }[] = [];
 
-// Directory for storing generated images
-const IMAGE_CACHE_DIR = `${FileSystem.cacheDirectory}generated_images/`;
+// Directory for generated images, under the OS cache dir (the system may purge it when low on space).
+const IMAGE_CACHE_DIR_NAME = "generated_images";
+const imageCacheDir = (): Directory => new Directory(Paths.cache, IMAGE_CACHE_DIR_NAME);
+
+/**
+ * Cache cap. 1K JPEGs from the image model are ~580 KB each, so 120 files is ~70 MB.
+ * `imageCacheLimits` is mutable (like `imageRetryPolicy`) so tests can shrink the limits.
+ */
+export const MAX_IMAGE_CACHE_BYTES = 100 * 1024 * 1024;
+export const MAX_IMAGE_CACHE_FILES = 120;
+export const imageCacheLimits = { maxBytes: MAX_IMAGE_CACHE_BYTES, maxFiles: MAX_IMAGE_CACHE_FILES };
 
 /** Aspect ratios accepted by the Gemini image model. */
 type ImageAspectRatio = "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9" | "21:9";
@@ -65,10 +81,7 @@ interface GeminiImageResponseBody {
 }
 
 interface PersistedImageCache {
-  [normalizedFoodName: string]: {
-    imagePath: string;
-    timestamp: number;
-  };
+  [normalizedFoodName: string]: CacheEntry;
 }
 
 /** Statuses that get exactly one retry. Injectable delay so tests stay fast. */
@@ -77,20 +90,28 @@ export const imageRetryPolicy = { delayMs: 1500 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** A `File` for `uri`, or null when the URI is malformed or points at a directory (treated as missing). */
+const fileAt = (uri: string): File | null => {
+  try {
+    return new File(uri);
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Load persisted cache from AsyncStorage
  */
 const loadPersistedCache = async (): Promise<void> => {
   try {
     const cached = await AsyncStorage.getItem(IMAGE_CACHE_STORAGE_KEY);
-    if (cached) {
-      const parsedCache: PersistedImageCache = JSON.parse(cached);
-      // Verify each cached file still exists
-      for (const [key, value] of Object.entries(parsedCache)) {
-        const fileInfo = await FileSystem.getInfoAsync(value.imagePath);
-        if (fileInfo.exists) {
-          memoryCache.set(key, value.imagePath);
-        }
+    if (!cached) return;
+    const parsedCache: PersistedImageCache = JSON.parse(cached);
+    // Keep only entries whose file is still on disk; the OS may have purged the cache dir.
+    for (const [key, value] of Object.entries(parsedCache)) {
+      const file = fileAt(value.imagePath);
+      if (file?.exists) {
+        memoryCache.set(key, { imagePath: value.imagePath, timestamp: value.timestamp ?? file.modificationTime ?? 0 });
       }
     }
   } catch (error) {
@@ -104,11 +125,8 @@ const loadPersistedCache = async (): Promise<void> => {
 const savePersistedCache = async (): Promise<void> => {
   try {
     const cacheObj: PersistedImageCache = {};
-    memoryCache.forEach((imagePath, key) => {
-      cacheObj[key] = {
-        imagePath,
-        timestamp: Date.now(),
-      };
+    memoryCache.forEach((entry, key) => {
+      cacheObj[key] = { imagePath: entry.imagePath, timestamp: entry.timestamp };
     });
     await AsyncStorage.setItem(IMAGE_CACHE_STORAGE_KEY, JSON.stringify(cacheObj));
   } catch (error) {
@@ -256,46 +274,117 @@ const logImageFailure = (what: string, error: unknown): void => {
   }
 };
 
+/** Create the cache directory on first use. */
+const ensureCacheDir = (): Directory => {
+  const dir = imageCacheDir();
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  return dir;
+};
+
+interface EvictionCandidate {
+  /** Cache key in the index, or null for a file on disk the index does not know about. */
+  key: string | null;
+  file: File;
+  timestamp: number;
+  size: number;
+}
+
+/**
+ * Evict the oldest cached pictures until the cache is under both `imageCacheLimits`.
+ * Age comes from the index `timestamp`; files on disk the index does not know about (a crash
+ * between write and save) fall back to `File.modificationTime` and are evicted first.
+ * `keep` names a cache key that is never evicted: the picture written in the current call.
+ * Runs after every successful write; exported so tests can drive it directly.
+ * @returns the cache keys that were evicted (orphan files are deleted but have no key).
+ */
+export const enforceImageCacheLimits = async ({ keep }: { keep?: string } = {}): Promise<string[]> => {
+  const evictedKeys: string[] = [];
+  try {
+    const candidates: EvictionCandidate[] = [];
+    const indexedNames = new Set<string>();
+    let indexChanged = false;
+
+    for (const [key, entry] of memoryCache) {
+      const file = fileAt(entry.imagePath);
+      if (!file?.exists) {
+        memoryCache.delete(key);
+        indexChanged = true;
+        continue;
+      }
+      indexedNames.add(file.name);
+      candidates.push({ key, file, timestamp: entry.timestamp, size: file.size });
+    }
+
+    const dir = imageCacheDir();
+    if (dir.exists) {
+      for (const item of dir.list()) {
+        if (item instanceof File && !indexedNames.has(item.name)) {
+          candidates.push({ key: null, file: item, timestamp: item.modificationTime ?? 0, size: item.size });
+        }
+      }
+    }
+
+    let totalBytes = candidates.reduce((sum, candidate) => sum + candidate.size, 0);
+    let totalFiles = candidates.length;
+    const overLimit = () => totalBytes > imageCacheLimits.maxBytes || totalFiles > imageCacheLimits.maxFiles;
+
+    candidates.sort((a, b) => a.timestamp - b.timestamp);
+    for (const candidate of candidates) {
+      if (!overLimit()) break;
+      if (candidate.key !== null && candidate.key === keep) continue;
+      try {
+        candidate.file.delete();
+      } catch (error) {
+        logger.warn("Could not delete a cached image", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      if (candidate.key !== null) {
+        memoryCache.delete(candidate.key);
+        evictedKeys.push(candidate.key);
+        indexChanged = true;
+      }
+      totalBytes -= candidate.size;
+      totalFiles -= 1;
+    }
+
+    if (indexChanged) await savePersistedCache();
+  } catch (error) {
+    logger.error("Failed to enforce image cache limits:", error);
+  }
+  return evictedKeys;
+};
+
 /**
  * Generate an image for `prompt`, write it to the cache directory under `cacheKey`,
- * and persist the index. Throws AiError or a filesystem error; callers map to null.
+ * persist the index and trim the cache to its limits. Throws AiError or a filesystem error;
+ * callers map to null.
  */
 const generateAndCache = async (cacheKey: string, prompt: string, options: ImageRequestOptions): Promise<string> => {
-  // Ensure cache directory exists
-  const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
-  if (!dirInfo.exists) {
-    await FileSystem.makeDirectoryAsync(IMAGE_CACHE_DIR, { intermediates: true });
-  }
+  const dir = ensureCacheDir();
 
   const image = await requestImage(prompt, options);
 
   const extension = extensionForMimeType(image.mimeType);
   const fileName = `${cacheKey.replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.${extension}`;
-  const fileUri = `${IMAGE_CACHE_DIR}${fileName}`;
+  const file = new File(dir, fileName);
+  // The model returns base64; `File.write` decodes it when told the encoding.
+  file.write(image.base64, { encoding: "base64" });
 
-  await FileSystem.writeAsStringAsync(fileUri, image.base64, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
+  memoryCache.set(cacheKey, { imagePath: file.uri, timestamp: Date.now() });
+  const evicted = await enforceImageCacheLimits({ keep: cacheKey });
+  // Eviction already persisted the index when it changed anything.
+  if (evicted.length === 0) await savePersistedCache();
 
-  memoryCache.set(cacheKey, fileUri);
-  await savePersistedCache();
-
-  return fileUri;
+  return file.uri;
 };
 
 /** Return the cached path for `cacheKey` if the file is still on disk. */
 const cachedPathIfExists = async (cacheKey: string): Promise<string | null> => {
-  if (!memoryCache.has(cacheKey)) return null;
-  const cachedPath = memoryCache.get(cacheKey)!;
-  try {
-    const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-    if (fileInfo.exists) {
-      return cachedPath;
-    }
-  } catch {
-    // File doesn't exist, caller continues to generate
-  }
-  return null;
+  const entry = memoryCache.get(cacheKey);
+  if (!entry) return null;
+  return fileAt(entry.imagePath)?.exists ? entry.imagePath : null;
 };
 
 /**
@@ -443,10 +532,8 @@ const createRecipeImagePrompt = (recipeName: string, description?: string): stri
  */
 export const clearImageCache = async (): Promise<void> => {
   try {
-    const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
-    if (dirInfo.exists) {
-      await FileSystem.deleteAsync(IMAGE_CACHE_DIR, { idempotent: true });
-    }
+    const dir = imageCacheDir();
+    if (dir.exists) dir.delete();
     memoryCache.clear();
     await AsyncStorage.removeItem(IMAGE_CACHE_STORAGE_KEY);
   } catch (error) {
@@ -459,20 +546,9 @@ export const clearImageCache = async (): Promise<void> => {
  */
 export const getImageCacheSize = async (): Promise<number> => {
   try {
-    const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
-    if (!dirInfo.exists) return 0;
-
-    const files = await FileSystem.readDirectoryAsync(IMAGE_CACHE_DIR);
-    let totalSize = 0;
-
-    for (const file of files) {
-      const fileInfo = await FileSystem.getInfoAsync(`${IMAGE_CACHE_DIR}${file}`);
-      if (fileInfo.exists && "size" in fileInfo) {
-        totalSize += fileInfo.size;
-      }
-    }
-
-    return totalSize;
+    const dir = imageCacheDir();
+    if (!dir.exists) return 0;
+    return dir.list().reduce((total, item) => total + (item instanceof File ? item.size : 0), 0);
   } catch (error) {
     logger.error("Failed to get cache size:", error);
     return 0;

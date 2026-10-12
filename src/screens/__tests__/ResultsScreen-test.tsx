@@ -30,10 +30,24 @@ jest.mock("../../services/imageGenerationService", () => ({
   getCachedImage: jest.fn().mockResolvedValue(null),
   generateFoodImage: jest.fn().mockResolvedValue(null),
 }));
-jest.mock("expo-file-system/legacy", () => ({
-  getInfoAsync: jest.fn().mockResolvedValue({ exists: false }),
-  readAsStringAsync: jest.fn().mockResolvedValue(""),
-  EncodingType: { Base64: "base64" },
+jest.mock("expo-file-system", () => ({
+  __esModule: true,
+  // Minimal fake of the SDK 57 object API: the screen checks size then reads the photo as base64.
+  File: class {
+    readonly uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("");
+    }
+    get exists(): boolean {
+      return false;
+    }
+    get size(): number {
+      return 0;
+    }
+    async base64(): Promise<string> {
+      return "";
+    }
+  },
 }));
 jest.mock("expo-linear-gradient", () => {
   const { View: RNView } = jest.requireActual("react-native");

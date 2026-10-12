@@ -3,9 +3,18 @@ import { AiError } from "../ai/errors";
 import { retryPolicy } from "../ai/geminiClient";
 import geminiService from "../geminiService";
 
-jest.mock("expo-file-system/legacy", () => ({
-  readAsStringAsync: jest.fn().mockResolvedValue("QUJD"),
-  EncodingType: { Base64: "base64" },
+jest.mock("expo-file-system", () => ({
+  __esModule: true,
+  // Minimal fake of the SDK 57 object API: the service only reads a photo as base64.
+  File: class {
+    readonly uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("");
+    }
+    async base64(): Promise<string> {
+      return "QUJD";
+    }
+  },
 }));
 jest.mock("../foodLogService", () => ({
   __esModule: true,

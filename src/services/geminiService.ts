@@ -1,4 +1,4 @@
-import * as FileSystem from "expo-file-system/legacy";
+import { File } from "expo-file-system";
 import { NutritionData, RecipeSearchResult, RecipeDetails } from "../types/nutrition";
 import { WeightEstimate, DailyNutritionContext } from "../types/services";
 import { CKD_DAILY_LIMITS, DailyLimits } from "../constants/ckdLimits";
@@ -191,7 +191,7 @@ ${this.kidneyGuidelines()}
   }
 
   async estimateWeightFromImage(imageUri: string, foodType?: string): Promise<WeightEstimate> {
-    const base64 = await FileSystem.readAsStringAsync(imageUri, { encoding: FileSystem.EncodingType.Base64 });
+    const base64 = await new File(imageUri).base64();
     const languageInstruction =
       i18n.language === "gu" ? "Write the reasoning in Gujarati (ગુજરાતી)." : "Write the reasoning in English.";
     const hint = foodType ? `The user believes this is: ${foodType}.` : "";

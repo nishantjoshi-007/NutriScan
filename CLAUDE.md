@@ -45,8 +45,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
 ## Stack facts that matter
 
 - Expo SDK 57, React Native 0.86, React 19.2, New Architecture (the only architecture now),
-  Hermes V1, TypeScript 5.9 strict. TypeScript is pinned via `expo.install.exclude` because
-  `react-i18next@15` does not accept TS 6 yet; move to TS 6 when i18next/react-i18next are upgraded.
+  Hermes V1, TypeScript 6 strict, i18next 26 / react-i18next 17.
 - **Managed / CNG**: there are no `ios/` or `android/` folders. Never create or edit them;
   configure native behaviour in `app.json` and config plugins.
 - **Navigation is `@react-navigation/stack`, not Expo Router.** Screens are registered in

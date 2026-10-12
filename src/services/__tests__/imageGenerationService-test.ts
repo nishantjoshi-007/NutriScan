@@ -1,34 +1,128 @@
-import * as FileSystem from "expo-file-system/legacy";
+import * as FileSystem from "expo-file-system";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   clearImageCache,
+  enforceImageCacheLimits,
   generateFoodImage,
   generateRecipeImage,
+  getCachedImage,
+  getImageCacheSize,
+  imageCacheLimits,
   imageRetryPolicy,
+  MAX_IMAGE_CACHE_BYTES,
+  MAX_IMAGE_CACHE_FILES,
   normalizeFoodName,
 } from "../imageGenerationService";
 import { config } from "../../config";
 import { logger } from "../../utils/logger";
 
-jest.mock("expo-file-system/legacy", () => ({
-  cacheDirectory: "file:///cache/",
-  EncodingType: { Base64: "base64" },
-  getInfoAsync: jest.fn(async () => ({ exists: false })),
-  makeDirectoryAsync: jest.fn(async () => undefined),
-  writeAsStringAsync: jest.fn(async () => undefined),
-  readDirectoryAsync: jest.fn(async () => []),
-  deleteAsync: jest.fn(async () => undefined),
-}));
+/**
+ * In-memory fake of the SDK 57 `expo-file-system` object API, limited to what the service uses.
+ * URIs are plain strings; directory URIs end with "/". A file's `size` is its content length.
+ * `__fs` exposes the store, the `create` / `write` spies and a reset to the tests below.
+ */
+jest.mock("expo-file-system", () => {
+  type MockStored = { content: string; size: number; mtime: number };
+  type MockPart = string | { uri: string };
+  const CACHE_ROOT = "file:///cache/";
+  const files = new Map<string, MockStored>();
+  const dirs = new Set<string>();
+  const spies = { create: jest.fn(), write: jest.fn() };
 
-const writeAsStringAsync = FileSystem.writeAsStringAsync as jest.Mock;
+  const join = (parts: MockPart[]): string =>
+    parts
+      .map((part) => (typeof part === "string" ? part : part.uri))
+      .reduce((acc, part) => (acc.endsWith("/") ? acc + part : `${acc}/${part}`));
+
+  class Directory {
+    readonly uri: string;
+    constructor(...parts: MockPart[]) {
+      const uri = join(parts);
+      this.uri = uri.endsWith("/") ? uri : `${uri}/`;
+    }
+    get exists(): boolean {
+      return dirs.has(this.uri);
+    }
+    create(options?: { idempotent?: boolean; intermediates?: boolean }): void {
+      spies.create(this.uri, options);
+      if (dirs.has(this.uri) && !options?.idempotent) throw new Error(`Directory exists: ${this.uri}`);
+      dirs.add(this.uri);
+    }
+    delete(): void {
+      if (!dirs.delete(this.uri)) throw new Error(`No such directory: ${this.uri}`);
+      for (const uri of [...files.keys()]) if (uri.startsWith(this.uri)) files.delete(uri);
+    }
+    list(): File[] {
+      if (!dirs.has(this.uri)) throw new Error(`No such directory: ${this.uri}`);
+      return [...files.keys()]
+        .filter((uri) => uri.startsWith(this.uri) && !uri.slice(this.uri.length).includes("/"))
+        .map((uri) => new File(uri));
+    }
+  }
+
+  class File {
+    readonly uri: string;
+    constructor(...parts: MockPart[]) {
+      this.uri = join(parts);
+    }
+    get name(): string {
+      return this.uri.slice(this.uri.lastIndexOf("/") + 1);
+    }
+    get exists(): boolean {
+      return files.has(this.uri);
+    }
+    get size(): number {
+      return files.get(this.uri)?.size ?? 0;
+    }
+    get modificationTime(): number | null {
+      return files.get(this.uri)?.mtime ?? null;
+    }
+    write(content: string, options?: { encoding?: string }): void {
+      spies.write(this.uri, content, options);
+      files.set(this.uri, { content, size: content.length, mtime: Date.now() });
+    }
+    async base64(): Promise<string> {
+      return files.get(this.uri)?.content ?? "";
+    }
+    delete(): void {
+      if (!files.delete(this.uri)) throw new Error(`No such file: ${this.uri}`);
+    }
+  }
+
+  const reset = (): void => {
+    files.clear();
+    dirs.clear();
+    dirs.add(CACHE_ROOT);
+  };
+  reset();
+
+  return {
+    __esModule: true,
+    File,
+    Directory,
+    Paths: { cache: new Directory(CACHE_ROOT) },
+    __fs: { files, dirs, spies, reset },
+  };
+});
+
+type FakeFs = {
+  files: Map<string, { content: string; size: number; mtime: number }>;
+  dirs: Set<string>;
+  spies: { create: jest.Mock; write: jest.Mock };
+  reset: () => void;
+};
+const fs = (FileSystem as unknown as { __fs: FakeFs }).__fs;
+const CACHE_DIR = "file:///cache/generated_images/";
+const INDEX_KEY = "@NutriScan:GeneratedImageCache";
 
 const fetchMock = jest.fn();
 let warnSpy: jest.SpyInstance;
 
-const imageBody = (mimeType = "image/png") => ({
+const imageBody = (mimeType = "image/png", data = "QUJD") => ({
   candidates: [
     {
       content: {
-        parts: [{ text: "here" }, { inlineData: { mimeType, data: "QUJD" } }],
+        parts: [{ text: "here" }, { inlineData: { mimeType, data } }],
       },
     },
   ],
@@ -44,6 +138,24 @@ const errorResponse = (status: number) => ({
 /** The parsed JSON body of the n-th fetch call. */
 const sentBody = (call = 0) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
 
+/** The persisted index as the service wrote it. */
+const persistedIndex = async (): Promise<Record<string, { imagePath: string; timestamp: number }>> =>
+  JSON.parse((await AsyncStorage.getItem(INDEX_KEY)) ?? "{}");
+
+/** Fresh fake disk, empty cache and index, default limits, warn spy installed. */
+const resetService = async () => {
+  jest.clearAllMocks();
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  imageRetryPolicy.delayMs = 0;
+  imageCacheLimits.maxBytes = MAX_IMAGE_CACHE_BYTES;
+  imageCacheLimits.maxFiles = MAX_IMAGE_CACHE_FILES;
+  config.gemini.apiKey = "test-key";
+  warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+  await clearImageCache();
+  fs.reset();
+  jest.clearAllMocks();
+};
+
 describe("normalizeFoodName", () => {
   test("strips weight and quantity suffixes so the same food shares one cache key", () => {
     expect(normalizeFoodName("Apple 100g")).toBe("apple");
@@ -57,15 +169,7 @@ describe("normalizeFoodName", () => {
 });
 
 describe("image generation via Gemini generateContent", () => {
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    imageRetryPolicy.delayMs = 0;
-    config.gemini.apiKey = "test-key";
-    warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
-    await clearImageCache();
-    jest.clearAllMocks();
-  });
+  beforeEach(resetService);
 
   afterEach(() => {
     warnSpy.mockRestore();
@@ -77,7 +181,8 @@ describe("image generation via Gemini generateContent", () => {
     const uri = await generateFoodImage("Apple", "thumbnail");
 
     expect(uri).toMatch(/^file:\/\/\/cache\/generated_images\/apple_thumbnail_\d+\.png$/);
-    expect(writeAsStringAsync).toHaveBeenCalledWith(uri, "QUJD", { encoding: "base64" });
+    expect(fs.spies.write).toHaveBeenCalledWith(uri, "QUJD", { encoding: "base64" });
+    expect(new FileSystem.File(uri!).exists).toBe(true);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
@@ -134,7 +239,7 @@ describe("image generation via Gemini generateContent", () => {
       "Food image generation failed",
       expect.objectContaining({ kind: "rate_limit", status: 429 })
     );
-    expect(writeAsStringAsync).not.toHaveBeenCalled();
+    expect(fs.spies.write).not.toHaveBeenCalled();
   });
 
   test("blocked prompt: resolves null without retrying", async () => {
@@ -148,7 +253,7 @@ describe("image generation via Gemini generateContent", () => {
       "Food image generation failed",
       expect.objectContaining({ kind: "blocked", detail: "blocked_SAFETY" })
     );
-    expect(writeAsStringAsync).not.toHaveBeenCalled();
+    expect(fs.spies.write).not.toHaveBeenCalled();
   });
 
   test("empty candidates: treated as blocked", async () => {
@@ -201,5 +306,129 @@ describe("image generation via Gemini generateContent", () => {
     expect(logged).not.toContain("QUJD");
     expect(logged).not.toContain("Professional food photography");
     expect(logged).toContain('"kind":"server"');
+  });
+});
+
+describe("image cache on disk", () => {
+  let nowSpy: jest.SpyInstance;
+  let now: number;
+
+  beforeEach(async () => {
+    await resetService();
+    // Strictly increasing clock so every write gets a distinct timestamp and file name.
+    now = 1_700_000_000_000;
+    nowSpy = jest.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  });
+
+  afterEach(() => {
+    nowSpy.mockRestore();
+    warnSpy.mockRestore();
+  });
+
+  /** Generate one thumbnail for `name` from a successful response and return its URI. */
+  const generate = async (name: string, data = "QUJD"): Promise<string> => {
+    fetchMock.mockResolvedValueOnce(okResponse(imageBody("image/png", data)));
+    const uri = await generateFoodImage(name, "thumbnail");
+    expect(uri).not.toBeNull();
+    return uri!;
+  };
+
+  test("creates the cache directory once, under Paths.cache", async () => {
+    await generate("Apple");
+    await generate("Banana");
+
+    expect(fs.spies.create).toHaveBeenCalledTimes(1);
+    expect(fs.spies.create).toHaveBeenCalledWith(CACHE_DIR, expect.objectContaining({ idempotent: true }));
+    expect(fs.dirs.has(CACHE_DIR)).toBe(true);
+  });
+
+  test("a write stores a file:// URI under the cache dir and persists it in the index", async () => {
+    const uri = await generate("Apple");
+
+    expect(uri.startsWith(CACHE_DIR)).toBe(true);
+    expect(fs.files.has(uri)).toBe(true);
+    expect(await persistedIndex()).toEqual({
+      apple_thumbnail: { imagePath: uri, timestamp: expect.any(Number) },
+    });
+    expect(await getCachedImage("Apple")).toBe(uri);
+  });
+
+  test("enforceImageCacheLimits evicts the oldest entry past the file limit and drops it from the index", async () => {
+    const apple = await generate("Apple");
+    const banana = await generate("Banana");
+    const cherry = await generate("Cherry");
+    expect(Object.keys(await persistedIndex())).toHaveLength(3);
+
+    imageCacheLimits.maxFiles = 2;
+    const evicted = await enforceImageCacheLimits();
+
+    expect(evicted).toEqual(["apple_thumbnail"]);
+    expect(fs.files.has(apple)).toBe(false);
+    expect(fs.files.has(banana)).toBe(true);
+    expect(fs.files.has(cherry)).toBe(true);
+    expect(Object.keys(await persistedIndex())).toEqual(["banana_thumbnail", "cherry_thumbnail"]);
+    expect(await getCachedImage("Apple")).toBeNull();
+    expect(await getCachedImage("Banana")).toBe(banana);
+  });
+
+  test("a write trims the cache but never evicts the picture it just wrote", async () => {
+    imageCacheLimits.maxFiles = 1;
+    const apple = await generate("Apple");
+    const banana = await generate("Banana");
+
+    expect(fs.files.has(apple)).toBe(false);
+    expect(fs.files.has(banana)).toBe(true);
+    expect(Object.keys(await persistedIndex())).toEqual(["banana_thumbnail"]);
+
+    // Even a zero limit keeps the file written in the current call.
+    imageCacheLimits.maxFiles = 0;
+    const cherry = await generate("Cherry");
+
+    expect(fs.files.has(banana)).toBe(false);
+    expect(fs.files.has(cherry)).toBe(true);
+    expect(await getCachedImage("Cherry")).toBe(cherry);
+  });
+
+  test("the byte limit evicts oldest first too", async () => {
+    imageCacheLimits.maxBytes = 10;
+    const apple = await generate("Apple", "AAAAAAAA"); // 8 bytes in the fake
+    const banana = await generate("Banana", "BBBB"); // 12 total > 10
+
+    expect(fs.files.has(apple)).toBe(false);
+    expect(fs.files.has(banana)).toBe(true);
+    expect(await getImageCacheSize()).toBe(4);
+  });
+
+  test("files on disk the index does not know about are evicted before indexed ones", async () => {
+    fs.dirs.add(CACHE_DIR);
+    fs.files.set(`${CACHE_DIR}orphan_123.png`, { content: "QUJD", size: 4, mtime: 0 });
+    imageCacheLimits.maxFiles = 1;
+
+    const apple = await generate("Apple");
+
+    expect(fs.files.has(`${CACHE_DIR}orphan_123.png`)).toBe(false);
+    expect(fs.files.has(apple)).toBe(true);
+    expect(Object.keys(await persistedIndex())).toEqual(["apple_thumbnail"]);
+  });
+
+  test("getImageCacheSize sums the size of every file in the cache dir", async () => {
+    expect(await getImageCacheSize()).toBe(0);
+
+    fs.dirs.add(CACHE_DIR);
+    fs.files.set(`${CACHE_DIR}a.png`, { content: "", size: 600_000, mtime: 1 });
+    fs.files.set(`${CACHE_DIR}b.jpg`, { content: "", size: 400_000, mtime: 2 });
+
+    expect(await getImageCacheSize()).toBe(1_000_000);
+  });
+
+  test("clearImageCache removes the directory, the files and the index", async () => {
+    const apple = await generate("Apple");
+
+    await clearImageCache();
+
+    expect(fs.dirs.has(CACHE_DIR)).toBe(false);
+    expect(fs.files.has(apple)).toBe(false);
+    expect(await AsyncStorage.getItem(INDEX_KEY)).toBeNull();
+    expect(await getCachedImage("Apple")).toBeNull();
   });
 });
