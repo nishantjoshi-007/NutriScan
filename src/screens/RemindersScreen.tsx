@@ -3,7 +3,7 @@ import { View, Alert, RefreshControl, Switch, Linking, ScrollView } from "react-
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import type { ScreenProps } from "../types/navigation";
 import { Reminder, GroupedReminders, getCategoryConfig, ReminderCategory, RepeatType } from "../types/reminder";
 import reminderService from "../services/reminderService";

@@ -3,7 +3,7 @@ import { View, ScrollView, Pressable, Alert, RefreshControl, Platform } from "re
 import { useTranslation } from "react-i18next";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import DateTimePicker, { DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { FoodLogEntry, DailyFoodLog } from "../types/foodLog";
 import type { ScreenProps } from "../types/navigation";

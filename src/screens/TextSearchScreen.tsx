@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
-import type { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";

@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleProp, View, ViewStyle } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import { toneColors } from "../theme/tones";

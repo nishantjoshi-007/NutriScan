@@ -62,11 +62,12 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   No SDK, no axios.
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
-- Native modules in use: expo-camera, expo-image-picker, expo-file-system (**legacy entry point**
-  `expo-file-system/legacy`; the new `File`/`Directory` API is a planned migration),
-  expo-notifications, expo-splash-screen (config plugin, not the old `splash` key),
-  @react-native-community/datetimepicker, @expo/vector-icons (explicit dependency; Expo plans to
-  replace it with `@react-native-vector-icons/*`).
+- Native modules in use: expo-camera, expo-image-picker, expo-file-system (object API:
+  `File` / `Directory` / `Paths`; never the legacy entry point), expo-notifications,
+  expo-splash-screen (config plugin, not the old `splash` key), @react-native-community/datetimepicker,
+  `@react-native-vector-icons/ionicons` + `/material-design-icons` with **static** fonts (import
+  from `.../static`, config plugins in app.json; icon fonts ship in the native build, so adding an
+  icon set means a new build).
 - **Expo Go for SDK 57 is not on the app stores.** Run the app with a development build
   (`npx eas-cli build --profile development`) or install Expo Go for SDK 57 from Expo CLI on
   Android. Android edge-to-edge is mandatory; all screens use `useSafeAreaInsets()`.

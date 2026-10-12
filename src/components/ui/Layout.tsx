@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";

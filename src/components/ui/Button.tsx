@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Pressable, PressableProps, StyleProp, View, ViewStyle } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";
 import AppText from "./AppText";

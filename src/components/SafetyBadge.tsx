@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, Text, View, ViewStyle } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import { LEVEL_PRESENTATION, LevelStatus, SAFETY_PRESENTATION, SafetyStatus } from "../utils/safety";
 import { useAppTheme } from "../theme/ThemeProvider";

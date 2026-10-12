@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { View, Modal, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import { toneColors } from "../theme/tones";

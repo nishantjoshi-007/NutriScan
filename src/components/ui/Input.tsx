@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleProp, TextInput, TextInputProps, View, ViewStyle } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
 

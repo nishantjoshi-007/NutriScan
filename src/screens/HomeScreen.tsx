@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Image, type ImageStyle, RefreshControl, ScrollView, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import type { SearchHistoryItem } from "../types/searchHistory";
 import type { RootStackParamList, ScreenProps } from "../types/navigation";
 import type { NutritionData } from "../types/nutrition";
