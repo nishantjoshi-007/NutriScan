@@ -1,0 +1,83 @@
+import React from "react";
+import { act, fireEvent, render } from "@testing-library/react-native";
+import i18n from "../../i18n/i18n";
+import AddFoodModal from "../AddFoodModal";
+
+jest.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+const noop = () => {};
+
+describe("<AddFoodModal />", () => {
+  const changeLanguage = (lng: string) =>
+    act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+
+  afterEach(() => changeLanguage("en"));
+
+  test("unit labels come from i18n, not hardcoded English", async () => {
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
+
+    expect(screen.getByText(i18n.t("addFoodModal.units.grams"))).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("add-food-unit"));
+    expect(screen.getByText(i18n.t("addFoodModal.units.pieces"))).toBeTruthy();
+    expect(screen.getByText(i18n.t("weight.quick.medium"))).toBeTruthy();
+
+    await changeLanguage("gu");
+    await screen.rerender(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
+    expect(screen.getAllByText("ગ્રામ (g)").length).toBeGreaterThan(0);
+    expect(screen.getByText("ટુકડા")).toBeTruthy();
+    expect(screen.queryByText("Grams (g)")).toBeNull();
+    expect(screen.queryByText("Pieces")).toBeNull();
+  });
+
+  test("rejects an invalid gram weight with the shared error text and does not submit", async () => {
+    const onSubmit = jest.fn();
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={onSubmit} />);
+
+    await fireEvent.changeText(screen.getByTestId("add-food-description"), "Boiled rice");
+    await fireEvent.changeText(screen.getByTestId("add-food-amount"), ".");
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+
+    expect(screen.getByText("Enter a weight in grams.")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByTestId("add-food-amount"), "0");
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+    expect(screen.getByText("Weight must be at least 1 g.")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("submits grams for a valid weight and passes other units through unconverted", async () => {
+    const onSubmit = jest.fn();
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={onSubmit} />);
+
+    await fireEvent.changeText(screen.getByTestId("add-food-description"), "Boiled rice");
+    await fireEvent.press(screen.getByText(i18n.t("weight.quick.large")));
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+    expect(onSubmit).toHaveBeenLastCalledWith("Boiled rice", 150, "g");
+
+    await fireEvent.press(screen.getByTestId("add-food-unit"));
+    await fireEvent.press(screen.getByText(i18n.t("addFoodModal.units.cups")));
+    await fireEvent.changeText(screen.getByTestId("add-food-amount"), "2");
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+    expect(onSubmit).toHaveBeenLastCalledWith("Boiled rice", 2, "cup");
+  });
+
+  test("reopening after close shows an empty form", async () => {
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
+
+    await fireEvent.changeText(screen.getByTestId("add-food-description"), "Dal");
+    await fireEvent.changeText(screen.getByTestId("add-food-amount"), "250");
+    expect(screen.getByTestId("add-food-description").props.value).toBe("Dal");
+
+    await screen.rerender(<AddFoodModal visible={false} onClose={noop} onSubmit={noop} />);
+    expect(screen.queryByTestId("add-food-description")).toBeNull();
+
+    await screen.rerender(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
+    expect(screen.getByTestId("add-food-description").props.value).toBe("");
+    expect(screen.getByTestId("add-food-amount").props.value).toBe("100");
+  });
+});

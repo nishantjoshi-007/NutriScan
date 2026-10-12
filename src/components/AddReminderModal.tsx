@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   View,
   StyleSheet,
@@ -31,56 +31,54 @@ interface AddReminderModalProps {
     dateTime: string;
     repeat: RepeatType;
     notes?: string;
-  }) => void;
+  }) => void | Promise<void>;
   editingReminder?: Reminder | null;
   isFirstReminder?: boolean;
 }
 
-const AddReminderModal: React.FC<AddReminderModalProps> = ({
-  visible,
-  onClose,
-  onSave,
-  editingReminder,
-  isFirstReminder = false,
-}) => {
+/** Default for a new reminder: the next full hour. */
+const defaultDateTime = (): Date => {
+  const d = new Date();
+  d.setHours(d.getHours() + 1, 0, 0, 0);
+  return d;
+};
+
+/** Weekday name for the hint, derived from the chosen date (twice_weekly = that day + 3 days later). */
+const weekdayName = (d: Date, offsetDays: number): string => {
+  const day = new Date(d);
+  day.setDate(day.getDate() + offsetDays);
+  return day.toLocaleDateString([], { weekday: "long" });
+};
+
+/**
+ * The form is mounted only while the modal is visible and keyed by the reminder being edited, so its
+ * initial state is derived once per open instead of being reset from an effect.
+ */
+const AddReminderModal: React.FC<AddReminderModalProps> = ({ visible, onClose, ...formProps }) => {
+  return (
+    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
+      {visible && <ReminderForm key={formProps.editingReminder?.id ?? "new"} onClose={onClose} {...formProps} />}
+    </Modal>
+  );
+};
+
+type ReminderFormProps = Omit<AddReminderModalProps, "visible">;
+
+const ReminderForm: React.FC<ReminderFormProps> = ({ onClose, onSave, editingReminder, isFirstReminder = false }) => {
   const { t } = useTranslation();
 
-  // Form state
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<ReminderCategory>("medicine");
-  const [date, setDate] = useState(new Date());
-  const [repeat, setRepeat] = useState<RepeatType>("none");
-  const [notes, setNotes] = useState("");
+  // Form state, initialised from the reminder being edited (or defaults) when the form mounts
+  const [title, setTitle] = useState(() => editingReminder?.title ?? "");
+  const [category, setCategory] = useState<ReminderCategory>(() => editingReminder?.category ?? "medicine");
+  const [date, setDate] = useState(() => (editingReminder ? new Date(editingReminder.dateTime) : defaultDateTime()));
+  const [repeat, setRepeat] = useState<RepeatType>(() => editingReminder?.repeat ?? "none");
+  const [notes, setNotes] = useState(() => editingReminder?.notes ?? "");
+  const [saving, setSaving] = useState(false);
 
   // Picker visibility
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [pickerMode, setPickerMode] = useState<"date" | "time">("date");
-
-  // Reset form when modal opens/closes or editing reminder changes
-  useEffect(() => {
-    if (visible) {
-      if (editingReminder) {
-        setTitle(editingReminder.title);
-        setCategory(editingReminder.category);
-        setDate(new Date(editingReminder.dateTime));
-        setRepeat(editingReminder.repeat);
-        setNotes(editingReminder.notes || "");
-      } else {
-        // Default to 1 hour from now for new reminders
-        const defaultDate = new Date();
-        defaultDate.setHours(defaultDate.getHours() + 1);
-        defaultDate.setMinutes(0);
-        defaultDate.setSeconds(0);
-
-        setTitle("");
-        setCategory("medicine");
-        setDate(defaultDate);
-        setRepeat("none");
-        setNotes("");
-      }
-    }
-  }, [visible, editingReminder]);
 
   const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
     if (Platform.OS === "android") {
@@ -122,16 +120,23 @@ const AddReminderModal: React.FC<AddReminderModalProps> = ({
     setShowTimePicker(true);
   };
 
-  const handleSave = () => {
-    if (!title.trim()) return;
+  const canSave = title.trim().length > 0 && !saving;
 
-    onSave({
-      title: title.trim(),
-      category,
-      dateTime: date.toISOString(),
-      repeat,
-      notes: notes.trim() || undefined,
-    });
+  const handleSave = async () => {
+    if (!canSave) return;
+
+    setSaving(true);
+    try {
+      await onSave({
+        title: title.trim(),
+        category,
+        dateTime: date.toISOString(),
+        repeat,
+        notes: notes.trim() || undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const formatDate = (d: Date) => {
@@ -153,172 +158,175 @@ const AddReminderModal: React.FC<AddReminderModalProps> = ({
   const selectedCategoryConfig = getCategoryConfig(category);
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-        <View style={styles.contentWrapper}>
-          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.keyboardView}>
-            {/* Header */}
-            <View style={styles.header}>
-              <TouchableOpacity onPress={onClose} style={styles.headerButton}>
-                <Text style={styles.cancelText}>{t("common.close")}</Text>
-              </TouchableOpacity>
-              <Text style={styles.headerTitle}>
-                {editingReminder ? t("reminders.editReminder") : t("reminders.addReminder")}
-              </Text>
-              <TouchableOpacity
-                onPress={handleSave}
-                style={[styles.headerButton, !title.trim() && styles.disabledButton]}
-                disabled={!title.trim()}
-              >
-                <Text style={[styles.saveText, !title.trim() && styles.disabledText]}>{t("common.save")}</Text>
-              </TouchableOpacity>
+    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
+      <View style={styles.contentWrapper}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.keyboardView}>
+          {/* Header */}
+          <View style={styles.header}>
+            <TouchableOpacity onPress={onClose} style={styles.headerButton}>
+              <Text style={styles.cancelText}>{t("common.close")}</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>
+              {editingReminder ? t("reminders.editReminder") : t("reminders.addReminder")}
+            </Text>
+            <TouchableOpacity
+              onPress={handleSave}
+              style={[styles.headerButton, !canSave && styles.disabledButton]}
+              disabled={!canSave}
+            >
+              <Text style={[styles.saveText, !canSave && styles.disabledText]}>{t("common.save")}</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+            {/* Title Input */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t("reminders.title")}</Text>
+              <TextInput
+                style={styles.titleInput}
+                placeholder={t("reminders.titlePlaceholder")}
+                placeholderTextColor="#8F9BB3"
+                value={title}
+                onChangeText={setTitle}
+                maxLength={100}
+              />
             </View>
 
-            <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-              {/* Title Input */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>{t("reminders.title")}</Text>
-                <TextInput
-                  style={styles.titleInput}
-                  placeholder={t("reminders.titlePlaceholder")}
-                  placeholderTextColor="#8F9BB3"
-                  value={title}
-                  onChangeText={setTitle}
-                  maxLength={100}
-                />
-              </View>
-
-              {/* Category Selector */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>{t("reminders.category")}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll}>
-                  {REMINDER_CATEGORIES.map((cat) => (
-                    <TouchableOpacity
-                      key={cat.id}
-                      style={[
-                        styles.categoryChip,
-                        category === cat.id && { backgroundColor: cat.color + "20", borderColor: cat.color },
-                      ]}
-                      onPress={() => setCategory(cat.id)}
+            {/* Category Selector */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t("reminders.category")}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll}>
+                {REMINDER_CATEGORIES.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[
+                      styles.categoryChip,
+                      category === cat.id && { backgroundColor: cat.color + "20", borderColor: cat.color },
+                    ]}
+                    onPress={() => setCategory(cat.id)}
+                  >
+                    <Text style={styles.categoryIcon}>{cat.icon}</Text>
+                    <Text
+                      style={[styles.categoryLabel, category === cat.id && { color: cat.color, fontWeight: "600" }]}
                     >
-                      <Text style={styles.categoryIcon}>{cat.icon}</Text>
-                      <Text
-                        style={[styles.categoryLabel, category === cat.id && { color: cat.color, fontWeight: "600" }]}
-                      >
-                        {t(cat.labelKey)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-
-              {/* Date & Time Pickers */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>{t("reminders.dateTime")}</Text>
-                <View style={styles.dateTimeRow}>
-                  <TouchableOpacity style={styles.dateTimeButton} onPress={openDatePicker}>
-                    <Text style={styles.dateTimeIcon}>📅</Text>
-                    <Text style={styles.dateTimeText}>{formatDate(date)}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.dateTimeButton} onPress={openTimePicker}>
-                    <Text style={styles.dateTimeIcon}>🕐</Text>
-                    <Text style={styles.dateTimeText}>{formatTime(date)}</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* iOS inline pickers */}
-                {Platform.OS === "ios" && (showDatePicker || showTimePicker) && (
-                  <View style={styles.iosPickerContainer}>
-                    <DateTimePicker
-                      value={date}
-                      mode={pickerMode}
-                      display="spinner"
-                      onChange={handleDateChange}
-                      minimumDate={new Date()}
-                    />
-                    <TouchableOpacity
-                      style={styles.pickerDoneButton}
-                      onPress={() => {
-                        setShowDatePicker(false);
-                        setShowTimePicker(false);
-                      }}
-                    >
-                      <Text style={styles.pickerDoneText}>{t("common.ok")}</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
-
-              {/* Repeat Selector */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>{t("reminders.repeatLabel")}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.repeatScroll}>
-                  {REPEAT_OPTIONS.map((opt) => (
-                    <TouchableOpacity
-                      key={opt.id}
-                      style={[styles.repeatPill, repeat === opt.id && styles.repeatPillSelected]}
-                      onPress={() => setRepeat(opt.id)}
-                    >
-                      <Text style={[styles.repeatPillText, repeat === opt.id && styles.repeatPillTextSelected]}>
-                        {t(opt.labelKey)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-
-              {/* Notes Input */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>{t("reminders.notes")}</Text>
-                <TextInput
-                  style={styles.notesInput}
-                  placeholder={t("reminders.notesPlaceholder")}
-                  placeholderTextColor="#8F9BB3"
-                  value={notes}
-                  onChangeText={setNotes}
-                  multiline
-                  numberOfLines={3}
-                  maxLength={500}
-                />
-              </View>
-
-              {/* Preview - only shown for first reminder */}
-              {isFirstReminder && !editingReminder && (
-                <View style={styles.previewSection}>
-                  <Text style={styles.previewTitle}>{t("reminders.preview")}</Text>
-                  <View style={[styles.previewCard, { borderLeftColor: selectedCategoryConfig.color }]}>
-                    <View style={styles.previewHeader}>
-                      <Text style={styles.previewIcon}>{selectedCategoryConfig.icon}</Text>
-                      <Text style={styles.previewReminderTitle}>{title || t("reminders.titlePlaceholder")}</Text>
-                    </View>
-                    <Text style={styles.previewDateTime}>
-                      {formatDate(date)} • {formatTime(date)}
-                      {repeat !== "none" ? ` • ${t(`reminders.repeat.${repeat}`)}` : ""}
+                      {t(cat.labelKey)}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Date & Time Pickers */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t("reminders.dateTime")}</Text>
+              <View style={styles.dateTimeRow}>
+                <TouchableOpacity style={styles.dateTimeButton} onPress={openDatePicker}>
+                  <Text style={styles.dateTimeIcon}>📅</Text>
+                  <Text style={styles.dateTimeText}>{formatDate(date)}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.dateTimeButton} onPress={openTimePicker}>
+                  <Text style={styles.dateTimeIcon}>🕐</Text>
+                  <Text style={styles.dateTimeText}>{formatTime(date)}</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* iOS inline pickers */}
+              {Platform.OS === "ios" && (showDatePicker || showTimePicker) && (
+                <View style={styles.iosPickerContainer}>
+                  <DateTimePicker
+                    value={date}
+                    mode={pickerMode}
+                    display="spinner"
+                    onChange={handleDateChange}
+                    minimumDate={new Date()}
+                  />
+                  <TouchableOpacity
+                    style={styles.pickerDoneButton}
+                    onPress={() => {
+                      setShowDatePicker(false);
+                      setShowTimePicker(false);
+                    }}
+                  >
+                    <Text style={styles.pickerDoneText}>{t("common.ok")}</Text>
+                  </TouchableOpacity>
                 </View>
               )}
+            </View>
 
-              <View style={styles.bottomPadding} />
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </View>
+            {/* Repeat Selector */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t("reminders.repeatLabel")}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.repeatScroll}>
+                {REPEAT_OPTIONS.map((opt) => (
+                  <TouchableOpacity
+                    key={opt.id}
+                    style={[styles.repeatPill, repeat === opt.id && styles.repeatPillSelected]}
+                    onPress={() => setRepeat(opt.id)}
+                  >
+                    <Text style={[styles.repeatPillText, repeat === opt.id && styles.repeatPillTextSelected]}>
+                      {t(opt.labelKey)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              {repeat === "twice_weekly" && (
+                <Text style={styles.repeatHint}>
+                  {t("reminders.twiceWeeklyHint", { day1: weekdayName(date, 0), day2: weekdayName(date, 3) })}
+                </Text>
+              )}
+            </View>
 
-        {/* Android Date/Time Pickers */}
-        {Platform.OS === "android" && showDatePicker && (
-          <DateTimePicker
-            value={date}
-            mode="date"
-            display="default"
-            onChange={handleDateChange}
-            minimumDate={new Date()}
-          />
-        )}
-        {Platform.OS === "android" && showTimePicker && (
-          <DateTimePicker value={date} mode="time" display="default" onChange={handleDateChange} />
-        )}
-      </SafeAreaView>
-    </Modal>
+            {/* Notes Input */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t("reminders.notes")}</Text>
+              <TextInput
+                style={styles.notesInput}
+                placeholder={t("reminders.notesPlaceholder")}
+                placeholderTextColor="#8F9BB3"
+                value={notes}
+                onChangeText={setNotes}
+                multiline
+                numberOfLines={3}
+                maxLength={500}
+              />
+            </View>
+
+            {/* Preview - only shown for first reminder */}
+            {isFirstReminder && !editingReminder && (
+              <View style={styles.previewSection}>
+                <Text style={styles.previewTitle}>{t("reminders.preview")}</Text>
+                <View style={[styles.previewCard, { borderLeftColor: selectedCategoryConfig.color }]}>
+                  <View style={styles.previewHeader}>
+                    <Text style={styles.previewIcon}>{selectedCategoryConfig.icon}</Text>
+                    <Text style={styles.previewReminderTitle}>{title || t("reminders.titlePlaceholder")}</Text>
+                  </View>
+                  <Text style={styles.previewDateTime}>
+                    {formatDate(date)} • {formatTime(date)}
+                    {repeat !== "none" ? ` • ${t(`reminders.repeat.${repeat}`)}` : ""}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.bottomPadding} />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+
+      {/* Android Date/Time Pickers */}
+      {Platform.OS === "android" && showDatePicker && (
+        <DateTimePicker
+          value={date}
+          mode="date"
+          display="default"
+          onChange={handleDateChange}
+          minimumDate={new Date()}
+        />
+      )}
+      {Platform.OS === "android" && showTimePicker && (
+        <DateTimePicker value={date} mode="time" display="default" onChange={handleDateChange} />
+      )}
+    </SafeAreaView>
   );
 };
 
@@ -482,6 +490,12 @@ const styles = StyleSheet.create({
   repeatPillTextSelected: {
     color: "#2E7D32",
     fontWeight: "600",
+  },
+  repeatHint: {
+    fontSize: 13,
+    color: "#666",
+    marginTop: 10,
+    marginHorizontal: 4,
   },
   notesInput: {
     backgroundColor: "#FFFFFF",

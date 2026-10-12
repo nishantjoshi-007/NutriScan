@@ -32,11 +32,12 @@ npx expo-doctor                 # dependency / config diagnostics
 npx eas-cli build --profile development   # dev client build (eas.json profiles: development, preview, production)
 ```
 
-Run `npm run check` before declaring any task done. Lint currently has ~45 warnings (unused
-vars, exhaustive-deps, import/no-named-as-default, and the React Compiler hook rules
-`react-hooks/immutability|set-state-in-effect|refs` downgraded to warn in `eslint.config.js`)
-that Phases 5–6 remove; do not add new ones. Restore those three rules to error and enable
-the React Compiler once Phase 5 lands. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
+Run `npm run check` before declaring any task done. Lint has ~19 warnings left (all
+`import/no-named-as-default*` plus a few unused vars, Phase 6); do not add new ones. The React
+Compiler is **on** (`experiments.reactCompiler` in app.json, Babel is automatic on SDK 57) and the
+`react-hooks/immutability|set-state-in-effect|refs` rules are errors: do not call setState
+synchronously inside an effect body (fetch inside the effect with a `cancelled` flag and set state
+after the await), do not read refs during render, declare functions before the effects that use them. Tests live in `__tests__/` folders next to the code as `*-test.ts(x)`.
 Screen tests use @testing-library/react-native 14: `render` **and** `fireEvent` are async
 (`await render(...)`, `await fireEvent.press(...)`); `jest.mock` factories cannot reference
 imported bindings (use `require` inside) and out-of-scope fns must be named `mock*`.
@@ -90,25 +91,26 @@ src/
     searchHistoryService.ts #   AsyncStorage, last 50 analyses
     foodLogService.ts       #   AsyncStorage, daily entries + totals
     reminderService.ts      #   AsyncStorage + expo-notifications scheduling
-    volumeEstimationService.ts # thin wrapper over geminiService.estimateWeightFromImage
+    storage.ts              #   versioned AsyncStorage envelope + migrations (D-029)
+  utils/                    # date (local day keys), weight, foodName, safety, logger
   types/                    # nutrition.ts is the core shape; navigation.ts the param list
   i18n/                     # i18n.ts + locales/
   theme/greenTheme.ts       # UI Kitten theme overrides
   config/index.ts           # API URLs, model names, limits, a colour set (one of several)
-  constants/images.ts       # legacy, returns null everywhere
+  constants/ckdLimits.ts    # CKD_DAILY_LIMITS, percentOfLimit
 assets/                     # icon, adaptive-icon, splash
 ```
 
-**Data flow.** Camera → WeightInput (Gemini weight estimate or manual) → Results.
+**Data flow.** Camera → WeightInput (Gemini weight estimate, once per visit, or manual) → Results.
 TextSearch → Results. Results calls `analyzeFood` / `analyzeFoodFromText`, saves to
 search history, optionally adds to the food log. RecipeSearch → RecipeDetails → Results
 (per-serving nutrition). Every analysis prompt is prefixed with today's food-log totals so
 Gemini can suggest a portion within the remaining daily K / P / Na allowance.
 
-**AsyncStorage keys** (treat as a schema; changing shape needs a migration):
-`@NutriScan:SearchHistory`, `@NutriScan:FoodLog`, `@nutriscan_reminders`,
-`@NutriScan:GeneratedImageCache`, `user-language`. Search history already carries a
-legacy-format migration branch in `getSearchHistory`.
+**AsyncStorage keys**: `@NutriScan:SearchHistory`, `@NutriScan:FoodLog`, `@nutriscan_reminders`
+are versioned envelopes `{ schemaVersion, items }` via `src/services/storage.ts`; a shape change is
+a new migration in the store definition, never an ad-hoc branch. `@NutriScan:GeneratedImageCache`
+(image index) and `user-language` are plain values.
 
 ## Environment
 
@@ -140,8 +142,9 @@ screens and Phase 4 adds the validation layer.
 - Units are pinned in `src/services/ai/schemas.ts` descriptions and `src/types/nutrition.ts`:
   kcal; macros g; minerals mg (selenium mcg); vitamins A and D in IU, K/B12/folate mcg, the rest mg.
   UI labels must match. Never mix.
-- Dates for the food log are the **device's local day**, never `toISOString()` (UTC).
-  Use the shared local-date helper once it exists; do not add new `toISOString().split`.
+- Dates for the food log are the **device's local day** via `src/utils/date.ts`
+  (`toLocalDateString`, `addDays`, …), never `toISOString()` (UTC). The family is in New York; the
+  code is timezone-agnostic by design (D-030).
 - Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
   a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
 - Daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`, `percentOfLimit`);

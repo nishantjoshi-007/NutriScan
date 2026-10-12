@@ -57,3 +57,22 @@ describe("<RecipeSearchScreen /> nutrient levels", () => {
     expect(screen.queryByText("nonsense")).toBeNull();
   });
 });
+
+describe("<RecipeSearchScreen /> favourites", () => {
+  test("favouriting a recipe then searching again clears the favourite", async () => {
+    mockSearchRenalFriendlyRecipes.mockClear();
+    mockSearchRenalFriendlyRecipes.mockResolvedValue([recipe]);
+    const screen = await render(<RecipeSearchScreen />);
+    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
+    await fireEvent.press(screen.getByText("Search Recipes"));
+    await screen.findByText("Cabbage sabzi");
+
+    await fireEvent.press(screen.getByTestId("favorite-0"));
+    expect(screen.getByTestId("favorite-0").props.accessibilityState).toEqual({ selected: true });
+
+    await fireEvent.press(screen.getByText("Search Recipes"));
+    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledTimes(2));
+    await screen.findByText("Cabbage sabzi");
+    expect(screen.getByTestId("favorite-0").props.accessibilityState).toEqual({ selected: false });
+  });
+});

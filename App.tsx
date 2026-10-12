@@ -1,5 +1,7 @@
 import "react-native-gesture-handler";
-import React from "react";
+import React, { useEffect } from "react";
+import { AppState } from "react-native";
+import * as Notifications from "expo-notifications";
 import { NavigationContainer } from "@react-navigation/native";
 import { createStackNavigator } from "@react-navigation/stack";
 import { StatusBar } from "expo-status-bar";
@@ -7,6 +9,7 @@ import * as eva from "@ui-kitten/eva";
 import { ApplicationProvider } from "@ui-kitten/components";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { greenTheme } from "./src/theme/greenTheme";
+import reminderService from "./src/services/reminderService";
 
 // Initialize i18n
 import "./src/i18n/i18n";
@@ -28,6 +31,22 @@ import { RootStackParamList } from "./src/types/navigation";
 const Stack = createStackNavigator<RootStackParamList>();
 
 export default function App() {
+  // Repeats without a native trigger are one-shots; re-arm them at start, on foreground and when one fires.
+  useEffect(() => {
+    const rearm = () => {
+      void reminderService.rescheduleRepeatingReminders();
+    };
+    rearm();
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "active") rearm();
+    });
+    const received = Notifications.addNotificationReceivedListener(rearm);
+    return () => {
+      appState.remove();
+      received.remove();
+    };
+  }, []);
+
   return (
     <SafeAreaProvider>
       <ApplicationProvider {...eva} theme={greenTheme}>

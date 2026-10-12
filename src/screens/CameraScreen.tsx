@@ -32,29 +32,29 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const cameraRef = useRef<CameraView>(null);
 
-  // Scanning animation
-  const scanLineAnim = useRef(new Animated.Value(0)).current;
+  // Scanning animation. Held in state (not read from a ref during render) so the React Compiler
+  // can treat it as a stable value; the loop is stopped on unmount.
+  const [scanLineAnim] = useState(() => new Animated.Value(0));
+  const [scanLineTranslate] = useState(() =>
+    scanLineAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, FRAME_SIZE - 4],
+    })
+  );
 
   useEffect(() => {
-    // Loop the scanning animation
-    const startScanAnimation = () => {
-      scanLineAnim.setValue(0);
-      Animated.loop(
-        Animated.timing(scanLineAnim, {
-          toValue: 1,
-          duration: 2500,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        })
-      ).start();
-    };
-    startScanAnimation();
-  }, []);
-
-  const scanLineTranslate = scanLineAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, FRAME_SIZE - 4],
-  });
+    scanLineAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(scanLineAnim, {
+        toValue: 1,
+        duration: 2500,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [scanLineAnim]);
 
   if (!permission) {
     return (
@@ -87,10 +87,8 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const takePicture = async () => {
     if (cameraRef.current) {
       try {
-        const photo = await cameraRef.current.takePictureAsync({
-          quality: 0.8,
-          base64: true,
-        });
+        // No base64: Results re-reads the file from disk, so keep the payload off the JS heap.
+        const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
 
         if (photo) {
           setCapturedImage(photo.uri);

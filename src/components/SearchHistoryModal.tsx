@@ -26,25 +26,30 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
   const [allHistoryItems, setAllHistoryItems] = useState<SearchHistoryItem[]>([]);
   const [filteredHistoryItems, setFilteredHistoryItems] = useState<SearchHistoryItem[]>([]);
 
+  // Reload every time the sheet opens. State is only set once the promise settles (never
+  // synchronously inside the effect), and a result that lands after the sheet closed is dropped.
   useEffect(() => {
-    if (visible) {
-      loadHistory();
-    }
-  }, [visible]);
-
-  const loadHistory = async () => {
-    try {
-      const history = await searchHistoryService.getSearchHistory();
-      setAllHistoryItems(history);
-      setFilteredHistoryItems(history.slice(0, initialItems));
-      setSearchQuery("");
-    } catch (error) {
-      logger.error("Failed to load history:", error);
-      Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [
-        { text: t("common.ok") },
-      ]);
-    }
-  };
+    if (!visible) return;
+    let cancelled = false;
+    searchHistoryService
+      .getSearchHistory()
+      .then((history) => {
+        if (cancelled) return;
+        setAllHistoryItems(history);
+        setFilteredHistoryItems(history.slice(0, initialItems));
+        setSearchQuery("");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        logger.error("Failed to load history:", error);
+        Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [
+          { text: t("common.ok") },
+        ]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, initialItems, t]);
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
@@ -110,7 +115,12 @@ const SearchHistoryModal: React.FC<SearchHistoryModalProps> = ({
                 <Text style={styles.noResultsText}>{t("recipeSearch.noRecipesFound")}</Text>
                 <Text style={styles.noResultsSubtext}>{t("recipeSearch.tryDifferentKeywords")}</Text>
               </View>
-            ) : null
+            ) : (
+              <View style={styles.noResults}>
+                <Text style={styles.noResultsText}>{t("home.noScansYet")}</Text>
+                <Text style={styles.noResultsSubtext}>{t("home.noScansSubtitle")}</Text>
+              </View>
+            )
           }
           contentContainerStyle={styles.historyList}
         />

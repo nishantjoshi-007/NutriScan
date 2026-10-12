@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -16,7 +16,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import GeminiService from "../services/geminiService";
+import gemini from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
 import { RecipeSearchResult } from "../types/nutrition";
 import { RecipeSearchScreenNavigationProp } from "../types/navigation";
@@ -33,9 +33,12 @@ export default function RecipeSearchScreen() {
   const [recipes, setRecipes] = useState<RecipeSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
-  const [favorites, setFavorites] = useState<Set<number>>(new Set());
+  // Session-only favourites keyed by recipe name (indices shift between searches); cleared per search.
+  const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [recipeImages, setRecipeImages] = useState<Map<string, string>>(new Map());
   const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
+  // Monotonic id so a slower earlier response cannot overwrite a newer one.
+  const searchRequestIdRef = useRef(0);
 
   // Generate images for recipes when they change
   useEffect(() => {
@@ -95,20 +98,25 @@ export default function RecipeSearchScreen() {
       return;
     }
 
+    const requestId = ++searchRequestIdRef.current;
     setIsSearching(true);
+    setFavorites(new Set());
 
     try {
-      const results = await GeminiService.searchRenalFriendlyRecipes(searchTerm.trim());
+      const results = await gemini.searchRenalFriendlyRecipes(searchTerm.trim());
+      if (requestId !== searchRequestIdRef.current) return; // a newer search has started
       setRecipes(results);
     } catch (error) {
+      if (requestId !== searchRequestIdRef.current) return;
       logger.error("Error searching recipes:", error);
       Alert.alert(t("recipeSearch.searchFailed"), t(aiErrorMessageKey(error)));
     } finally {
-      setIsSearching(false);
+      if (requestId === searchRequestIdRef.current) setIsSearching(false);
     }
   };
 
   const handleFilterPress = (filter: string) => {
+    if (isSearching) return;
     if (selectedFilter === filter) {
       setSelectedFilter(null);
       setSearchQuery("");
@@ -119,13 +127,13 @@ export default function RecipeSearchScreen() {
     }
   };
 
-  const toggleFavorite = (index: number) => {
+  const toggleFavorite = (recipeName: string) => {
     setFavorites((prev) => {
       const newFavorites = new Set(prev);
-      if (newFavorites.has(index)) {
-        newFavorites.delete(index);
+      if (newFavorites.has(recipeName)) {
+        newFavorites.delete(recipeName);
       } else {
-        newFavorites.add(index);
+        newFavorites.add(recipeName);
       }
       return newFavorites;
     });
@@ -204,8 +212,13 @@ export default function RecipeSearchScreen() {
             {quickSearchSuggestions.map((filter, index) => (
               <TouchableOpacity
                 key={index}
-                style={[styles.filterChip, selectedFilter === filter && styles.filterChipActive]}
+                style={[
+                  styles.filterChip,
+                  selectedFilter === filter && styles.filterChipActive,
+                  isSearching && styles.filterChipDisabled,
+                ]}
                 onPress={() => handleFilterPress(filter)}
+                disabled={isSearching}
               >
                 <Text style={[styles.filterChipText, selectedFilter === filter && styles.filterChipTextActive]}>
                   {filter}
@@ -261,11 +274,17 @@ export default function RecipeSearchScreen() {
                         </View>
                       )}
                       {/* Favorite Button */}
-                      <TouchableOpacity style={styles.favoriteButton} onPress={() => toggleFavorite(index)}>
+                      <TouchableOpacity
+                        style={styles.favoriteButton}
+                        onPress={() => toggleFavorite(recipe.name)}
+                        testID={`favorite-${index}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: favorites.has(recipe.name) }}
+                      >
                         <Ionicons
-                          name={favorites.has(index) ? "heart" : "heart-outline"}
+                          name={favorites.has(recipe.name) ? "heart" : "heart-outline"}
                           size={22}
-                          color={favorites.has(index) ? "#EF4444" : "#FFFFFF"}
+                          color={favorites.has(recipe.name) ? "#EF4444" : "#FFFFFF"}
                         />
                       </TouchableOpacity>
                       {/* Cooking Time */}
@@ -448,6 +467,9 @@ const styles = StyleSheet.create({
   filterChipActive: {
     backgroundColor: "#4CAF50",
     borderColor: "#4CAF50",
+  },
+  filterChipDisabled: {
+    opacity: 0.5,
   },
   filterChipText: {
     fontSize: 14,

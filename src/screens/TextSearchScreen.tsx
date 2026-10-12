@@ -16,7 +16,11 @@ import { useNavigation } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { TextSearchScreenNavigationProp } from "../types/navigation";
+import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
 import { logger } from "../utils/logger";
+
+/** Used when the optional weight field is left empty (see `textSearch.weightSubtitle`). */
+const DEFAULT_WEIGHT_G = 100;
 
 const QUICK_SUGGESTIONS = [
   { name: "Apple", icon: "nutrition" },
@@ -36,13 +40,7 @@ export default function TextSearchScreen() {
   const [isProcessing, setIsProcessing] = useState(false);
 
   const handleWeightChange = (text: string) => {
-    // Only allow numbers and one decimal point
-    const numericText = text.replace(/[^0-9.]/g, "");
-    const decimalCount = (numericText.match(/\./g) || []).length;
-
-    if (decimalCount <= 1) {
-      setWeight(numericText);
-    }
+    setWeight(sanitizeNumericInput(text));
   };
 
   const handleQuickAdd = (suggestion: string) => {
@@ -60,11 +58,16 @@ export default function TextSearchScreen() {
       return;
     }
 
-    const weightValue = parseFloat(weight) || 100; // Default to 100g if no weight provided
-
-    if (weightValue <= 0 || weightValue > 5000) {
-      Alert.alert(t("textSearch.invalidWeight"), t("textSearch.weightRange"));
-      return;
+    // Weight is optional: empty means the default portion. Anything typed must validate;
+    // invalid input shows the error instead of silently becoming the default.
+    let weightValue = DEFAULT_WEIGHT_G;
+    if (weight.trim() !== "") {
+      const validation = validateWeightInput(weight);
+      if (!validation.ok) {
+        Alert.alert(t("textSearch.invalidWeight"), t(validation.errorKey));
+        return;
+      }
+      weightValue = validation.grams;
     }
 
     setIsProcessing(true);
@@ -170,6 +173,24 @@ export default function TextSearchScreen() {
                 maxLength={6}
               />
               <Text style={styles.gramsLabel}>{t("textSearch.grams")}</Text>
+            </View>
+            <Text style={styles.quickWeightLabel}>{t("textSearch.quickSelect")}</Text>
+            <View style={styles.quickWeightRow}>
+              {QUICK_WEIGHTS.map((option) => {
+                const selected = weight === String(option.grams);
+                return (
+                  <TouchableOpacity
+                    key={option.grams}
+                    style={[styles.quickWeightChip, selected && styles.quickWeightChipActive]}
+                    onPress={() => setWeight(String(option.grams))}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.quickWeightText, selected && styles.quickWeightTextActive]}>
+                      {t(option.labelKey)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </View>
 
@@ -313,6 +334,38 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: "#9CA3AF",
     fontWeight: "500",
+  },
+  quickWeightLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#374151",
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  quickWeightRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  quickWeightChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#D0E7D1",
+  },
+  quickWeightChipActive: {
+    backgroundColor: "#166534",
+    borderColor: "#166534",
+  },
+  quickWeightText: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: "#166534",
+  },
+  quickWeightTextActive: {
+    color: "#FFFFFF",
   },
   footer: {
     position: "absolute",

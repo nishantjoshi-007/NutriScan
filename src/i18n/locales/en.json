@@ -418,6 +418,11 @@
     "failedToLoad": "Failed to load reminders",
     "failedToSave": "Failed to save reminder",
     "failedToDelete": "Failed to delete reminder",
+    "permissionDeniedTitle": "Notifications are off",
+    "permissionDeniedBody": "NutriScan cannot alert you without notification permission. Turn it on in Settings so this reminder can fire.",
+    "openSettings": "Open Settings",
+    "updateFailed": "Could not update the reminder. Please try again.",
+    "twiceWeeklyHint": "Repeats every {{day1}} and {{day2}}",
     "titleLabel": "Title",
     "titlePlaceholder": "e.g., Take blood pressure medicine",
     "category": "Category",
@@ -451,7 +456,8 @@
       "thisWeek": "This Week",
       "later": "Later",
       "past": "Past"
-    }
+    },
+    "notificationBody": "Tap to view details"
   },
   "addFoodModal": {
     "logMeal": "Log Meal",
@@ -474,6 +480,9 @@
       "tablespoons": "Tablespoons",
       "teaspoons": "Teaspoons",
       "pieces": "Pieces"
+    },
+    "errors": {
+      "invalidAmount": "Enter a positive amount."
     }
   },
   "searchHistory": {
@@ -511,5 +520,22 @@
     "confidence": "{{percent}}% confidence",
     "disclaimerTitle": "Not medical advice",
     "disclaimerBody": "NutriScan estimates nutrition with AI and the values can be wrong. Check portions and limits with your nephrologist or renal dietitian before changing your diet."
+  },
+  "weight": {
+    "quick": {
+      "small": "Small (50 g)",
+      "medium": "Medium (100 g)",
+      "large": "Large (150 g)",
+      "extraLarge": "Extra large (200 g)",
+      "meal": "Meal (250 g)",
+      "largeMeal": "Large meal (300 g)"
+    },
+    "errors": {
+      "notANumber": "Enter a weight in grams.",
+      "tooLow": "Weight must be at least 1 g.",
+      "tooHigh": "Weight seems too high (maximum 5000 g)."
+    },
+    "grams": "g",
+    "perServing": "per serving"
   }
 }

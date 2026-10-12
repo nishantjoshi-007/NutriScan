@@ -1,8 +1,13 @@
 import React from "react";
-import { render } from "@testing-library/react-native";
+import { render, waitFor } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import HomeScreen from "../HomeScreen";
+import searchHistoryService from "../../services/searchHistoryService";
+import imageGenerationService from "../../services/imageGenerationService";
 import type { SearchHistoryItem } from "../../types/searchHistory";
+
+// The default export is a mocked object; go through an alias so the import plugin does not read it as a namespace.
+const imageMocks = imageGenerationService as unknown as { generateFoodImage: jest.Mock };
 
 // A stored scan whose nutritionData has no renalDiet block (older or malformed entry).
 const mockItemWithoutRenalDiet = {
@@ -27,6 +32,12 @@ const mockItemWithoutRenalDiet = {
   },
 } as unknown as SearchHistoryItem;
 
+// Two text searches for the same food, neither with an image: one generation should serve both.
+const mockTextItems = [
+  { ...mockItemWithoutRenalDiet, id: "2", imageUri: "", searchText: "dal", foodName: "Dal" },
+  { ...mockItemWithoutRenalDiet, id: "3", imageUri: "", searchText: "dal 200g", foodName: "Dal 200g" },
+] as unknown as SearchHistoryItem[];
+
 jest.mock("../../services/searchHistoryService", () => ({
   __esModule: true,
   default: {
@@ -41,7 +52,11 @@ jest.mock("../../services/searchHistoryService", () => ({
 jest.mock("../../services/imageGenerationService", () => ({
   __esModule: true,
   default: {
-    normalizeFoodName: (name: string) => name.toLowerCase(),
+    normalizeFoodName: (name: string) =>
+      name
+        .toLowerCase()
+        .replace(/\d+\s*g/g, "")
+        .trim(),
     findAnyCachedImage: jest.fn(() => Promise.resolve(null)),
     generateFoodImage: jest.fn(() => Promise.resolve(null)),
   },
@@ -73,5 +88,30 @@ describe("<HomeScreen /> safety labels", () => {
 
     expect(screen.queryByText("Safe to eat")).toBeNull();
     expect(screen.queryByText("Safe")).toBeNull();
+  });
+});
+
+describe("<HomeScreen /> history thumbnails", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test("generates one image per food and persists it sequentially (same-food first, then the item)", async () => {
+    (searchHistoryService.getSearchHistory as jest.Mock).mockResolvedValueOnce(mockTextItems);
+    imageMocks.generateFoodImage.mockResolvedValueOnce("file:///dal.png");
+
+    const navigation = { navigate: jest.fn() } as any;
+    const screen = await render(<HomeScreen navigation={navigation} />);
+    await screen.findByText("Dal");
+
+    await waitFor(() => expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledTimes(2));
+    expect(imageMocks.generateFoodImage).toHaveBeenCalledTimes(1);
+    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenNthCalledWith(1, "2", "file:///dal.png");
+    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenNthCalledWith(2, "3", "file:///dal.png");
+
+    // For each item the same-food write completes before the item write starts.
+    const sameFood = (searchHistoryService.updateImageForSameFood as jest.Mock).mock.invocationCallOrder;
+    const perItem = (searchHistoryService.updateGeneratedImageUrl as jest.Mock).mock.invocationCallOrder;
+    expect(sameFood[0]).toBeLessThan(perItem[0]);
+    expect(perItem[0]).toBeLessThan(sameFood[1]);
+    expect(sameFood[1]).toBeLessThan(perItem[1]);
   });
 });

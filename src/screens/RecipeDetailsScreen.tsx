@@ -17,6 +17,9 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import GeminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
 import { RecipeDetails } from "../types/nutrition";
+import type { StoredNutrition } from "../types/searchHistory";
+import foodLogService from "../services/foodLogService";
+import { toLocalDateString } from "../utils/date";
 import { RecipeDetailsScreenProps } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
 import { logger } from "../utils/logger";
@@ -39,10 +42,43 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
   const [showAllIngredients, setShowAllIngredients] = useState(false);
   const [recipeImage, setRecipeImage] = useState<string | null>(passedImageUrl || null);
   const [isGeneratingImage, setIsGeneratingImage] = useState(!passedImageUrl);
+  const [addingToLog, setAddingToLog] = useState(false);
 
+  const [fetchAttempt, setFetchAttempt] = useState(0);
+
+  // Fetch on mount, when the recipe changes, and on retry. State is only set after the await
+  // and only if this effect is still current (no setState synchronously inside the effect, no
+  // stale response overwriting a newer one).
   useEffect(() => {
+    let cancelled = false;
+    const fetchRecipeDetails = async () => {
+      try {
+        const details = await GeminiService.getRecipeDetails(recipeName, servings);
+        if (cancelled) return;
+        logger.debug("Fetched recipe details for:", recipeName);
+        setRecipeDetails(details);
+        setError(null);
+      } catch (error) {
+        if (cancelled) return;
+        logger.error("Error fetching recipe details:", error);
+        const message = t(aiErrorMessageKey(error));
+        Alert.alert(t("common.error"), message, [{ text: t("common.ok") }]);
+        setError(message);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
     fetchRecipeDetails();
-  }, [recipeName, servings]);
+    return () => {
+      cancelled = true;
+    };
+  }, [recipeName, servings, fetchAttempt, t]);
+
+  const retryFetch = () => {
+    setIsLoading(true);
+    setError(null);
+    setFetchAttempt((n) => n + 1);
+  };
 
   // Generate AI image for recipe only if not already provided
   useEffect(() => {
@@ -67,7 +103,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
             setRecipeImage(generatedImage);
           }
         }
-      } catch (error) {
+      } catch {
         logger.debug("Failed to generate image for recipe");
       } finally {
         setIsGeneratingImage(false);
@@ -76,29 +112,16 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
     generateOrLoadImage();
   }, [recipeName, passedImageUrl]);
 
-  const fetchRecipeDetails = async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const details = await GeminiService.getRecipeDetails(recipeName, servings);
-      logger.debug("Fetched recipe details:", details);
-      setRecipeDetails(details);
-    } catch (error) {
-      logger.error("Error fetching recipe details:", error);
-      const message = t(aiErrorMessageKey(error));
-      Alert.alert(t("common.error"), message, [{ text: t("common.ok") }]);
-      setError(message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // Grams for ONE serving as returned by the model. Never invent a weight (the old code used 100 g).
+  const servingWeight = recipeDetails?.nutritionPerServing?.weight;
+  const hasServingWeight = typeof servingWeight === "number" && Number.isFinite(servingWeight) && servingWeight > 0;
 
   const viewNutritionAnalysis = () => {
-    if (!recipeDetails) return;
+    if (!recipeDetails || !hasServingWeight) return;
 
     navigation.navigate("Results", {
       imageUri: "",
-      weight: 100,
+      weight: servingWeight,
       calories: recipeDetails.nutritionPerServing.calories,
       searchText: `Recipe: ${recipeDetails.name}`,
       nutritionData: recipeDetails.nutritionPerServing,
@@ -112,6 +135,46 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       // Pass the recipe image to avoid regenerating
       generatedImageUrl: recipeImage || undefined,
     });
+  };
+
+  const handleAddToLog = async () => {
+    if (!recipeDetails || !hasServingWeight || addingToLog) return;
+    const nutrition = recipeDetails.nutritionPerServing;
+    // Never write unknown values into the daily totals.
+    const { potassium, phosphorus, sodium } = nutrition.minerals ?? {};
+    const { calories } = nutrition;
+    if (![calories, potassium, phosphorus, sodium].every((v) => typeof v === "number" && Number.isFinite(v))) {
+      Alert.alert(t("common.error"), t("foodLog.incompleteNutrition"));
+      return;
+    }
+    const customNutritionData: StoredNutrition = {
+      macros: nutrition.macros,
+      vitamins: nutrition.vitamins,
+      minerals: nutrition.minerals,
+      renalDiet: nutrition.renalDiet,
+    };
+
+    try {
+      setAddingToLog(true);
+      await foodLogService.addFoodEntry({
+        date: toLocalDateString(),
+        foodName: recipeDetails.name,
+        weight: servingWeight,
+        calories,
+        potassium,
+        phosphorus,
+        sodium,
+        customNutritionData,
+      });
+      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: recipeDetails.name }), [
+        { text: t("common.ok") },
+      ]);
+    } catch (error) {
+      logger.error("Failed to add recipe to log:", error);
+      Alert.alert(t("common.error"), t("recipeDetails.failedToAddToLog"));
+    } finally {
+      setAddingToLog(false);
+    }
   };
 
   if (isLoading) {
@@ -135,7 +198,7 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
           </View>
           <Text style={styles.errorTitle}>{t("recipeDetails.loadingFailed")}</Text>
           <Text style={styles.errorText}>{error || t("recipeDetails.tryAgain")}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={fetchRecipeDetails}>
+          <TouchableOpacity style={styles.retryButton} onPress={retryFetch}>
             <Ionicons name="refresh" size={20} color="#FFFFFF" />
             <Text style={styles.retryButtonText}>{t("recipeDetails.retry")}</Text>
           </TouchableOpacity>
@@ -214,6 +277,14 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
                 <Ionicons name="restaurant-outline" size={18} color="#6B7280" />
                 <Text style={styles.statText}>
                   {recipeDetails.servings} {t("recipeDetails.servings")}
+                </Text>
+              </View>
+              <View style={styles.statItem}>
+                <Ionicons name="scale-outline" size={18} color="#6B7280" />
+                <Text style={styles.statText} testID="recipe-serving-weight">
+                  {hasServingWeight
+                    ? `${servingWeight} ${t("weight.grams")} ${t("weight.perServing")}`
+                    : t("safety.notAvailable")}
                 </Text>
               </View>
               <View style={[styles.kidneyScoreItem, score === null && styles.kidneyScoreItemUnknown]}>
@@ -359,7 +430,29 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
 
       {/* Sticky Footer */}
       <View style={[styles.stickyFooter, { paddingBottom: insets.bottom + 16 }]}>
-        <TouchableOpacity style={styles.analyzeButton} onPress={viewNutritionAnalysis} activeOpacity={0.9}>
+        <TouchableOpacity
+          style={[styles.addToLogButton, (!hasServingWeight || addingToLog) && styles.buttonDisabled]}
+          onPress={() => {
+            void handleAddToLog();
+          }}
+          disabled={!hasServingWeight || addingToLog}
+          activeOpacity={0.9}
+          testID="recipe-add-to-log"
+        >
+          {addingToLog ? (
+            <ActivityIndicator size="small" color="#4CAF50" />
+          ) : (
+            <Ionicons name="add-circle-outline" size={22} color="#4CAF50" />
+          )}
+          <Text style={styles.addToLogButtonText}>{t("recipeDetails.addToLog")}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.analyzeButton, !hasServingWeight && styles.buttonDisabled]}
+          onPress={viewNutritionAnalysis}
+          disabled={!hasServingWeight}
+          activeOpacity={0.9}
+          testID="recipe-analyze-nutrition"
+        >
           <MaterialCommunityIcons name="chart-box-outline" size={22} color="#FFFFFF" />
           <Text style={styles.analyzeButtonText}>{t("recipeDetails.analyzeNutrition")}</Text>
         </TouchableOpacity>
@@ -377,7 +470,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 100,
+    paddingBottom: 160,
   },
 
   // Loading & Error States
@@ -794,6 +887,28 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     borderTopWidth: 1,
     borderTopColor: "#E5E7EB",
+  },
+  addToLogButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: "#4CAF50",
+    paddingVertical: 14,
+    borderRadius: 16,
+    gap: 8,
+    marginBottom: 10,
+  },
+  addToLogButtonText: {
+    color: "#4CAF50",
+    fontSize: 16,
+    fontWeight: "bold",
+  },
+  buttonDisabled: {
+    opacity: 0.5,
+    shadowOpacity: 0,
+    elevation: 0,
   },
   analyzeButton: {
     flexDirection: "row",

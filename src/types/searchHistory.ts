@@ -1,3 +1,8 @@
+import type { NutritionData } from "./nutrition";
+
+/** NutritionData without the fields SearchHistoryItem / FoodLogEntry carry at the top level. */
+export type StoredNutrition = Omit<NutritionData, "food" | "calories" | "weight" | "confidence" | "imageUrl">;
+
 export interface SearchHistoryItem {
   id: string;
   timestamp: number;
@@ -10,69 +15,8 @@ export interface SearchHistoryItem {
   searchText?: string; // Optional text search query
   searchType?: "food_scan" | "text_search" | "recipe"; // Type of search performed
   recipeServings?: number; // For recipe searches
-  // Store complete nutrition data
-  nutritionData: {
-    macros: {
-      protein: number;
-      carbs: number;
-      fat: number;
-      fiber: number;
-      sugar: number;
-    };
-    vitamins: {
-      vitaminA: number;
-      vitaminC: number;
-      vitaminD: number;
-      vitaminE: number;
-      vitaminK: number;
-      vitaminB1: number;
-      vitaminB2: number;
-      vitaminB3: number;
-      vitaminB6: number;
-      vitaminB12: number;
-      folate: number;
-    };
-    minerals: {
-      calcium: number;
-      iron: number;
-      magnesium: number;
-      phosphorus: number;
-      potassium: number;
-      sodium: number;
-      zinc: number;
-      selenium: number;
-    };
-    renalDiet: {
-      suitableForKidneyDisease: boolean;
-      overallSafetyFlag: "safe" | "caution" | "avoid";
-      primaryConcerns: string[];
-      potassiumLevel: "low" | "moderate" | "high";
-      phosphorusLevel: "low" | "moderate" | "high";
-      sodiumLevel: "low" | "moderate" | "high";
-      proteinLevel: "low" | "moderate" | "high";
-      recommendation: string;
-      warnings: string[];
-      modifications: string;
-      antioxidants?: {
-        hasAntioxidants: boolean;
-        types: string[];
-        kidneyBenefits: string[];
-      };
-      recommendedPortionGrams?: number;
-      additionalMinerals?: {
-        oxalates: number; // mg
-        purines: number; // mg
-        chloride: number; // mg
-        sulfur: number; // mg
-      };
-      kidneySpecificInfo?: {
-        isDialysisFriendly: boolean;
-        ckdStageRecommendations: string;
-        fluidContent: number; // percentage
-        acidLoad: "low" | "moderate" | "high";
-      };
-    };
-  };
+  /** Full analysis minus the identity fields kept on the item itself. */
+  nutritionData: StoredNutrition;
   // Keep simplified summary for backward compatibility and quick display
   summary: {
     macros: {

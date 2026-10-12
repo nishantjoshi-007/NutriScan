@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -24,6 +24,7 @@ import foodLogService from "../services/foodLogService";
 import imageGenerationService from "../services/imageGenerationService";
 import * as FileSystem from "expo-file-system/legacy";
 import { logger } from "../utils/logger";
+import { toLocalDateString } from "../utils/date";
 import SafetyBadge from "../components/SafetyBadge";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
 import { CKD_DAILY_LIMITS, percentOfLimit } from "../constants/ckdLimits";
@@ -42,6 +43,40 @@ import {
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const UNKNOWN_COLOR = LEVEL_PRESENTATION.unknown.color;
+
+/** Reading the camera file failed before the model was called; shown with its own copy, never as an AI error. */
+class ImageProcessingError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "ImageProcessingError";
+  }
+}
+
+/**
+ * Rebuild NutritionData from a history item. Legacy items may lack whole blocks: missing numeric
+ * blocks render as "not available"; a missing renalDiet (or one without a flag) renders as
+ * "unknown". Never invent "safe" here.
+ */
+const nutritionFromSaved = (
+  saved: Partial<NutritionData>,
+  fallbackName: string,
+  calories: number,
+  confidence: number | undefined
+): NutritionData => {
+  const savedRenalDiet = (saved.renalDiet ?? {}) as Partial<NutritionData["renalDiet"]>;
+  return {
+    food: saved.food || fallbackName,
+    calories,
+    confidence,
+    macros: saved.macros ?? ({} as NutritionData["macros"]),
+    vitamins: saved.vitamins ?? ({} as NutritionData["vitamins"]),
+    minerals: saved.minerals ?? ({} as NutritionData["minerals"]),
+    renalDiet: {
+      ...savedRenalDiet,
+      primaryConcerns: savedRenalDiet.primaryConcerns ?? [],
+    } as NutritionData["renalDiet"],
+  };
+};
 
 /** Ring colour for the daily-limit gauges; null (not available) is grey. */
 const gaugeColor = (percent: number | null): string =>
@@ -131,92 +166,37 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
     searchText,
     generatedImageUrl: passedGeneratedImageUrl,
   } = route.params;
-  const [nutritionData, setNutritionData] = useState<NutritionData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // A history item arrives fully formed: derive it once, no loading state, no effect needed.
+  const [nutritionData, setNutritionData] = useState<NutritionData | null>(() =>
+    savedNutritionData
+      ? nutritionFromSaved(
+          savedNutritionData as Partial<NutritionData>,
+          searchText || t("results.previousAnalysis"),
+          calories,
+          confidence
+        )
+      : null
+  );
+  const [isLoading, setIsLoading] = useState(!savedNutritionData);
   const [error, setError] = useState<string | null>(null);
   const [addingToLog, setAddingToLog] = useState(false);
+  const [addedToLog, setAddedToLog] = useState(false);
   const [generatedImage, setGeneratedImage] = useState<string | null>(passedGeneratedImageUrl || null);
-  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
-  const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
+  // A camera scan already has a photo and a history item may carry its image; everything else gets a
+  // hero image, and that load starts as soon as nutrition data exists, so the spinner is on from the start.
+  const needsHeroImage = !(imageUri && !searchText) && !passedGeneratedImageUrl;
+  const [isGeneratingImage, setIsGeneratingImage] = useState(needsHeroImage);
 
-  // Generate image for food (especially for text searches)
+  // Analysis and image generation outlive a quick back-press; state updates after unmount are skipped
+  // (persisting to history still completes). The add-to-log ref blocks a second tap before re-render.
+  const isMountedRef = useRef(true);
+  const addToLogInFlightRef = useRef(false);
+
   useEffect(() => {
-    const generateOrLoadImage = async () => {
-      // Skip if we already have a camera image (not a text search)
-      if (imageUri && !searchText) {
-        return;
-      }
-
-      // Use passed image if available
-      if (passedGeneratedImageUrl) {
-        setGeneratedImage(passedGeneratedImageUrl);
-        return;
-      }
-
-      // Only proceed if we have nutrition data
-      if (!nutritionData?.food) {
-        return;
-      }
-
-      setIsGeneratingImage(true);
-      try {
-        // Check cache first - use "hero" style for results screen
-        const cachedImage = await imageGenerationService.getCachedImage(nutritionData.food, "hero");
-        if (cachedImage) {
-          setGeneratedImage(cachedImage);
-          // Update history if we have an ID
-          if (currentHistoryId) {
-            await searchHistoryService.updateGeneratedImageUrl(currentHistoryId, cachedImage);
-          }
-          // Also update other history items with the same food name
-          await searchHistoryService.updateImageForSameFood(nutritionData.food, cachedImage);
-        } else {
-          // Generate new image
-          const imageUrl = await imageGenerationService.generateFoodImage(nutritionData.food, "hero");
-          if (imageUrl) {
-            setGeneratedImage(imageUrl);
-            // Update history if we have an ID
-            if (currentHistoryId) {
-              await searchHistoryService.updateGeneratedImageUrl(currentHistoryId, imageUrl);
-            }
-            // Also update other history items with the same food name
-            await searchHistoryService.updateImageForSameFood(nutritionData.food, imageUrl);
-          }
-        }
-      } catch (error) {
-        logger.debug("Failed to generate image");
-      } finally {
-        setIsGeneratingImage(false);
-      }
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
     };
-    generateOrLoadImage();
-  }, [nutritionData?.food, imageUri, searchText, passedGeneratedImageUrl, currentHistoryId]);
-
-  useEffect(() => {
-    if (savedNutritionData) {
-      // Use the food name from searchText or extract from saved data
-      const saved = savedNutritionData as Partial<NutritionData>;
-      const foodName = searchText || saved.food || t("results.previousAnalysis");
-      // Legacy history items may lack whole blocks. Missing numeric blocks render as "not available";
-      // a missing renalDiet (or one without a flag) renders as "unknown". Never invent "safe" here.
-      const savedRenalDiet = (saved.renalDiet ?? {}) as Partial<NutritionData["renalDiet"]>;
-      const historyData: NutritionData = {
-        food: foodName,
-        calories,
-        confidence,
-        macros: saved.macros ?? ({} as NutritionData["macros"]),
-        vitamins: saved.vitamins ?? ({} as NutritionData["vitamins"]),
-        minerals: saved.minerals ?? ({} as NutritionData["minerals"]),
-        renalDiet: {
-          ...savedRenalDiet,
-          primaryConcerns: savedRenalDiet.primaryConcerns ?? [],
-        } as NutritionData["renalDiet"],
-      };
-      setNutritionData(historyData);
-      setIsLoading(false);
-    } else {
-      analyzeFood();
-    }
   }, []);
 
   const saveToHistory = async (data: NutritionData): Promise<string | null> => {
@@ -246,10 +226,10 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         { name: "Selenium", amount: `${data.minerals.selenium}`, dailyValue: "mcg" },
       ];
 
-      // Include the generated image if we already have one
-      const savedId = await searchHistoryService.saveSearch({
+      // The model's clean name is the history name; the raw search text is kept separately.
+      return await searchHistoryService.saveSearch({
         imageUri: imageUri || data.imageUrl || "",
-        generatedImageUrl: passedGeneratedImageUrl || generatedImage || undefined,
+        generatedImageUrl: passedGeneratedImageUrl || undefined,
         weight,
         foodName: data.food,
         calories: data.calories,
@@ -269,39 +249,38 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
           tips: data.renalDiet.modifications ? [data.renalDiet.modifications] : [],
         },
       });
-      return savedId;
     } catch (error) {
       logger.error("Failed to save search to history:", error);
       return null;
     }
   };
 
-  const analyzeFood = async () => {
+  /**
+   * Hero image for text searches (a camera scan already has a photo). Runs after the history item
+   * exists so the image can be linked to it; `historyId` is null for items opened from history.
+   */
+  const loadHeroImage = async (foodName: string, historyId: string | null) => {
+    if (!needsHeroImage) return;
+
+    let imageUrl: string | null = null;
     try {
-      setIsLoading(true);
-      setError(null);
-
-      let result: NutritionData;
-
-      if (searchText) {
-        result = await GeminiService.analyzeFoodFromText(searchText, weight, "g");
-      } else {
-        const base64Image = await convertImageToBase64(imageUri);
-        result = await GeminiService.analyzeFood(base64Image, weight);
-      }
-
-      setNutritionData(result);
-      const savedId = await saveToHistory(result);
-      if (savedId) {
-        setCurrentHistoryId(savedId);
-      }
+      imageUrl = await imageGenerationService.getCachedImage(foodName, "hero");
+      if (!imageUrl) imageUrl = await imageGenerationService.generateFoodImage(foodName, "hero");
     } catch (error) {
-      logger.error("Error analyzing food:", error);
-      const message = t(aiErrorMessageKey(error));
-      Alert.alert(t("results.analysisFailed"), message, [{ text: t("common.ok") }]);
-      setError(message);
-    } finally {
-      setIsLoading(false);
+      logger.warn("Failed to load hero image:", error);
+    }
+    if (isMountedRef.current) {
+      setGeneratedImage(imageUrl);
+      setIsGeneratingImage(false);
+    }
+    if (!imageUrl) return;
+
+    // Sequential writes to the same storage key; never run these concurrently.
+    try {
+      await searchHistoryService.updateImageForSameFood(foodName, imageUrl);
+      if (historyId) await searchHistoryService.updateGeneratedImageUrl(historyId, imageUrl);
+    } catch (error) {
+      logger.warn("Failed to link hero image to history:", error);
     }
   };
 
@@ -319,22 +298,62 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         ]);
       }
 
-      const base64 = await FileSystem.readAsStringAsync(uri, {
+      return await FileSystem.readAsStringAsync(uri, {
         encoding: FileSystem.EncodingType.Base64,
       });
-
-      return base64;
     } catch (error) {
       logger.error("Error converting image to base64:", error);
-      Alert.alert(t("results.imageProcessingError"), t("results.imageProcessingErrorMessage"), [
-        { text: t("common.ok") },
-      ]);
-      throw new Error(t("results.failedToProcessImage"));
+      // No alert here: analyzeFood shows exactly one.
+      throw new ImageProcessingError(t("results.imageProcessingErrorMessage"), { cause: error });
     }
   };
 
+  // Callers own the loading / error reset: on mount both already hold their initial values, and a
+  // synchronous setState here would run inside the mount effect (react-hooks/set-state-in-effect).
+  const analyzeFood = async () => {
+    let result: NutritionData;
+    try {
+      if (searchText) {
+        result = await GeminiService.analyzeFoodFromText(searchText, weight, "g");
+      } else {
+        const base64Image = await convertImageToBase64(imageUri);
+        result = await GeminiService.analyzeFood(base64Image, weight);
+      }
+    } catch (error) {
+      logger.error("Error analyzing food:", error);
+      if (!isMountedRef.current) return;
+      const isImageError = error instanceof ImageProcessingError;
+      const title = isImageError ? t("results.imageProcessingError") : t("results.analysisFailed");
+      const message = isImageError ? error.message : t(aiErrorMessageKey(error));
+      Alert.alert(title, message, [{ text: t("common.ok") }]);
+      setError(message);
+      setIsLoading(false);
+      return;
+    }
+
+    if (isMountedRef.current) {
+      setNutritionData(result);
+      setIsLoading(false);
+    }
+
+    // Persist even if the user has already left; only the UI updates are skipped.
+    const savedId = await saveToHistory(result);
+    if (!isMountedRef.current) return;
+    await loadHeroImage(result.food, savedId);
+  };
+
+  // Mount-only: a passed item needs at most its hero image; otherwise run the analysis.
+  useEffect(() => {
+    if (nutritionData) {
+      loadHeroImage(nutritionData.food, null);
+    } else {
+      analyzeFood();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once per screen instance
+  }, []);
+
   const handleAddToLog = async () => {
-    if (!nutritionData) return;
+    if (!nutritionData || addingToLog || addedToLog || addToLogInFlightRef.current) return;
     // Never write unknown values into the daily totals: a legacy or partial item has no minerals.
     const { potassium, phosphorus, sodium } = nutritionData.minerals ?? {};
     const { calories } = nutritionData;
@@ -343,12 +362,11 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
       return;
     }
 
+    addToLogInFlightRef.current = true;
+    setAddingToLog(true);
     try {
-      setAddingToLog(true);
-      const today = new Date().toISOString().split("T")[0];
-
       await foodLogService.addFoodEntry({
-        date: today,
+        date: toLocalDateString(),
         foodName: nutritionData.food,
         weight,
         calories: nutritionData.calories,
@@ -357,6 +375,7 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
         sodium: nutritionData.minerals.sodium,
       });
 
+      if (isMountedRef.current) setAddedToLog(true);
       Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: nutritionData.food }), [
         { text: t("common.ok") },
       ]);
@@ -364,7 +383,8 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
       logger.error("Failed to add to log:", error);
       Alert.alert(t("common.error"), t("foodLog.failedToAddEntry"));
     } finally {
-      setAddingToLog(false);
+      addToLogInFlightRef.current = false;
+      if (isMountedRef.current) setAddingToLog(false);
     }
   };
 
@@ -380,6 +400,8 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
   };
 
   const retryAnalysis = () => {
+    setError(null);
+    setIsLoading(true);
     analyzeFood();
   };
 
@@ -901,11 +923,13 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
           <Text style={styles.scanAnotherText}>{t("results.scanAnother")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.addToLogButton, addingToLog && styles.buttonDisabled]}
+          testID="results-add-to-log"
+          style={[styles.addToLogButton, (addingToLog || addedToLog) && styles.buttonDisabled]}
           onPress={handleAddToLog}
-          disabled={addingToLog}
+          disabled={addingToLog || addedToLog}
+          accessibilityState={{ disabled: addingToLog || addedToLog }}
         >
-          <Ionicons name="add-circle" size={20} color="#FFFFFF" />
+          <Ionicons name={addedToLog ? "checkmark-circle" : "add-circle"} size={20} color="#FFFFFF" />
           <Text style={styles.addToLogText}>{t("recipeDetails.addToLog")}</Text>
         </TouchableOpacity>
       </View>

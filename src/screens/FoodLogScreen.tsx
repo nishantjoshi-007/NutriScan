@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -20,30 +20,22 @@ import { StackNavigationProp } from "@react-navigation/stack";
 import { RootStackParamList } from "../types/navigation";
 import foodLogService from "../services/foodLogService";
 import GeminiService from "../services/geminiService";
-import { aiErrorMessageKey } from "../services/ai/errors";
+import { aiErrorMessageKey, isAiError } from "../services/ai/errors";
 import AddFoodModal from "../components/AddFoodModal";
 import imageGenerationService from "../services/imageGenerationService";
 import searchHistoryService from "../services/searchHistoryService";
 import { logger } from "../utils/logger";
 import { CKD_DAILY_LIMITS, percentOfLimit } from "../constants/ckdLimits";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
+import { addDays, fromLocalDateString, toLocalDateString, type LocalDateString } from "../utils/date";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
-// Helper to get week dates
-const getWeekDates = (baseDate: Date) => {
-  const start = new Date(baseDate);
-  const day = start.getDay();
-  const diff = start.getDate() - day + (day === 0 ? -6 : 1); // Adjust for Monday start
-  start.setDate(diff);
-
-  const dates = [];
-  for (let i = 0; i < 7; i++) {
-    const date = new Date(start);
-    date.setDate(start.getDate() + i);
-    dates.push(date);
-  }
-  return dates;
+/** The Monday-to-Sunday week (local day keys) containing `dateKey`. */
+const getWeekDates = (dateKey: LocalDateString): LocalDateString[] => {
+  const day = fromLocalDateString(dateKey).getDay(); // 0 = Sunday … 6 = Saturday
+  const monday = addDays(dateKey, day === 0 ? -6 : 1 - day);
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
 };
 
 // Helper to categorize meals by time
@@ -78,32 +70,38 @@ export default function FoodLogScreen() {
   const navigation = useNavigation<FoodLogNavigationProp>();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const [selectedDate, setSelectedDate] = useState(new Date());
-  const [weekDates, setWeekDates] = useState(getWeekDates(new Date()));
+  // All dates are device-local YYYY-MM-DD keys (src/utils/date); never toISOString().
+  const [selectedDate, setSelectedDate] = useState<LocalDateString>(() => toLocalDateString());
+  const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
   const [dailyLog, setDailyLog] = useState<DailyFoodLog | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [analyzingFood, setAnalyzingFood] = useState(false);
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
+  // Monotonic request id: a slow load for an earlier date must not overwrite a newer selection.
+  const loadRequestRef = useRef(0);
 
-  const loadFoodLogForDate = async (date: Date) => {
+  const loadFoodLogForDate = useCallback(async (date: LocalDateString) => {
+    const requestId = ++loadRequestRef.current;
+    const isCurrent = () => requestId === loadRequestRef.current;
     try {
-      const dateStr = date.toISOString().split("T")[0];
-      const log = await foodLogService.getFoodLogForDate(dateStr);
-      setDailyLog(log);
+      const log = await foodLogService.getFoodLogForDate(date);
+      if (isCurrent()) setDailyLog(log);
     } catch (error) {
       logger.error("Failed to load food log:", error);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       loadFoodLogForDate(selectedDate);
-    }, [selectedDate])
+    }, [selectedDate, loadFoodLogForDate])
   );
 
   const onRefresh = () => {
@@ -111,19 +109,15 @@ export default function FoodLogScreen() {
     loadFoodLogForDate(selectedDate);
   };
 
-  const handleDateSelect = (date: Date) => {
+  const handleDateSelect = (date: LocalDateString) => {
+    if (date === selectedDate) return;
     setSelectedDate(date);
-    setWeekDates(getWeekDates(date));
     setLoading(true);
   };
 
   const handleDatePickerChange = (event: DateTimePickerEvent, date?: Date) => {
     setShowDatePicker(Platform.OS === "ios");
-    if (date) {
-      setSelectedDate(date);
-      setWeekDates(getWeekDates(date));
-      setLoading(true);
-    }
+    if (date) handleDateSelect(toLocalDateString(date));
   };
 
   const handleGoBack = () => {
@@ -132,77 +126,49 @@ export default function FoodLogScreen() {
     }
   };
 
-  const handlePrevWeek = () => {
-    const newDate = new Date(weekDates[0]);
-    newDate.setDate(newDate.getDate() - 7);
-    setWeekDates(getWeekDates(newDate));
-  };
+  // Week navigation keeps the same weekday, so the selected day (and its log) moves with the strip.
+  const handlePrevWeek = () => handleDateSelect(addDays(selectedDate, -7));
+  const handleNextWeek = () => handleDateSelect(addDays(selectedDate, 7));
 
-  const handleNextWeek = () => {
-    const newDate = new Date(weekDates[0]);
-    newDate.setDate(newDate.getDate() + 7);
-    setWeekDates(getWeekDates(newDate));
-  };
-
-  const handleAddFood = async (foodDescription: string, portion: number, unit: string) => {
+  const handleAddFood = async (foodDescription: string, amount: number, unit: string) => {
+    if (analyzingFood) return;
+    const date = selectedDate;
     try {
       setAnalyzingFood(true);
 
-      // Convert portion to grams/ml based on unit
-      let weightInGrams = portion;
-      switch (unit) {
-        case "g":
-          weightInGrams = portion;
-          break;
-        case "ml":
-          weightInGrams = portion; // Treat ml as grams for simplicity (water density)
-          break;
-        case "kg":
-          weightInGrams = portion * 1000;
-          break;
-        case "L":
-          weightInGrams = portion * 1000;
-          break;
-        case "oz":
-          weightInGrams = portion * 28.35;
-          break;
-        case "cup":
-          weightInGrams = portion * 240;
-          break;
-        case "tbsp":
-          weightInGrams = portion * 15;
-          break;
-        case "tsp":
-          weightInGrams = portion * 5;
-          break;
-        case "piece":
-          weightInGrams = portion * 50; // Approximate
-          break;
-        default:
-          weightInGrams = portion;
+      // The model converts the user's unit (ml, cup, piece, …) to grams; no local conversion table.
+      const nutritionData = await GeminiService.analyzeFoodFromText(foodDescription, amount, unit);
+      const grams = nutritionData.weight;
+      if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0) {
+        Alert.alert(t("common.error"), t("ai.errors.invalid_response"));
+        return;
       }
+      const foodName = nutritionData.food?.trim() || foodDescription;
 
-      // Analyze food using Gemini
-      const nutritionData = await GeminiService.analyzeFoodFromText(foodDescription, weightInGrams, "g");
-
-      // Create food log entry
       const entry: Omit<FoodLogEntry, "id" | "timestamp"> = {
-        date: selectedDate.toISOString().split("T")[0],
-        foodName: foodDescription,
-        weight: weightInGrams,
+        date,
+        foodName,
+        weight: grams,
         calories: nutritionData.calories,
         potassium: nutritionData.minerals.potassium,
         phosphorus: nutritionData.minerals.phosphorus,
         sodium: nutritionData.minerals.sodium,
+        // Keep the full analysis so tapping the entry can open it in Results.
+        customNutritionData: {
+          macros: nutritionData.macros,
+          vitamins: nutritionData.vitamins,
+          minerals: nutritionData.minerals,
+          renalDiet: nutritionData.renalDiet,
+        },
       };
 
       await foodLogService.addFoodEntry(entry);
       setAddModalVisible(false);
-      loadFoodLogForDate(selectedDate);
-      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodDescription }));
+      await loadFoodLogForDate(date);
+      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodName }));
     } catch (error) {
       logger.error("Failed to add food:", error);
-      Alert.alert(t("common.error"), t(aiErrorMessageKey(error)));
+      Alert.alert(t("common.error"), t(isAiError(error) ? aiErrorMessageKey(error) : "foodLog.failedToAddEntry"));
     } finally {
       setAnalyzingFood(false);
     }
@@ -237,6 +203,7 @@ export default function FoodLogScreen() {
       }
     } catch (error) {
       logger.error("Failed to get nutrition data:", error);
+      Alert.alert(t("common.error"), t("foodLog.failedToLoadNutrition"));
     }
   };
 
@@ -249,27 +216,23 @@ export default function FoodLogScreen() {
         onPress: async () => {
           try {
             await foodLogService.deleteFoodEntry(entryId);
-            loadFoodLogForDate(selectedDate);
+            await loadFoodLogForDate(selectedDate);
           } catch (error) {
             logger.error("Failed to delete entry:", error);
+            Alert.alert(t("common.error"), t("foodLog.failedToDeleteEntry"));
           }
         },
       },
     ]);
   };
 
-  const formatMonthYear = (date: Date) => {
-    return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const formatMonthYear = (dateKey: LocalDateString) => {
+    return fromLocalDateString(dateKey).toLocaleDateString("en-US", { month: "long", year: "numeric" });
   };
 
-  const isToday = (date: Date) => {
-    const today = new Date();
-    return date.toDateString() === today.toDateString();
-  };
-
-  const isSelected = (date: Date) => {
-    return date.toDateString() === selectedDate.toDateString();
-  };
+  const today = toLocalDateString();
+  const isToday = (dateKey: LocalDateString) => dateKey === today;
+  const isSelected = (dateKey: LocalDateString) => dateKey === selectedDate;
 
   const dayNames = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -418,7 +381,7 @@ export default function FoodLogScreen() {
       {showDatePicker && (
         <View>
           <DateTimePicker
-            value={selectedDate}
+            value={fromLocalDateString(selectedDate)}
             mode="date"
             display={Platform.OS === "ios" ? "spinner" : "default"}
             onChange={handleDatePickerChange}
@@ -436,21 +399,33 @@ export default function FoodLogScreen() {
       {/* Week Navigator */}
       <View style={styles.weekNavigator}>
         <View style={styles.monthRow}>
-          <TouchableOpacity style={styles.navArrow} onPress={handlePrevWeek}>
+          <TouchableOpacity style={styles.navArrow} onPress={handlePrevWeek} testID="food-log-prev-week">
             <Ionicons name="chevron-back" size={20} color="#111811" />
           </TouchableOpacity>
           <Text style={styles.monthText}>{formatMonthYear(weekDates[3])}</Text>
-          <TouchableOpacity style={styles.navArrow} onPress={handleNextWeek}>
+          <TouchableOpacity style={styles.navArrow} onPress={handleNextWeek} testID="food-log-next-week">
             <Ionicons name="chevron-forward" size={20} color="#111811" />
           </TouchableOpacity>
         </View>
         <View style={styles.weekRow}>
           {weekDates.map((date, index) => (
-            <TouchableOpacity key={index} style={styles.dayColumn} onPress={() => handleDateSelect(date)}>
+            <TouchableOpacity
+              key={date}
+              style={styles.dayColumn}
+              onPress={() => handleDateSelect(date)}
+              testID={`food-log-day-${date}`}
+              accessibilityState={{ selected: isSelected(date) }}
+            >
               <Text style={[styles.dayName, isSelected(date) && styles.dayNameActive]}>{dayNames[index]}</Text>
-              <View style={[styles.dayNumber, isSelected(date) && styles.dayNumberActive]}>
+              <View
+                style={[
+                  styles.dayNumber,
+                  isToday(date) && !isSelected(date) && styles.dayNumberToday,
+                  isSelected(date) && styles.dayNumberActive,
+                ]}
+              >
                 <Text style={[styles.dayNumberText, isSelected(date) && styles.dayNumberTextActive]}>
-                  {date.getDate()}
+                  {fromLocalDateString(date).getDate()}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -663,6 +638,10 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     justifyContent: "center",
     alignItems: "center",
+  },
+  dayNumberToday: {
+    borderWidth: 1.5,
+    borderColor: "#4CAF50",
   },
   dayNumberActive: {
     backgroundColor: "#4CAF50",

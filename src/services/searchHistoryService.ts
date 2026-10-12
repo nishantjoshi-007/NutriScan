@@ -1,8 +1,73 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { SearchHistoryItem } from "../types/searchHistory";
+import { SearchHistoryItem, StoredNutrition } from "../types/searchHistory";
 import { logger } from "../utils/logger";
+import { normalizeFoodName } from "../utils/foodName";
+import { clearStore, defineStore, readStore, writeStore } from "./storage";
 
-const SEARCH_HISTORY_KEY = "@NutriScan:SearchHistory";
+/**
+ * Search history (last 50 analyses) in AsyncStorage. Never shows UI; callers own alerts.
+ *
+ * Schema versions
+ *  0 → bare array. Very old items only had `summary`; `nutritionData` is synthesised for them
+ *      with an *unknown* safety flag (no `overallSafetyFlag`), never "safe".
+ *  1 → envelope.
+ */
+const MAX_ITEMS = 50;
+
+type LegacyItem = Partial<SearchHistoryItem> & {
+  summary?: SearchHistoryItem["summary"];
+};
+
+function synthesiseNutrition(item: LegacyItem): StoredNutrition {
+  const zeros = <K extends string>(keys: readonly K[]) =>
+    Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
+  return {
+    macros: item.summary?.macros ?? { protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0 },
+    vitamins: zeros([
+      "vitaminA",
+      "vitaminC",
+      "vitaminD",
+      "vitaminE",
+      "vitaminK",
+      "vitaminB1",
+      "vitaminB2",
+      "vitaminB3",
+      "vitaminB6",
+      "vitaminB12",
+      "folate",
+    ] as const),
+    minerals: zeros(["calcium", "iron", "magnesium", "phosphorus", "potassium", "sodium", "zinc", "selenium"] as const),
+    // Deliberately no overallSafetyFlag / levels: the UI renders these as "Not assessed".
+    renalDiet: {
+      suitableForKidneyDisease: false,
+      overallSafetyFlag: undefined as unknown as StoredNutrition["renalDiet"]["overallSafetyFlag"],
+      primaryConcerns: [],
+      potassiumLevel: undefined as unknown as StoredNutrition["renalDiet"]["potassiumLevel"],
+      phosphorusLevel: undefined as unknown as StoredNutrition["renalDiet"]["phosphorusLevel"],
+      sodiumLevel: undefined as unknown as StoredNutrition["renalDiet"]["sodiumLevel"],
+      proteinLevel: undefined as unknown as StoredNutrition["renalDiet"]["proteinLevel"],
+      recommendation: "",
+      warnings: item.summary?.warnings ?? [],
+      modifications: item.summary?.tips?.join(". ") ?? "",
+    },
+  };
+}
+
+const HISTORY_STORE = defineStore<SearchHistoryItem>({
+  key: "@NutriScan:SearchHistory",
+  version: 1,
+  migrations: [
+    // 0 → 1: backfill nutritionData for summary-only items.
+    (items) =>
+      items.map((raw) => {
+        const item = raw as LegacyItem;
+        return item.nutritionData ? item : { ...item, nutritionData: synthesiseNutrition(item) };
+      }),
+  ],
+  isValid: (item): item is SearchHistoryItem => {
+    const i = item as Partial<SearchHistoryItem>;
+    return typeof i?.id === "string" && typeof i.timestamp === "number" && typeof i.foodName === "string";
+  },
+});
 
 class SearchHistoryService {
   private static instance: SearchHistoryService;
@@ -14,112 +79,38 @@ class SearchHistoryService {
     return SearchHistoryService.instance;
   }
 
-  /**
-   * Save a search result to local storage
-   * @returns The ID of the saved item, or null if save failed
-   */
+  /** Save a result. Returns the new id, or null on failure (logged). */
   async saveSearch(item: Omit<SearchHistoryItem, "id" | "timestamp">): Promise<string | null> {
     try {
-      const existingHistory = await this.getSearchHistory();
-
-      const newId = this.generateId();
-      const newItem: SearchHistoryItem = {
-        ...item,
-        id: newId,
-        timestamp: Date.now(),
-      };
-
-      // Add to beginning of array (most recent first)
-      const updatedHistory = [newItem, ...existingHistory];
-
-      // Keep only the last 50 searches to avoid storage issues
-      const limitedHistory = updatedHistory.slice(0, 50);
-
-      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(limitedHistory));
+      const existing = await this.read();
+      const newItem: SearchHistoryItem = { ...item, id: this.generateId(), timestamp: Date.now() };
+      await writeStore(HISTORY_STORE, [newItem, ...existing].slice(0, MAX_ITEMS));
       logger.debug("Search saved to history:", newItem.foodName);
-      return newId;
+      return newItem.id;
     } catch (error) {
       logger.error("Failed to save search to history:", error);
       return null;
     }
   }
 
-  /**
-   * Get all search history
-   */
+  /** Most recent first. Returns [] on failure (logged). */
   async getSearchHistory(): Promise<SearchHistoryItem[]> {
     try {
-      const historyJson = await AsyncStorage.getItem(SEARCH_HISTORY_KEY);
-      if (!historyJson) {
-        return [];
-      }
-
-      const history: SearchHistoryItem[] = JSON.parse(historyJson);
-
-      // Migrate old format items that don't have nutritionData
-      const migratedHistory = history.map((item) => {
-        if (!item.nutritionData && item.summary) {
-          // Create placeholder nutritionData for backward compatibility
-          item.nutritionData = {
-            macros: item.summary.macros,
-            vitamins: {
-              vitaminA: 0,
-              vitaminC: 0,
-              vitaminD: 0,
-              vitaminE: 0,
-              vitaminK: 0,
-              vitaminB1: 0,
-              vitaminB2: 0,
-              vitaminB3: 0,
-              vitaminB6: 0,
-              vitaminB12: 0,
-              folate: 0,
-            },
-            minerals: {
-              calcium: 0,
-              iron: 0,
-              magnesium: 0,
-              phosphorus: 0,
-              potassium: 0,
-              sodium: 0,
-              zinc: 0,
-              selenium: 0,
-            },
-            renalDiet: {
-              suitableForKidneyDisease: true,
-              overallSafetyFlag: "caution",
-              primaryConcerns: [],
-              potassiumLevel: "low",
-              phosphorusLevel: "low",
-              sodiumLevel: "low",
-              proteinLevel: "moderate",
-              recommendation: "Migrated from older data format - detailed information may be limited",
-              warnings: item.summary.warnings || [],
-              modifications: item.summary.tips?.join(". ") || "",
-            },
-          };
-        }
-        return item;
-      });
-
-      // Sort by timestamp (most recent first)
-      return migratedHistory.sort((a, b) => b.timestamp - a.timestamp);
+      return await this.read();
     } catch (error) {
       logger.error("Failed to load search history:", error);
       return [];
     }
   }
 
-  /**
-   * Delete a specific search item.
-   * @throws on storage failure (after logging) so the caller can tell the user.
-   */
+  /** Throws on storage failure. */
   async deleteSearchItem(id: string): Promise<void> {
     try {
-      const history = await this.getSearchHistory();
-      const updatedHistory = history.filter((item) => item.id !== id);
-
-      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
+      const history = await this.read();
+      await writeStore(
+        HISTORY_STORE,
+        history.filter((item) => item.id !== id)
+      );
       logger.debug("Search item deleted from history:", id);
     } catch (error) {
       logger.error("Failed to delete search item:", error);
@@ -127,36 +118,26 @@ class SearchHistoryService {
     }
   }
 
-  /**
-   * Clear all search history.
-   * @throws on storage failure (after logging); the caller shows success / failure UI.
-   */
+  /** Throws on storage failure. */
   async clearAllHistory(): Promise<void> {
     try {
-      await AsyncStorage.removeItem(SEARCH_HISTORY_KEY);
+      await clearStore(HISTORY_STORE);
     } catch (error) {
       logger.error("Failed to clear search history:", error);
       throw error;
     }
   }
 
-  /**
-   * Get search statistics
-   */
   async getSearchStats(): Promise<{ totalSearches: number; thisWeek: number; thisMonth: number }> {
     try {
-      const history = await this.getSearchHistory();
+      const history = await this.read();
       const now = Date.now();
-      const oneWeekAgo = now - 7 * 24 * 60 * 60 * 1000;
-      const oneMonthAgo = now - 30 * 24 * 60 * 60 * 1000;
-
-      const thisWeek = history.filter((item) => item.timestamp > oneWeekAgo).length;
-      const thisMonth = history.filter((item) => item.timestamp > oneMonthAgo).length;
-
+      const week = now - 7 * 86_400_000;
+      const month = now - 30 * 86_400_000;
       return {
         totalSearches: history.length,
-        thisWeek,
-        thisMonth,
+        thisWeek: history.filter((i) => i.timestamp > week).length,
+        thisMonth: history.filter((i) => i.timestamp > month).length,
       };
     } catch (error) {
       logger.error("Failed to get search stats:", error);
@@ -164,122 +145,67 @@ class SearchHistoryService {
     }
   }
 
-  /**
-   * Generate a unique ID for search items
-   */
-  private generateId(): string {
-    return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
-  }
-
-  /**
-   * Update the generated image URL for a history item
-   */
   async updateGeneratedImageUrl(id: string, generatedImageUrl: string): Promise<void> {
     try {
-      const history = await this.getSearchHistory();
-      const updatedHistory = history.map((item) => {
-        if (item.id === id) {
-          return { ...item, generatedImageUrl };
-        }
-        return item;
-      });
-
-      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
+      const history = await this.read();
+      await writeStore(
+        HISTORY_STORE,
+        history.map((item) => (item.id === id ? { ...item, generatedImageUrl } : item))
+      );
     } catch (error) {
       logger.error("Failed to update generated image URL:", error);
     }
   }
 
-  /**
-   * Normalize food name by removing weight/quantity patterns
-   * e.g., "Apple 100g" and "apple 150 grams" both become "apple"
-   */
-  private normalizeFoodNameForComparison(foodName: string): string {
-    return (
-      foodName
-        .toLowerCase()
-        .trim()
-        // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
-        .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
-        // Remove numbers
-        .replace(/\d+/g, "")
-        // Remove extra whitespace
-        .replace(/\s+/g, " ")
-        .trim()
-    );
-  }
-
-  /**
-   * Find a history item by food name (case-insensitive, ignores weight)
-   * Used to reuse generated images for same food items
-   */
+  /** First stored image for the same (normalised) food name, regardless of weight. */
   async findGeneratedImageForFood(foodName: string): Promise<string | null> {
     try {
-      const history = await this.getSearchHistory();
-      // Normalize food name for comparison (ignores weight/quantity)
-      const normalizedName = this.normalizeFoodNameForComparison(foodName);
-
-      for (const item of history) {
-        const itemNormalizedName = this.normalizeFoodNameForComparison(item.foodName);
-        if (itemNormalizedName === normalizedName && item.generatedImageUrl) {
-          return item.generatedImageUrl;
-        }
-      }
-      return null;
+      const target = normalizeFoodName(foodName);
+      const hit = (await this.read()).find((i) => i.generatedImageUrl && normalizeFoodName(i.foodName) === target);
+      return hit?.generatedImageUrl ?? null;
     } catch (error) {
       logger.error("Failed to find generated image for food:", error);
       return null;
     }
   }
 
-  /**
-   * Update all history items with the same normalized food name to use the same image
-   * This ensures consistency across different weights of the same food
-   */
+  /** Give every image-less item with the same food name this image. */
   async updateImageForSameFood(foodName: string, generatedImageUrl: string): Promise<void> {
     try {
-      const history = await this.getSearchHistory();
-      const normalizedName = this.normalizeFoodNameForComparison(foodName);
-      let updated = false;
-
-      const updatedHistory = history.map((item) => {
-        const itemNormalizedName = this.normalizeFoodNameForComparison(item.foodName);
-        if (itemNormalizedName === normalizedName && !item.generatedImageUrl) {
-          updated = true;
+      const target = normalizeFoodName(foodName);
+      const history = await this.read();
+      let changed = false;
+      const updated = history.map((item) => {
+        if (!item.generatedImageUrl && normalizeFoodName(item.foodName) === target) {
+          changed = true;
           return { ...item, generatedImageUrl };
         }
         return item;
       });
-
-      if (updated) {
-        await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updatedHistory));
-      }
+      if (changed) await writeStore(HISTORY_STORE, updated);
     } catch (error) {
       logger.error("Failed to update images for same food:", error);
     }
   }
 
-  /**
-   * Format timestamp for display
-   */
   formatTimestamp(timestamp: number): string {
     const date = new Date(timestamp);
     const now = new Date();
-
-    // If today, show time
     if (date.toDateString() === now.toDateString()) {
       return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     }
-
-    // If this week, show day name
-    const daysDiff = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
-    if (daysDiff < 7) {
-      const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-      return days[date.getDay()];
-    }
-
-    // Otherwise show date
+    const daysDiff = Math.floor((now.getTime() - date.getTime()) / 86_400_000);
+    if (daysDiff < 7) return date.toLocaleDateString([], { weekday: "short" });
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  private async read(): Promise<SearchHistoryItem[]> {
+    const items = await readStore(HISTORY_STORE);
+    return items.sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  private generateId(): string {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 11);
   }
 }
 

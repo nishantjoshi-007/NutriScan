@@ -14,13 +14,11 @@ module.exports = defineConfig([
       // Logging goes through src/utils/logger so production builds stay silent.
       "no-console": "error",
       "prettier/prettier": "warn",
-      // React Compiler rules shipped with eslint-config-expo 57. The findings are real
-      // (effects calling setState, functions used before declaration, refs read in render)
-      // and are fixed in plan.md Phase 5; until then they stay visible as warnings.
-      // Restore to "error" and enable the React Compiler once Phase 5 lands.
-      "react-hooks/immutability": "warn",
-      "react-hooks/set-state-in-effect": "warn",
-      "react-hooks/refs": "warn",
+      // React Compiler rules (eslint-config-expo 57). Fixed in Phase 5; the compiler is enabled
+      // in app.json, so these stay errors: a violation means a component may be mis-memoised.
+      "react-hooks/immutability": "error",
+      "react-hooks/set-state-in-effect": "error",
+      "react-hooks/refs": "error",
     },
   },
   {

@@ -5,6 +5,7 @@ import { CKD_DAILY_LIMITS, DailyLimits } from "../constants/ckdLimits";
 import i18n from "../i18n/i18n";
 import foodLogService from "./foodLogService";
 import { logger } from "../utils/logger";
+import { toLocalDateString } from "../utils/date";
 import { generateJson } from "./ai/geminiClient";
 import {
   NutritionResponse,
@@ -50,8 +51,7 @@ export class GeminiService {
   private async getTodayNutritionContext(): Promise<DailyNutritionContext> {
     const limits = this.dailyLimits;
     try {
-      const today = new Date().toISOString().split("T")[0];
-      const todayLog = await foodLogService.getFoodLogForDate(today);
+      const todayLog = await foodLogService.getFoodLogForDate(toLocalDateString());
       const currentIntake = {
         calories: todayLog.totalNutrients.calories,
         potassium: todayLog.totalNutrients.potassium,
@@ -173,16 +173,21 @@ ${this.kidneyGuidelines()}
   }
 
   async analyzeFoodFromText(foodDescription: string, weight: number, unit: string = "g"): Promise<NutritionData> {
+    const unitNote =
+      unit === "g"
+        ? `Set "weight" to ${weight}.`
+        : `The amount is given in "${unit}", not grams: estimate how many grams ${weight} ${unit} of this food weighs, analyse that amount, and set "weight" to your gram estimate.`;
     const prompt = `
 Analyze the food "${foodDescription}" and provide detailed nutrition information for ${weight} ${unit} of this food.
-For liquids, consider density and typical nutritional content per ml. Use standard nutritional databases and food
-composition data.
+${unitNote} For liquids, consider density and typical nutritional content per ml. Use standard nutritional databases
+and food composition data. Set "food" to a short, clean name for the food (not the user's raw text).
 ${this.getLanguageInstructions()}
 ${await this.getPersonalizedPortionInstructions()}
 ${this.kidneyGuidelines()}
 `;
     const result = await generateJson({ schema: NutritionResponseSchema, prompt });
-    return this.toNutritionData({ ...result, weight: result.weight || weight });
+    // For gram requests trust the request; for other units the model's gram estimate is the weight.
+    return this.toNutritionData({ ...result, weight: unit === "g" ? weight : result.weight });
   }
 
   async estimateWeightFromImage(imageUri: string, foodType?: string): Promise<WeightEstimate> {
@@ -233,7 +238,8 @@ Only include recipes a nephrologist would approve. Return only the JSON object d
     const prompt = `
 Provide detailed recipe information and a complete per-serving nutrition analysis for "${recipeName}" (${servings} servings).
 The recipe must be optimised for people with Chronic Kidney Disease (CKD): every ingredient and modification should support
-kidney health and be safe for CKD patients. Set "servings" to ${servings}.
+kidney health and be safe for CKD patients. Set "servings" to ${servings}, and set nutritionPerServing.weight to the
+weight in grams of one serving.
 ${this.getLanguageInstructions()}
 ${await this.getPersonalizedPortionInstructions()}
 ${this.kidneyGuidelines()}

@@ -39,87 +39,58 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
   const scrollViewRef = useRef<ScrollView>(null);
 
-  // Generate images for history items without images (one at a time via queue)
+  // Fill in thumbnails for history items that have neither a camera image nor a persisted
+  // generated one. Runs once per loaded history; the cleanup cancels a pass that is still going
+  // when the history reloads or the screen unmounts, so no state or storage write lands late.
+  // Storage writes for one item are awaited in sequence (never two writes to the same key at once).
   useEffect(() => {
-    const generateMissingImages = async () => {
-      // Group items by normalized food name to avoid duplicate generation
-      const processedFoodNames = new Set<string>();
+    if (history.length === 0) return;
+    let cancelled = false;
+    // Food name (normalised) -> image resolved earlier in this pass, so same-food items share one generation.
+    const resolvedByName = new Map<string, string>();
 
+    const removeLoading = (id: string) =>
+      setLoadingImages((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+
+    const run = async () => {
       for (const item of history) {
-        // Skip if item already has camera image
-        if (item.imageUri) {
-          continue;
-        }
+        if (cancelled) return;
+        if (item.imageUri || item.generatedImageUrl) continue;
 
-        // Skip if already has a persisted generated image
-        if (item.generatedImageUrl) {
-          setGeneratedImages((prev) => new Map(prev).set(item.id, item.generatedImageUrl!));
-          continue;
-        }
-
-        // Skip if we already have this in state or are loading it
-        if (generatedImages.has(item.id) || loadingImages.has(item.id)) {
-          continue;
-        }
-
-        // Normalize food name for deduplication
         const normalizedName = imageGenerationService.normalizeFoodName(item.foodName);
-
-        // Check if we already processed this food name in this batch
-        if (processedFoodNames.has(normalizedName)) {
-          // Find the image from a previously processed item with same food
-          const existingImage = Array.from(generatedImages.entries()).find(([id]) => {
-            const existingItem = history.find((h) => h.id === id);
-            return existingItem && imageGenerationService.normalizeFoodName(existingItem.foodName) === normalizedName;
-          });
-          if (existingImage) {
-            setGeneratedImages((prev) => new Map(prev).set(item.id, existingImage[1]));
-            // Save to history for persistence
-            searchHistoryService.updateGeneratedImageUrl(item.id, existingImage[1]);
-          }
-          continue;
-        }
-
-        // Check cache first - look for any cached image (thumbnail, hero, list, or recipe)
-        // This allows reusing images generated with any style from other screens
-        const cachedImage = await imageGenerationService.findAnyCachedImage(item.foodName);
-        if (cachedImage) {
-          setGeneratedImages((prev) => new Map(prev).set(item.id, cachedImage));
-          // Save to history for quick access next time
-          searchHistoryService.updateGeneratedImageUrl(item.id, cachedImage);
-          processedFoodNames.add(normalizedName);
-          continue;
-        }
-
-        // Mark as loading and add to processed
-        setLoadingImages((prev) => new Set(prev).add(item.id));
-        processedFoodNames.add(normalizedName);
-
         try {
-          // Queue system handles rate limiting
-          const imageUri = await imageGenerationService.generateFoodImage(item.foodName, "thumbnail");
-          if (imageUri) {
-            setGeneratedImages((prev) => new Map(prev).set(item.id, imageUri));
-            // Save to history for persistence
-            searchHistoryService.updateGeneratedImageUrl(item.id, imageUri);
-            // Also update other history items with the same food name
-            searchHistoryService.updateImageForSameFood(item.foodName, imageUri);
+          let imageUri = await imageGenerationService.findAnyCachedImage(item.foodName);
+          if (cancelled) return;
+          if (!imageUri) imageUri = resolvedByName.get(normalizedName) ?? null;
+          if (!imageUri) {
+            setLoadingImages((prev) => new Set(prev).add(item.id));
+            imageUri = await imageGenerationService.generateFoodImage(item.foodName, "thumbnail");
+            if (cancelled) return;
           }
+          if (!imageUri) continue;
+
+          const uri = imageUri;
+          resolvedByName.set(normalizedName, uri);
+          setGeneratedImages((prev) => new Map(prev).set(item.id, uri));
+          await searchHistoryService.updateImageForSameFood(item.foodName, uri);
+          await searchHistoryService.updateGeneratedImageUrl(item.id, uri);
         } catch (error) {
-          logger.debug("Failed to generate image for:", item.foodName);
+          logger.warn("Failed to generate image for history item:", item.foodName, error);
         } finally {
-          setLoadingImages((prev) => {
-            const newSet = new Set(prev);
-            newSet.delete(item.id);
-            return newSet;
-          });
+          if (!cancelled) removeLoading(item.id);
         }
       }
     };
 
-    if (history.length > 0) {
-      generateMissingImages();
-    }
+    run();
+    return () => {
+      cancelled = true;
+    };
   }, [history]);
 
   const loadHistory = async () => {

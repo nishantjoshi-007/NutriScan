@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { View, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl, Switch } from "react-native";
+import { View, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl, Switch, Linking } from "react-native";
 import { Text, Spinner } from "@ui-kitten/components";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
@@ -26,6 +26,20 @@ const RemindersScreen: React.FC = () => {
     navigation.goBack();
   };
 
+  const loadReminders = useCallback(async () => {
+    try {
+      const data = await reminderService.getAllReminders();
+      setReminders(data);
+      setGroupedReminders(reminderService.groupRemindersByDate(data));
+    } catch (error) {
+      logger.error("Failed to load reminders:", error);
+      Alert.alert(t("common.error"), t("reminders.failedToLoad"));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [t]);
+
   const handleClearAll = useCallback(() => {
     if (reminders.length === 0) return;
 
@@ -44,29 +58,28 @@ const RemindersScreen: React.FC = () => {
         },
       },
     ]);
-  }, [reminders.length, t]);
-
-  const loadReminders = async () => {
-    try {
-      const data = await reminderService.getAllReminders();
-      setReminders(data);
-      setGroupedReminders(reminderService.groupRemindersByDate(data));
-    } catch (error) {
-      logger.error("Failed to load reminders:", error);
-      Alert.alert(t("common.error"), t("reminders.failedToLoad"));
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  }, [reminders.length, t, loadReminders]);
 
   useFocusEffect(
     useCallback(() => {
       loadReminders();
-      // Request notification permissions
-      reminderService.requestPermissions();
-    }, [])
+    }, [loadReminders])
   );
+
+  /**
+   * Ask for notification permission right before a reminder is saved (never on focus). Returns false
+   * after telling the user how to fix a denial.
+   */
+  const ensureNotificationPermission = async (): Promise<boolean> => {
+    const { granted } = await reminderService.requestPermissions();
+    if (granted) return true;
+
+    Alert.alert(t("reminders.permissionDeniedTitle"), t("reminders.permissionDeniedBody"), [
+      { text: t("home.cancel"), style: "cancel" },
+      { text: t("reminders.openSettings"), onPress: () => Linking.openSettings() },
+    ]);
+    return false;
+  };
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -91,6 +104,8 @@ const RemindersScreen: React.FC = () => {
     notes?: string;
   }) => {
     try {
+      if (!(await ensureNotificationPermission())) return;
+
       if (editingReminder) {
         await reminderService.updateReminder(editingReminder.id, data);
       } else {
@@ -110,6 +125,7 @@ const RemindersScreen: React.FC = () => {
       loadReminders();
     } catch (error) {
       logger.error("Failed to toggle reminder:", error);
+      Alert.alert(t("common.error"), t("reminders.updateFailed"));
     }
   };
 

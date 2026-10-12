@@ -14,18 +14,6 @@ export interface WeightEstimate {
 }
 
 /**
- * Volume estimation result
- */
-export interface VolumeEstimate {
-  volume: number; // in cm³
-  weight: number; // in grams
-  confidence: number; // 0-1
-  detectedFood?: string;
-  estimationMethod: "gemini" | "manual";
-  geminiAnalysis?: string;
-}
-
-/**
  * Daily nutrition context for personalized recommendations
  */
 export interface DailyNutritionContext {

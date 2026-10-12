@@ -1,65 +1,100 @@
-import React, { useState, useEffect } from "react";
-import { StyleSheet, Image, Alert, ScrollView } from "react-native";
-import { Layout, Text, Input, Button, Card, Spinner, Modal, Toggle, Divider } from "@ui-kitten/components";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { StyleSheet, Alert, ScrollView } from "react-native";
+import { Layout, Text, Input, Button, Card, Spinner, Toggle } from "@ui-kitten/components";
 import { useTranslation } from "react-i18next";
-import VolumeEstimationService from "../services/volumeEstimationService";
-import GeminiService from "../services/geminiService";
+import gemini from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
 import { WeightInputScreenProps } from "../types/navigation";
-import { VolumeEstimate } from "../types/services";
+import { WeightEstimate } from "../types/services";
+import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
 import { logger } from "../utils/logger";
 
 export default function WeightInputScreen({ navigation, route }: WeightInputScreenProps) {
   const { t } = useTranslation();
   const { imageUri } = route.params;
-  const [weight, setWeight] = useState("");
+  // Two separate inputs: what the AI suggested (fine-tunable) and what the user typed by hand.
+  // Switching the toggle swaps between them; neither overwrites the other.
+  const [autoWeight, setAutoWeight] = useState("");
+  const [manualWeight, setManualWeight] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [useAutoWeight, setUseAutoWeight] = useState(true);
-  const [volumeEstimate, setVolumeEstimate] = useState<VolumeEstimate | null>(null);
+  const [estimate, setEstimate] = useState<WeightEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
+  // Mirrors `useAutoWeight` so an in-flight request can read the toggle at resolution time.
+  const autoEnabledRef = useRef(true);
+  // Monotonic id so a slower earlier response (or one from before "Try again") is dropped.
+  const requestIdRef = useRef(0);
+  const requestedOnMountRef = useRef(false);
 
+  // Named function expression so "Try again" can re-enter without referencing the const before
+  // it is declared (React Compiler `react-hooks/immutability`).
+  const estimateWeight = useCallback(
+    async function runEstimate(): Promise<void> {
+      const requestId = ++requestIdRef.current;
+      setIsEstimating(true);
+      try {
+        const result = await gemini.estimateWeightFromImage(imageUri);
+        if (requestId !== requestIdRef.current) return; // superseded by a newer request
+        // Cache the estimate for this visit so toggling auto back on never re-calls the model.
+        setEstimate(result);
+        // Only touch the visible weight if the user still wants the automatic estimate.
+        if (autoEnabledRef.current) setAutoWeight(String(result.weight));
+      } catch (error) {
+        if (requestId !== requestIdRef.current) return;
+        logger.error("Weight estimation failed:", error);
+        // The user already switched to manual input: do not interrupt them.
+        if (!autoEnabledRef.current) return;
+        Alert.alert(t("weightInput.estimationFailed"), t(aiErrorMessageKey(error)), [
+          {
+            text: t("weightInput.manualInput"),
+            onPress: () => {
+              autoEnabledRef.current = false;
+              setUseAutoWeight(false);
+            },
+          },
+          { text: t("results.tryAgain"), onPress: () => void runEstimate() },
+        ]);
+      } finally {
+        if (requestId === requestIdRef.current) setIsEstimating(false);
+      }
+    },
+    [imageUri, t]
+  );
+
+  // Estimate once when the screen opens (guarded so StrictMode / dependency changes never re-request).
   useEffect(() => {
-    if (useAutoWeight) {
-      estimateWeight();
-    }
-  }, [useAutoWeight]);
+    if (requestedOnMountRef.current) return;
+    requestedOnMountRef.current = true;
+    void estimateWeight();
+  }, [estimateWeight]);
 
-  const estimateWeight = async () => {
-    if (!useAutoWeight) return;
-
-    setIsEstimating(true);
-    try {
-      // Use Gemini AI to estimate weight from image
-      const estimate = await VolumeEstimationService.estimateWeightFromImage(imageUri);
-      setVolumeEstimate(estimate);
-      setWeight(estimate.weight.toString());
-    } catch (error) {
-      logger.error("Weight estimation failed:", error);
-      Alert.alert(t("weightInput.estimationFailed"), t(aiErrorMessageKey(error)), [
-        { text: t("weightInput.manualInput"), onPress: () => setUseAutoWeight(false) },
-        { text: t("results.tryAgain"), onPress: estimateWeight },
-      ]);
-    } finally {
-      setIsEstimating(false);
+  const handleToggleAuto = (checked: boolean) => {
+    autoEnabledRef.current = checked;
+    setUseAutoWeight(checked);
+    if (!checked) return;
+    if (estimate) {
+      setAutoWeight(String(estimate.weight));
+      return;
     }
+    // No cached estimate (the first attempt failed) and nothing in flight: ask once more.
+    if (!isEstimating) void estimateWeight();
   };
 
-  const handleWeightChange = (text: string) => {
-    // Only allow numbers and one decimal point
-    const numericText = text.replace(/[^0-9.]/g, "");
-    const decimalCount = (numericText.match(/\./g) || []).length;
+  const weight = useAutoWeight ? autoWeight : manualWeight;
 
-    if (decimalCount <= 1) {
-      setWeight(numericText);
+  const handleWeightChange = (text: string) => {
+    const numericText = sanitizeNumericInput(text);
+    if (useAutoWeight) {
+      setAutoWeight(numericText);
+    } else {
+      setManualWeight(numericText);
     }
   };
 
   const analyzeFood = async () => {
-    const weightValue = parseFloat(weight);
-    const validation = VolumeEstimationService.validateWeight(weightValue);
-
-    if (!validation.isValid) {
-      Alert.alert(t("weightInput.invalidWeight"), validation.error);
+    const validation = validateWeightInput(weight);
+    if (!validation.ok) {
+      Alert.alert(t("weightInput.invalidWeight"), t(validation.errorKey));
       return;
     }
 
@@ -68,7 +103,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
     try {
       navigation.navigate("Results", {
         imageUri,
-        weight: weightValue,
+        weight: validation.grams,
         calories: 0, // Will be calculated in ResultsScreen
         confidence: 0, // Will be calculated in ResultsScreen
         summary: {
@@ -94,51 +129,49 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
     }
   };
 
-  const quickWeightButtons = VolumeEstimationService.getQuickWeightSuggestions();
-
   const renderUnitAccessory = () => (
     <Text category="s1" appearance="hint">
       {t("weightInput.grams")}
     </Text>
   );
 
-  const renderVolumeEstimateCard = () => {
-    if (!volumeEstimate || !useAutoWeight) return null;
-
-    const isGeminiEstimate = volumeEstimate.estimationMethod === "gemini";
+  const renderEstimateCard = () => {
+    if (!estimate || !useAutoWeight) return null;
 
     return (
-      <Card style={styles.estimateCard} status={volumeEstimate.confidence > 0.7 ? "success" : "warning"}>
+      <Card style={styles.estimateCard} status={estimate.confidence > 0.7 ? "success" : "warning"}>
         <Layout level="1">
           <Text category="h6" style={styles.estimateTitle}>
-            {isGeminiEstimate ? "🧠 " + t("weightInput.aiSmartEstimate") : "🤖 " + t("weightInput.basicVolumeEstimate")}
+            {"🧠 " + t("weightInput.aiSmartEstimate")}
           </Text>
           <Layout style={styles.estimateDetails} level="1">
-            <Text category="s1">
-              {t("weightInput.volume")}: ~{Math.round(volumeEstimate.volume)} cm³
-            </Text>
-            <Text category="s1">
-              {t("weightInput.estimatedWeight")}: {volumeEstimate.weight}g
-            </Text>
-            {volumeEstimate.detectedFood && (
+            {estimate.volume != null && (
               <Text category="s1">
-                {t("weightInput.detected")}: {volumeEstimate.detectedFood}
+                {t("weightInput.volume")}: ~{Math.round(estimate.volume)} cm³
+              </Text>
+            )}
+            <Text category="s1">
+              {t("weightInput.estimatedWeight")}: {estimate.weight}g
+            </Text>
+            {estimate.detectedFood && (
+              <Text category="s1">
+                {t("weightInput.detected")}: {estimate.detectedFood}
               </Text>
             )}
             <Text category="c1" appearance="hint">
-              {t("weightInput.confidence")}: {Math.round(volumeEstimate.confidence * 100)}%
+              {t("weightInput.confidence")}: {Math.round(estimate.confidence * 100)}%
             </Text>
             <Text category="c1" appearance="hint">
               {t("weightInput.method")}: {t("weightInput.aiImageAnalysis")}
             </Text>
           </Layout>
-          {volumeEstimate.geminiAnalysis && (
+          {estimate.reasoning && (
             <Layout style={styles.geminiAnalysis} level="1">
               <Text category="c1" appearance="hint" style={styles.analysisTitle}>
                 💡 {t("weightInput.aiReasoning")}:
               </Text>
               <Text category="c1" appearance="hint" style={styles.analysisText}>
-                {volumeEstimate.geminiAnalysis}
+                {estimate.reasoning}
               </Text>
             </Layout>
           )}
@@ -158,7 +191,12 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
                 <Text category="s1" style={styles.toggleLabel}>
                   {t("weightInput.estimateWeight")}
                 </Text>
-                <Toggle checked={useAutoWeight} onChange={setUseAutoWeight} status="primary" />
+                <Toggle
+                  testID="auto-weight-toggle"
+                  checked={useAutoWeight}
+                  onChange={handleToggleAuto}
+                  status="primary"
+                />
               </Layout>
               <Text category="c1" appearance="hint">
                 {t("weightInput.aiEstimate")}
@@ -166,11 +204,11 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
             </Layout>
           </Card>
 
-          {/* Volume Estimate Display */}
-          {renderVolumeEstimateCard()}
+          {/* AI Estimate Display */}
+          {renderEstimateCard()}
 
           {/* Loading State for Estimation */}
-          {isEstimating && (
+          {isEstimating && useAutoWeight && (
             <Card style={styles.loadingCard}>
               <Layout style={styles.loadingContainer} level="1">
                 <Spinner size="large" status="primary" />
@@ -192,6 +230,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
 
             {/* Manual Input */}
             <Input
+              testID="weight-input"
               style={styles.weightInput}
               value={weight}
               onChangeText={handleWeightChange}
@@ -201,7 +240,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
               accessoryRight={renderUnitAccessory}
               size="large"
               status="primary"
-              disabled={isEstimating}
+              disabled={useAutoWeight && isEstimating}
             />
 
             {!useAutoWeight && (
@@ -211,18 +250,21 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
                   {t("weightInput.quickSelect")}
                 </Text>
                 <Layout style={styles.quickButtonsContainer} level="1">
-                  {quickWeightButtons.map((button) => (
-                    <Button
-                      key={button.value}
-                      style={styles.quickButton}
-                      status={weight === button.value.toString() ? "primary" : "basic"}
-                      appearance={weight === button.value.toString() ? "filled" : "outline"}
-                      size="small"
-                      onPress={() => setWeight(button.value.toString())}
-                    >
-                      {button.label}
-                    </Button>
-                  ))}
+                  {QUICK_WEIGHTS.map((option) => {
+                    const selected = manualWeight === String(option.grams);
+                    return (
+                      <Button
+                        key={option.grams}
+                        style={styles.quickButton}
+                        status={selected ? "primary" : "basic"}
+                        appearance={selected ? "filled" : "outline"}
+                        size="small"
+                        onPress={() => setManualWeight(String(option.grams))}
+                      >
+                        {t(option.labelKey)}
+                      </Button>
+                    );
+                  })}
                 </Layout>
               </>
             )}
@@ -233,7 +275,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
               status="primary"
               size="large"
               onPress={analyzeFood}
-              disabled={!weight || isProcessing || isEstimating}
+              disabled={!weight || isProcessing || (useAutoWeight && isEstimating)}
               accessoryLeft={isProcessing ? () => <Spinner size="small" status="control" /> : undefined}
             >
               {isProcessing ? t("weightInput.analyzing") : t("weightInput.analyzeNutrition")}
@@ -298,10 +340,6 @@ const styles = StyleSheet.create({
     fontStyle: "italic",
     lineHeight: 16,
   },
-  tipText: {
-    fontStyle: "italic",
-    textAlign: "center",
-  },
   loadingCard: {
     marginBottom: 16,
   },
@@ -325,9 +363,6 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   weightInput: {
-    marginBottom: 16,
-  },
-  referenceButton: {
     marginBottom: 16,
   },
   quickSelectLabel: {

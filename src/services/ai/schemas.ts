@@ -104,14 +104,16 @@ export const NutritionResponseSchema = z.object({
   vitamins: VitaminsSchema,
   minerals: MineralsSchema,
   renalDiet: RenalDietSchema,
-  weight: grams.describe("The analysed weight in grams; echo the requested weight"),
+  weight: grams.describe(
+    "The analysed amount in grams. Echo the requested grams; if the request used another unit (ml, cup, piece…), set this to your gram estimate of that amount"
+  ),
   confidence: z.number().min(0).max(1).describe("0–1 confidence in the identification and values"),
 });
 export type NutritionResponse = z.infer<typeof NutritionResponseSchema>;
 
 /** Per-serving nutrition inside a recipe: same shape, weight and confidence optional. */
 export const NutritionPerServingSchema = NutritionResponseSchema.extend({
-  weight: grams.optional(),
+  weight: grams.describe("Weight of ONE serving in grams (the analysed amount)"),
   confidence: z.number().min(0).max(1).optional(),
 });
 

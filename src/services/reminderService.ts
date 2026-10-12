@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import {
@@ -6,22 +5,120 @@ import {
   CreateReminderData,
   UpdateReminderData,
   GroupedReminders,
+  NotificationPermissionResult,
   getCategoryConfig,
+  isRearmedRepeat,
 } from "../types/reminder";
+import { defineStore, readStore, writeStore, clearStore } from "./storage";
 import { logger } from "../utils/logger";
+import i18n from "../i18n/i18n";
 
-const STORAGE_KEY = "@nutriscan_reminders";
+/** Version 0 was a bare array of reminders; version 1 is the same items in the store envelope. */
+const remindersStore = defineStore<Reminder>({
+  key: "@nutriscan_reminders",
+  version: 1,
+  migrations: [(items) => items],
+});
+
+const ANDROID_CHANNEL_ID = "reminders";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Configure notification handler
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: true,
     shouldShowBanner: true,
     shouldShowList: true,
   }),
 });
+
+/** A Date on the given local calendar day carrying `anchor`'s wall-clock time (DST-safe). */
+function atWallClock(anchor: Date, year: number, monthIndex: number, day: number): Date {
+  return new Date(
+    year,
+    monthIndex,
+    day,
+    anchor.getHours(),
+    anchor.getMinutes(),
+    anchor.getSeconds(),
+    anchor.getMilliseconds()
+  );
+}
+
+function daysInMonth(year: number, monthIndex: number): number {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+/** Whole local days from `a`'s day to `b`'s day; negative when b is earlier. */
+function localDaysBetween(a: Date, b: Date): number {
+  const dayA = new Date(a.getFullYear(), a.getMonth(), a.getDate()).getTime();
+  const dayB = new Date(b.getFullYear(), b.getMonth(), b.getDate()).getTime();
+  return Math.round((dayB - dayA) / DAY_MS);
+}
+
+/**
+ * Next time strictly after `now` at which a reminder should fire, anchored on `dateTime` and keeping
+ * its wall-clock time. Pure; see the `RepeatType` doc for each schedule.
+ *
+ * - `none`: `dateTime` if it is still in the future, otherwise null.
+ * - `daily` / `weekly`: null; the OS repeating trigger handles them.
+ * - `every_other_day` / `twice_weekly` / `biweekly` / `monthly`: the next occurrence.
+ */
+export function nextOccurrence(reminder: Pick<Reminder, "dateTime" | "repeat">, now: Date): Date | null {
+  const anchor = new Date(reminder.dateTime);
+  if (Number.isNaN(anchor.getTime())) return null;
+  const nowMs = now.getTime();
+
+  switch (reminder.repeat) {
+    case "none":
+      return anchor.getTime() > nowMs ? anchor : null;
+    case "daily":
+    case "weekly":
+      return null;
+    case "every_other_day":
+    case "biweekly": {
+      const step = reminder.repeat === "every_other_day" ? 2 : 14;
+      if (anchor.getTime() > nowMs) return anchor;
+      // Jump close to `now`, then step forward until strictly after it.
+      const elapsedDays = Math.max(0, localDaysBetween(anchor, now));
+      let n = Math.max(0, Math.floor(elapsedDays / step) - 1);
+      for (;;) {
+        const candidate = atWallClock(anchor, anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + n * step);
+        if (candidate.getTime() > nowMs) return candidate;
+        n += 1;
+      }
+    }
+    case "twice_weekly": {
+      if (anchor.getTime() > nowMs) return anchor;
+      const elapsedDays = Math.max(0, localDaysBetween(anchor, now));
+      let week = Math.max(0, Math.floor(elapsedDays / 7) - 1);
+      for (;;) {
+        for (const offset of [0, 3]) {
+          const dayOffset = week * 7 + offset;
+          const candidate = atWallClock(anchor, anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + dayOffset);
+          if (candidate.getTime() > nowMs) return candidate;
+        }
+        week += 1;
+      }
+    }
+    case "monthly": {
+      if (anchor.getTime() > nowMs) return anchor;
+      const dayOfMonth = anchor.getDate();
+      const elapsedMonths = (now.getFullYear() - anchor.getFullYear()) * 12 + (now.getMonth() - anchor.getMonth());
+      let m = Math.max(0, elapsedMonths - 1);
+      for (;;) {
+        const year = anchor.getFullYear() + Math.floor((anchor.getMonth() + m) / 12);
+        const monthIndex = (anchor.getMonth() + m) % 12;
+        const candidate = atWallClock(anchor, year, monthIndex, Math.min(dayOfMonth, daysInMonth(year, monthIndex)));
+        if (candidate.getTime() > nowMs) return candidate;
+        m += 1;
+      }
+    }
+    default:
+      return null;
+  }
+}
 
 class ReminderService {
   private static instance: ReminderService;
@@ -36,51 +133,53 @@ class ReminderService {
   }
 
   /**
-   * Request notification permissions
+   * Android 8+ requires a channel; this one carries the importance / vibration the reminders use.
+   * Idempotent, so it is safe to call before every schedule.
    */
-  async requestPermissions(): Promise<boolean> {
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    let finalStatus = existingStatus;
+  private async ensureAndroidChannel(): Promise<void> {
+    if (Platform.OS !== "android") return;
+    await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+      name: "Health Reminders",
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: "#4CAF50",
+      sound: "default",
+    });
+  }
 
-    if (existingStatus !== "granted") {
-      const { status } = await Notifications.requestPermissionsAsync();
-      finalStatus = status;
+  /**
+   * Request notification permissions. Does not prompt again once granted. When `granted` is false and
+   * `canAskAgain` is false, the OS will not show the prompt again and the user must use Settings.
+   */
+  async requestPermissions(): Promise<NotificationPermissionResult> {
+    const existing = await Notifications.getPermissionsAsync();
+    let response = existing;
+
+    if (existing.status !== "granted") {
+      response = await Notifications.requestPermissionsAsync();
     }
 
-    if (finalStatus !== "granted") {
-      return false;
+    const granted = response.status === "granted";
+    if (granted) {
+      await this.ensureAndroidChannel();
     }
 
-    // Set up Android notification channel
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("reminders", {
-        name: "Health Reminders",
-        importance: Notifications.AndroidImportance.HIGH,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: "#4CAF50",
-        sound: "default",
-      });
-    }
-
-    return true;
+    return { granted, canAskAgain: response.canAskAgain };
   }
 
   /**
    * Generate unique ID
    */
   private generateId(): string {
-    return `reminder_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    return `reminder_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
   }
 
   /**
-   * Get all reminders from storage
+   * Get all reminders from storage, sorted by dateTime
    */
   async getAllReminders(): Promise<Reminder[]> {
     try {
-      const data = await AsyncStorage.getItem(STORAGE_KEY);
-      if (!data) return [];
-      const reminders: Reminder[] = JSON.parse(data);
-      // Sort by dateTime
+      const reminders = await readStore(remindersStore);
       return reminders.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
     } catch (error) {
       logger.error("Failed to get reminders:", error);
@@ -96,125 +195,124 @@ class ReminderService {
     return reminders.find((r) => r.id === id) || null;
   }
 
-  /**
-   * Save reminders to storage
-   */
   private async saveReminders(reminders: Reminder[]): Promise<void> {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(reminders));
+    await writeStore(remindersStore, reminders);
   }
 
   /**
-   * Schedule a notification for a reminder
+   * Schedule the notification for a reminder. `daily` and `weekly` use native repeating triggers;
+   * everything else is a one-shot DATE trigger at `nextOccurrence(reminder, now)` and is re-armed by
+   * `rescheduleRepeatingReminders`. Returns the notification id, or null when nothing was scheduled.
    */
-  async scheduleNotification(reminder: Reminder): Promise<string | null> {
+  async scheduleNotification(reminder: Reminder, now: Date = new Date()): Promise<string | null> {
     if (!reminder.enabled) return null;
 
-    const categoryConfig = getCategoryConfig(reminder.category);
-    const triggerDate = new Date(reminder.dateTime);
+    const trigger = this.buildTrigger(reminder, now);
+    if (!trigger) return null;
 
-    // Don't schedule if the date is in the past and not repeating
-    if (triggerDate.getTime() < Date.now() && reminder.repeat === "none") {
-      return null;
-    }
+    const categoryConfig = getCategoryConfig(reminder.category);
 
     try {
-      let trigger: Notifications.NotificationTriggerInput;
-
-      if (reminder.repeat === "none") {
-        // One-time notification
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: triggerDate,
-        };
-      } else if (reminder.repeat === "daily") {
-        // Daily repeating
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DAILY,
-          hour: triggerDate.getHours(),
-          minute: triggerDate.getMinutes(),
-        };
-      } else if (reminder.repeat === "weekly") {
-        // Weekly repeating
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-          weekday: triggerDate.getDay() + 1, // 1-7 (Sunday = 1)
-          hour: triggerDate.getHours(),
-          minute: triggerDate.getMinutes(),
-        };
-      } else if (reminder.repeat === "every_other_day") {
-        // Every other day - schedule next occurrence
-        const now = new Date();
-        let nextTrigger = new Date(triggerDate);
-        while (nextTrigger.getTime() < now.getTime()) {
-          nextTrigger.setDate(nextTrigger.getDate() + 2);
-        }
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: nextTrigger,
-        };
-      } else if (reminder.repeat === "twice_weekly") {
-        // Twice a week (Mon & Thu typically) - schedule next occurrence
-        const now = new Date();
-        let nextTrigger = new Date(triggerDate);
-        // Find next Monday or Thursday
-        while (nextTrigger.getTime() < now.getTime()) {
-          const day = nextTrigger.getDay();
-          if (day === 1) {
-            // Monday -> Thursday (3 days)
-            nextTrigger.setDate(nextTrigger.getDate() + 3);
-          } else if (day === 4) {
-            // Thursday -> Monday (4 days)
-            nextTrigger.setDate(nextTrigger.getDate() + 4);
-          } else {
-            // Find next Monday or Thursday
-            const daysUntilMon = (8 - day) % 7 || 7;
-            const daysUntilThu = (11 - day) % 7 || 7;
-            nextTrigger.setDate(nextTrigger.getDate() + Math.min(daysUntilMon, daysUntilThu));
-          }
-        }
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: nextTrigger,
-        };
-      } else if (reminder.repeat === "biweekly") {
-        // Every 2 weeks - schedule next occurrence
-        const now = new Date();
-        let nextTrigger = new Date(triggerDate);
-        while (nextTrigger.getTime() < now.getTime()) {
-          nextTrigger.setDate(nextTrigger.getDate() + 14);
-        }
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: nextTrigger,
-        };
-      } else {
-        // Monthly - schedule for the same day each month
-        const now = new Date();
-        let nextTrigger = new Date(triggerDate);
-        while (nextTrigger.getTime() < now.getTime()) {
-          nextTrigger.setMonth(nextTrigger.getMonth() + 1);
-        }
-        trigger = {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: nextTrigger,
-        };
-      }
-
-      const notificationId = await Notifications.scheduleNotificationAsync({
+      await this.ensureAndroidChannel();
+      return await Notifications.scheduleNotificationAsync({
         content: {
           title: `${categoryConfig.icon} ${reminder.title}`,
-          body: reminder.notes || "Tap to view details",
+          body: reminder.notes || i18n.t("reminders.notificationBody"),
           sound: true,
           priority: Notifications.AndroidNotificationPriority.HIGH,
           data: { reminderId: reminder.id },
         },
         trigger,
       });
-
-      return notificationId;
     } catch (error) {
       logger.error("Failed to schedule notification:", error);
       return null;
+    }
+  }
+
+  private buildTrigger(reminder: Reminder, now: Date): Notifications.NotificationTriggerInput | null {
+    const anchor = new Date(reminder.dateTime);
+    if (Number.isNaN(anchor.getTime())) return null;
+    const channelId = Platform.OS === "android" ? ANDROID_CHANNEL_ID : undefined;
+
+    if (reminder.repeat === "daily") {
+      return {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        channelId,
+        hour: anchor.getHours(),
+        minute: anchor.getMinutes(),
+      };
+    }
+    if (reminder.repeat === "weekly") {
+      return {
+        type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+        channelId,
+        weekday: anchor.getDay() + 1, // 1-7 (Sunday = 1)
+        hour: anchor.getHours(),
+        minute: anchor.getMinutes(),
+      };
+    }
+
+    const next = nextOccurrence(reminder, now);
+    if (!next) return null;
+    return { type: Notifications.SchedulableTriggerInputTypes.DATE, channelId, date: next };
+  }
+
+  /**
+   * Schedule (or clear) the notification for a reminder and return a copy carrying the resulting
+   * `notificationId` / `nextTriggerAt`. Does not touch storage.
+   */
+  private async arm(reminder: Reminder, now: Date = new Date()): Promise<Reminder> {
+    if (!reminder.enabled) {
+      return { ...reminder, notificationId: undefined, nextTriggerAt: undefined };
+    }
+    const notificationId = await this.scheduleNotification(reminder, now);
+    const isOneShot = reminder.repeat === "none" || isRearmedRepeat(reminder.repeat);
+    const next = notificationId && isOneShot ? nextOccurrence(reminder, now) : null;
+    return {
+      ...reminder,
+      notificationId: notificationId ?? undefined,
+      nextTriggerAt: next ? next.toISOString() : undefined,
+    };
+  }
+
+  /**
+   * Re-arm enabled reminders whose repeat has no native trigger (every_other_day, twice_weekly,
+   * biweekly, monthly) when their one-shot notification has fired or gone missing. Runs at app start,
+   * on foreground and when a notification arrives, so it never throws. Returns how many were re-armed.
+   */
+  async rescheduleRepeatingReminders(): Promise<number> {
+    try {
+      const reminders = await readStore(remindersStore);
+      const needsRearm = (r: Reminder) => r.enabled && isRearmedRepeat(r.repeat);
+      if (!reminders.some(needsRearm)) return 0;
+
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+      const scheduledIds = new Set(scheduled.map((s) => s.identifier));
+      const now = new Date();
+      let rearmed = 0;
+
+      for (let i = 0; i < reminders.length; i++) {
+        const reminder = reminders[i];
+        if (!needsRearm(reminder)) continue;
+
+        const stillScheduled = reminder.notificationId ? scheduledIds.has(reminder.notificationId) : false;
+        const storedNext = reminder.nextTriggerAt ? new Date(reminder.nextTriggerAt).getTime() : NaN;
+        const nextIsPast = !Number.isNaN(storedNext) && storedNext <= now.getTime();
+        if (stillScheduled && !nextIsPast) continue;
+
+        if (reminder.notificationId && stillScheduled) {
+          await this.cancelNotification(reminder.notificationId);
+        }
+        reminders[i] = await this.arm(reminder, now);
+        rearmed += 1;
+      }
+
+      if (rearmed > 0) await this.saveReminders(reminders);
+      return rearmed;
+    } catch (error) {
+      logger.warn("Failed to re-arm repeating reminders:", error);
+      return 0;
     }
   }
 
@@ -236,7 +334,7 @@ class ReminderService {
     const reminders = await this.getAllReminders();
     const now = Date.now();
 
-    const newReminder: Reminder = {
+    const newReminder = await this.arm({
       id: this.generateId(),
       title: data.title,
       category: data.category,
@@ -246,13 +344,7 @@ class ReminderService {
       enabled: true,
       createdAt: now,
       updatedAt: now,
-    };
-
-    // Schedule notification
-    const notificationId = await this.scheduleNotification(newReminder);
-    if (notificationId) {
-      newReminder.notificationId = notificationId;
-    }
+    });
 
     reminders.push(newReminder);
     await this.saveReminders(reminders);
@@ -271,25 +363,15 @@ class ReminderService {
 
     const oldReminder = reminders[index];
 
-    // Cancel old notification if exists
     if (oldReminder.notificationId) {
       await this.cancelNotification(oldReminder.notificationId);
     }
 
-    // Update reminder
-    const updatedReminder: Reminder = {
+    const updatedReminder = await this.arm({
       ...oldReminder,
       ...updates,
       updatedAt: Date.now(),
-    };
-
-    // Schedule new notification if enabled
-    if (updatedReminder.enabled) {
-      const notificationId = await this.scheduleNotification(updatedReminder);
-      updatedReminder.notificationId = notificationId || undefined;
-    } else {
-      updatedReminder.notificationId = undefined;
-    }
+    });
 
     reminders[index] = updatedReminder;
     await this.saveReminders(reminders);
@@ -308,7 +390,6 @@ class ReminderService {
 
     const reminder = reminders[index];
 
-    // Cancel notification if exists
     if (reminder.notificationId) {
       await this.cancelNotification(reminder.notificationId);
     }
@@ -335,7 +416,7 @@ class ReminderService {
   async getUpcomingReminders(): Promise<Reminder[]> {
     const reminders = await this.getAllReminders();
     const now = new Date();
-    const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const weekFromNow = new Date(now.getTime() + 7 * DAY_MS);
 
     return reminders.filter((r) => {
       const reminderDate = new Date(r.dateTime);
@@ -349,8 +430,8 @@ class ReminderService {
   groupRemindersByDate(reminders: Reminder[]): GroupedReminders[] {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
-    const weekFromNow = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const tomorrow = new Date(today.getTime() + DAY_MS);
+    const weekFromNow = new Date(today.getTime() + 7 * DAY_MS);
 
     const groups: { [key: string]: { titleKey: string; data: Reminder[] } } = {
       today: { titleKey: "reminders.groups.today", data: [] },
@@ -360,43 +441,41 @@ class ReminderService {
       past: { titleKey: "reminders.groups.past", data: [] },
     };
 
+    const bucketByDay = (reminder: Reminder, date: Date) => {
+      const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      if (day.getTime() === today.getTime()) {
+        groups.today.data.push(reminder);
+      } else if (day.getTime() === tomorrow.getTime()) {
+        groups.tomorrow.data.push(reminder);
+      } else if (day > today && day < weekFromNow) {
+        groups.thisWeek.data.push(reminder);
+      } else if (day >= weekFromNow) {
+        groups.later.data.push(reminder);
+      } else {
+        groups.past.data.push(reminder);
+      }
+    };
+
     reminders.forEach((reminder) => {
       const reminderDate = new Date(reminder.dateTime);
-      const reminderDay = new Date(reminderDate.getFullYear(), reminderDate.getMonth(), reminderDate.getDate());
 
-      // For repeating reminders, calculate next occurrence
-      if (reminder.repeat !== "none") {
-        // Show in appropriate section based on next occurrence
-        if (reminder.repeat === "daily") {
+      if (reminder.repeat === "daily") {
+        groups.today.data.push(reminder);
+      } else if (reminder.repeat === "weekly") {
+        if (reminderDate.getDay() === now.getDay()) {
           groups.today.data.push(reminder);
         } else {
-          // Weekly/monthly - check if it falls within this week
-          const dayOfWeek = reminderDate.getDay();
-          const todayDayOfWeek = now.getDay();
-
-          if (dayOfWeek === todayDayOfWeek) {
-            groups.today.data.push(reminder);
-          } else {
-            groups.thisWeek.data.push(reminder);
-          }
-        }
-      } else {
-        // One-time reminder
-        if (reminderDay.getTime() === today.getTime()) {
-          groups.today.data.push(reminder);
-        } else if (reminderDay.getTime() === tomorrow.getTime()) {
-          groups.tomorrow.data.push(reminder);
-        } else if (reminderDay > today && reminderDay < weekFromNow) {
           groups.thisWeek.data.push(reminder);
-        } else if (reminderDay >= weekFromNow) {
-          groups.later.data.push(reminder);
-        } else {
-          groups.past.data.push(reminder);
         }
+      } else if (isRearmedRepeat(reminder.repeat)) {
+        // Place by the actual next occurrence (one-shot, re-armed repeats)
+        const next = nextOccurrence(reminder, now);
+        bucketByDay(reminder, next ?? reminderDate);
+      } else {
+        bucketByDay(reminder, reminderDate);
       }
     });
 
-    // Convert to array and filter out empty groups
     const result: GroupedReminders[] = [];
 
     if (groups.today.data.length > 0) {
@@ -454,14 +533,13 @@ class ReminderService {
   async clearAllReminders(): Promise<void> {
     const reminders = await this.getAllReminders();
 
-    // Cancel all notifications
     for (const reminder of reminders) {
       if (reminder.notificationId) {
         await this.cancelNotification(reminder.notificationId);
       }
     }
 
-    await AsyncStorage.removeItem(STORAGE_KEY);
+    await clearStore(remindersStore);
   }
 
   /**
@@ -471,7 +549,7 @@ class ReminderService {
     const reminders = await this.getAllReminders();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+    const tomorrow = new Date(today.getTime() + DAY_MS);
 
     const todayReminders = reminders.filter((r) => {
       if (r.repeat === "daily") return true;

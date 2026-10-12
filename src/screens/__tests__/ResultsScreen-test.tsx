@@ -1,8 +1,16 @@
 import React from "react";
-import { render } from "@testing-library/react-native";
+import { Alert } from "react-native";
+import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import ResultsScreen from "../ResultsScreen";
 import gemini from "../../services/geminiService";
+import searchHistoryService from "../../services/searchHistoryService";
+import foodLogService from "../../services/foodLogService";
+import imageGenerationService from "../../services/imageGenerationService";
+import { toLocalDateString } from "../../utils/date";
+
+// The default export is a mocked object; go through an alias so the import plugin does not read it as a namespace.
+const imageMocks = imageGenerationService as unknown as { generateFoodImage: jest.Mock };
 
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
@@ -129,5 +137,71 @@ describe("<ResultsScreen /> safety rendering", () => {
     expect(screen.getAllByText("Not assessed").length).toBeGreaterThan(0);
     expect(screen.queryByText("Safe")).toBeNull();
     expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
+  });
+});
+
+describe("<ResultsScreen /> add to log", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  });
+
+  test("two quick taps add the entry once, dated with the device-local day", async () => {
+    const screen = await renderResults(savedParams(baseRenalDiet));
+    const button = screen.getByText("Add to Daily Log");
+
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+
+    await waitFor(() => expect(foodLogService.addFoodEntry).toHaveBeenCalledTimes(1));
+    const entry = (foodLogService.addFoodEntry as jest.Mock).mock.calls[0][0];
+    expect(entry.date).toBe(toLocalDateString());
+    expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(entry.foodName).toBe("Rice");
+    // Alert shows once; the button is disabled afterwards so the same result cannot be logged twice.
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("results-add-to-log")).toBeDisabled();
+  });
+});
+
+describe("<ResultsScreen /> analysis flow", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  });
+
+  test("links the generated hero image to the history item saved for this analysis", async () => {
+    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce({
+      food: "Rice",
+      calories: 120,
+      confidence: 0.9,
+      macros,
+      vitamins,
+      minerals,
+      renalDiet: { ...baseRenalDiet, overallSafetyFlag: "caution" },
+    });
+    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-1");
+    imageMocks.generateFoodImage.mockResolvedValueOnce("file:///x.png");
+
+    const screen = await renderResults({ imageUri: "", calories: 0, weight: 100, searchText: "rice" });
+
+    await waitFor(() =>
+      expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledWith("hist-1", "file:///x.png")
+    );
+    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledTimes(1);
+    expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1);
+    expect((searchHistoryService.saveSearch as jest.Mock).mock.calls[0][0].foodName).toBe("Rice");
+    expect(screen.getAllByText("Use with caution").length).toBeGreaterThan(0);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  test("a failed analysis shows exactly one alert", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
+    (gemini.analyzeFoodFromText as jest.Mock).mockRejectedValueOnce(new Error("boom"));
+    const screen = await renderResults({ imageUri: "", calories: 0, weight: 100, searchText: "rice" });
+
+    await screen.findByText("Try Again");
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
   });
 });

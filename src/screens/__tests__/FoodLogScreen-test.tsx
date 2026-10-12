@@ -1,7 +1,9 @@
 import React from "react";
-import { render } from "@testing-library/react-native";
+import { fireEvent, render } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import FoodLogScreen from "../FoodLogScreen";
+import foodLogService from "../../services/foodLogService";
+import { addDays, toLocalDateString } from "../../utils/date";
 
 jest.mock("../../services/foodLogService", () => ({
   __esModule: true,
@@ -39,10 +41,11 @@ jest.mock("@react-navigation/native", () => {
   const ReactActual = jest.requireActual("react");
   return {
     useNavigation: () => ({ navigate: jest.fn(), goBack: jest.fn(), canGoBack: () => true }),
+    // Like the real hook, re-runs when the callback identity changes (selected date).
     useFocusEffect: (cb: () => void) =>
       ReactActual.useEffect(() => {
         cb();
-      }, []),
+      }, [cb]),
   };
 });
 jest.mock("@react-native-community/datetimepicker", () => ({
@@ -58,5 +61,26 @@ describe("<FoodLogScreen />", () => {
     expect(screen.getByText("Daily Summary")).toBeTruthy();
     expect(screen.getByText("Potassium")).toBeTruthy();
     expect(screen.queryByText("Not available")).toBeNull();
+  });
+
+  test("loads today's local day first and moves the selected day with the week strip", async () => {
+    const getFoodLogForDate = foodLogService.getFoodLogForDate as jest.Mock;
+    getFoodLogForDate.mockClear();
+    const today = toLocalDateString();
+    const screen = await render(<FoodLogScreen {...({} as any)} />);
+
+    await screen.findByText("Daily Summary");
+    expect(getFoodLogForDate).toHaveBeenCalledWith(today);
+    expect(screen.getByTestId(`food-log-day-${today}`).props.accessibilityState).toEqual({ selected: true });
+
+    await fireEvent.press(screen.getByTestId("food-log-next-week"));
+    await screen.findByText("Daily Summary");
+    const nextWeek = addDays(today, 7);
+    expect(getFoodLogForDate).toHaveBeenLastCalledWith(nextWeek);
+    expect(screen.getByTestId(`food-log-day-${nextWeek}`).props.accessibilityState).toEqual({ selected: true });
+
+    await fireEvent.press(screen.getByTestId("food-log-prev-week"));
+    await screen.findByText("Daily Summary");
+    expect(getFoodLogForDate).toHaveBeenLastCalledWith(today);
   });
 });

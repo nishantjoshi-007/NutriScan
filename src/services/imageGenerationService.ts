@@ -9,6 +9,7 @@ import { config } from "../config";
 import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "../utils/logger";
+import { normalizeFoodName } from "../utils/foodName";
 import { AiError, isAiError } from "./ai/errors";
 
 // Storage keys
@@ -73,25 +74,6 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 export const imageRetryPolicy = { delayMs: 1500 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/**
- * Normalize food name for consistent caching
- * e.g., "Apple 100g" and "apple 150 grams" both become "apple"
- */
-const normalizeFoodName = (foodName: string): string => {
-  return (
-    foodName
-      .toLowerCase()
-      .trim()
-      // Remove weight/quantity patterns like "100g", "150 grams", "2 cups", etc.
-      .replace(/\d+\s*(g|gm|grams?|kg|ml|l|oz|cups?|tbsp|tsp|pieces?|slices?)\b/gi, "")
-      // Remove numbers
-      .replace(/\d+/g, "")
-      // Remove extra whitespace
-      .replace(/\s+/g, " ")
-      .trim()
-  );
-};
 
 /**
  * Load persisted cache from AsyncStorage
