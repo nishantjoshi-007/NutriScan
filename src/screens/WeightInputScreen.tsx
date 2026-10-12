@@ -4,6 +4,7 @@ import { Layout, Text, Input, Button, Card, Spinner, Modal, Toggle, Divider } fr
 import { useTranslation } from "react-i18next";
 import VolumeEstimationService from "../services/volumeEstimationService";
 import GeminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
 import { WeightInputScreenProps } from "../types/navigation";
 import { VolumeEstimate } from "../types/services";
 import { logger } from "../utils/logger";
@@ -34,7 +35,7 @@ export default function WeightInputScreen({ navigation, route }: WeightInputScre
       setWeight(estimate.weight.toString());
     } catch (error) {
       logger.error("Weight estimation failed:", error);
-      Alert.alert(t("weightInput.estimationFailed"), t("weightInput.enterManually"), [
+      Alert.alert(t("weightInput.estimationFailed"), t(aiErrorMessageKey(error)), [
         { text: t("weightInput.manualInput"), onPress: () => setUseAutoWeight(false) },
         { text: t("results.tryAgain"), onPress: estimateWeight },
       ]);

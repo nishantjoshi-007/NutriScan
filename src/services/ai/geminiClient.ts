@@ -1,0 +1,176 @@
+/**
+ * The only place that talks to the Gemini generateContent endpoint for text/vision.
+ * Responsibilities: auth header, timeout, retry on transient failures, structured-output
+ * config, and turning the raw response into a validated object or a typed `AiError`.
+ *
+ * Never log prompts, image payloads or model output here; `detail` strings are short codes.
+ */
+import type { z } from "zod";
+import { config } from "../../config";
+import { AiError } from "./errors";
+import { toGeminiResponseSchema } from "./schemas";
+
+export interface GenerateJsonOptions<T> {
+  /** zod schema the response must satisfy; also sent to the model as responseSchema. */
+  schema: z.ZodType<T>;
+  prompt: string;
+  /** Optional JPEG/PNG for vision requests. */
+  image?: { base64: string; mimeType?: string };
+  model?: string;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
+interface GeminiPart {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+}
+
+interface GeminiResponseBody {
+  candidates?: {
+    content?: { parts?: GeminiPart[] };
+    finishReason?: string;
+  }[];
+  promptFeedback?: { blockReason?: string };
+  error?: { code?: number; message?: string; status?: string };
+}
+
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
+/** Injectable for tests. */
+export const retryPolicy = { baseDelayMs: 1200 };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Build the request body. Exported for tests. */
+export function buildGenerateContentBody<T>(opts: GenerateJsonOptions<T>) {
+  const parts: Record<string, unknown>[] = [{ text: opts.prompt }];
+  if (opts.image) {
+    parts.push({ inlineData: { mimeType: opts.image.mimeType ?? "image/jpeg", data: opts.image.base64 } });
+  }
+  return {
+    contents: [{ parts }],
+    generationConfig: {
+      temperature: opts.temperature ?? config.gemini.temperature,
+      // Structured output. `responseFormat` is the current field (verified live on
+      // gemini-3.5-flash-lite, 2026-10-11); `responseMimeType` + `responseSchema` is deprecated.
+      responseFormat: { text: { mimeType: "APPLICATION_JSON", schema: toGeminiResponseSchema(opts.schema) } },
+    },
+  };
+}
+
+/** Strip ```json fences some models still emit, then return the JSON text. */
+export function extractJsonText(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+/** Validate a raw model text against a schema. Exported for tests and for fixtures. */
+export function parseJsonResponse<T>(text: string, schema: z.ZodType<T>): T {
+  let data: unknown;
+  try {
+    data = JSON.parse(extractJsonText(text));
+  } catch (cause) {
+    throw new AiError("invalid_response", "Model output was not JSON", { detail: "json_parse", cause });
+  }
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const first = result.error.issues[0];
+    const path = first?.path?.map(String).join(".") || "(root)";
+    throw new AiError("invalid_response", "Model output failed validation", {
+      detail: `schema:${path}:${first?.code ?? "unknown"}`,
+    });
+  }
+  return result.data;
+}
+
+function classifyHttp(status: number, body: GeminiResponseBody | null): AiError {
+  const apiMessage = body?.error?.message ?? "";
+  const detail = `http_${status}${body?.error?.status ? `_${body.error.status}` : ""}`;
+  if (status === 401 || status === 403 || status === 404 || (status === 400 && /api key/i.test(apiMessage))) {
+    return new AiError("config", "AI service rejected the app configuration", { status, detail });
+  }
+  if (status === 429) return new AiError("rate_limit", "AI service rate limit reached", { status, detail });
+  if (status >= 500) return new AiError("server", "AI service error", { status, detail });
+  return new AiError("http", "AI service returned an error", { status, detail });
+}
+
+function classifyNetwork(error: unknown): AiError {
+  const name = (error as { name?: string } | null)?.name;
+  if (name === "TimeoutError" || name === "AbortError") {
+    return new AiError("timeout", "AI request timed out", { detail: "timeout", cause: error });
+  }
+  return new AiError("network", "Could not reach the AI service", { detail: "network", cause: error });
+}
+
+/** Pull the text out of a successful body, or throw the matching AiError. */
+export function textFromResponse(body: GeminiResponseBody): string {
+  if (body.promptFeedback?.blockReason) {
+    throw new AiError("blocked", "Prompt was blocked", { detail: `blocked_${body.promptFeedback.blockReason}` });
+  }
+  const candidate = body.candidates?.[0];
+  if (!candidate) throw new AiError("blocked", "No candidates returned", { detail: "no_candidates" });
+  const reason = candidate.finishReason;
+  if (reason === "MAX_TOKENS") throw new AiError("truncated", "Response was cut off", { detail: "max_tokens" });
+  if (reason && reason !== "STOP") {
+    throw new AiError("blocked", "Response was blocked", { detail: `finish_${reason}` });
+  }
+  const text = (candidate.content?.parts ?? [])
+    .map((p) => p.text ?? "")
+    .join("")
+    .trim();
+  if (!text) throw new AiError("invalid_response", "Empty response", { detail: "empty_text" });
+  return text;
+}
+
+/**
+ * Call generateContent and return a validated object.
+ * Retries transient failures (network, 429, 5xx) up to `config.gemini.maxRetries` times.
+ */
+export async function generateJson<T>(opts: GenerateJsonOptions<T>): Promise<T> {
+  const apiKey = config.gemini.apiKey;
+  if (!apiKey) throw new AiError("config", "Gemini API key is not set", { detail: "missing_key" });
+
+  const url = config.gemini.generateContentUrl(opts.model ?? config.gemini.model);
+  const body = JSON.stringify(buildGenerateContentBody(opts));
+  const timeoutMs = opts.timeoutMs ?? config.gemini.timeoutMs;
+  const maxRetries = config.gemini.maxRetries;
+
+  let lastError: AiError | null = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) await sleep(retryPolicy.baseDelayMs * 2 ** (attempt - 1));
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      lastError = classifyNetwork(error);
+      if (lastError.kind === "network") continue;
+      throw lastError;
+    }
+
+    let json: GeminiResponseBody | null = null;
+    try {
+      json = (await response.json()) as GeminiResponseBody;
+    } catch {
+      json = null;
+    }
+
+    if (!response.ok) {
+      lastError = classifyHttp(response.status, json);
+      if (RETRYABLE_STATUS.has(response.status)) continue;
+      throw lastError;
+    }
+    if (!json) throw new AiError("invalid_response", "Response body was not JSON", { detail: "body_parse" });
+
+    return parseJsonResponse(textFromResponse(json), opts.schema);
+  }
+
+  throw lastError ?? new AiError("http", "AI request failed", { detail: "exhausted" });
+}

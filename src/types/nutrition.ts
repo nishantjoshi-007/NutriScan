@@ -1,3 +1,8 @@
+/**
+ * Nutrition for one food at one weight. Units are pinned (see src/services/ai/schemas.ts):
+ * calories kcal · macros g · minerals mg except selenium mcg · vitamins A and D in IU,
+ * K, B12 and folate in mcg, C, E, B1, B2, B3, B6 in mg.
+ */
 export interface NutritionData {
   food: string;
   calories: number;
@@ -77,10 +82,10 @@ export interface RecipeSearchResult {
   keyBenefits: string[];
   mainIngredients: string[];
   estimatedNutrition: {
-    calories: number;
-    potassium: "low" | "moderate";
-    phosphorus: "low" | "moderate";
-    sodium: "low" | "moderate";
+    calories: number; // kcal per serving
+    potassium: "low" | "moderate" | "high";
+    phosphorus: "low" | "moderate" | "high";
+    sodium: "low" | "moderate" | "high";
   };
   imageUrl?: string; // URL to a representative image for this recipe
 }

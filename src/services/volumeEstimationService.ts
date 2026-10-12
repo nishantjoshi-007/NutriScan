@@ -1,6 +1,5 @@
-import { Dimensions, Alert } from "react-native";
 import GeminiService from "./geminiService";
-import { WeightEstimate, VolumeEstimate } from "../types/services";
+import { VolumeEstimate } from "../types/services";
 import { logger } from "../utils/logger";
 
 export class VolumeEstimationService {
@@ -31,11 +30,8 @@ export class VolumeEstimationService {
       };
     } catch (error) {
       logger.error("Gemini weight estimation failed:", error);
-      Alert.alert("Weight Estimation Error", "Failed to estimate weight from image. Please try again.", [
-        { text: "OK" },
-      ]);
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      throw new Error(`Weight estimation failed: ${errorMessage}`);
+      // Re-throw unchanged so the screen receives the AiError and can map it to a message.
+      throw error;
     }
   }
 

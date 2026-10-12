@@ -1,0 +1,206 @@
+/**
+ * The contract between the app and the model. One zod schema per response type drives three
+ * things: runtime validation of whatever the model returns, the JSON schema sent to Gemini as
+ * `responseSchema` so the model is constrained to this shape, and the unit conventions the
+ * prompts rely on (carried in `.describe()`).
+ *
+ * Units are pinned here and nowhere else (CLAUDE.md "Medical safety rules"):
+ *   energy kcal · macros g · minerals mg (selenium mcg) · vitamins per field below.
+ * The UI labels in ResultsScreen must match these descriptions.
+ */
+import { z } from "zod";
+
+const nonNeg = z.number().min(0);
+const kcal = nonNeg.describe("kilocalories (kcal)");
+const grams = nonNeg.describe("grams (g)");
+const mg = nonNeg.describe("milligrams (mg)");
+const mcg = nonNeg.describe("micrograms (mcg)");
+const iu = nonNeg.describe("international units (IU)");
+
+export const LevelSchema = z.enum(["low", "moderate", "high"]);
+export const SafetyFlagSchema = z.enum(["safe", "caution", "avoid"]);
+export const DifficultySchema = z.enum(["easy", "medium", "hard"]);
+
+export const MacrosSchema = z.object({
+  protein: grams,
+  carbs: grams,
+  fat: grams,
+  fiber: grams,
+  sugar: grams,
+});
+
+export const VitaminsSchema = z.object({
+  vitaminA: iu,
+  vitaminC: mg,
+  vitaminD: iu,
+  vitaminE: mg,
+  vitaminK: mcg,
+  vitaminB1: mg,
+  vitaminB2: mg,
+  vitaminB3: mg,
+  vitaminB6: mg,
+  vitaminB12: mcg,
+  folate: mcg,
+});
+
+export const MineralsSchema = z.object({
+  calcium: mg,
+  iron: mg,
+  magnesium: mg,
+  phosphorus: mg,
+  potassium: mg,
+  sodium: mg,
+  zinc: mg,
+  selenium: mcg,
+});
+
+export const RenalDietSchema = z.object({
+  suitableForKidneyDisease: z.boolean(),
+  overallSafetyFlag: SafetyFlagSchema.describe(
+    "Final verdict for a CKD patient. Conservative: when unsure, caution or avoid."
+  ),
+  primaryConcerns: z.array(z.string()).max(5).describe("Top 2–3 reasons for the verdict"),
+  potassiumLevel: LevelSchema,
+  phosphorusLevel: LevelSchema,
+  sodiumLevel: LevelSchema,
+  proteinLevel: LevelSchema,
+  recommendation: z.string().describe("Specific guidance for someone with kidney disease"),
+  warnings: z.array(z.string()).max(8),
+  modifications: z.string().describe("How to prepare or adjust this food for a renal diet"),
+  antioxidants: z
+    .object({
+      hasAntioxidants: z.boolean(),
+      types: z.array(z.string()).max(8),
+      kidneyBenefits: z.array(z.string()).max(6),
+    })
+    .optional(),
+  recommendedPortionGrams: nonNeg
+    .nullable()
+    .optional()
+    .describe("Portion in grams that fits the remaining daily allowance, or null to advise avoiding"),
+  additionalMinerals: z
+    .object({
+      oxalates: mg,
+      purines: mg,
+      chloride: mg,
+      sulfur: mg,
+    })
+    .optional(),
+  kidneySpecificInfo: z
+    .object({
+      isDialysisFriendly: z.boolean(),
+      ckdStageRecommendations: z.string().describe("Guidance by CKD stage 1–5"),
+      fluidContent: z.number().min(0).max(100).describe("Water content as a percentage of weight"),
+      acidLoad: LevelSchema.describe("Dietary acid load (PRAL) category"),
+    })
+    .optional(),
+});
+
+/** Nutrition for a specific food and weight. Shared by photo and text analysis. */
+export const NutritionResponseSchema = z.object({
+  food: z.string().min(1).describe("Short food name"),
+  calories: kcal,
+  macros: MacrosSchema,
+  vitamins: VitaminsSchema,
+  minerals: MineralsSchema,
+  renalDiet: RenalDietSchema,
+  weight: grams.describe("The analysed weight in grams; echo the requested weight"),
+  confidence: z.number().min(0).max(1).describe("0–1 confidence in the identification and values"),
+});
+export type NutritionResponse = z.infer<typeof NutritionResponseSchema>;
+
+/** Per-serving nutrition inside a recipe: same shape, weight and confidence optional. */
+export const NutritionPerServingSchema = NutritionResponseSchema.extend({
+  weight: grams.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+});
+
+export const WeightEstimateResponseSchema = z.object({
+  weight: nonNeg.describe("Estimated weight in grams"),
+  foodType: z.string().min(1).describe("Identified food"),
+  confidence: z.number().min(0).max(100).describe("Confidence as a percentage 0–100"),
+  reasoning: z.string().describe("One or two sentences on how the weight was estimated"),
+  volume: nonNeg.nullable().optional().describe("Estimated volume in cm³, or null"),
+});
+export type WeightEstimateResponse = z.infer<typeof WeightEstimateResponseSchema>;
+
+export const RecipeSearchResultSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().describe("One sentence emphasising kidney benefits"),
+  cookingTime: z.string().describe('Total minutes as text, e.g. "25"'),
+  difficulty: DifficultySchema,
+  servings: z.number().int().min(1),
+  cuisineType: z.string(),
+  renalFriendliness: z.enum(["excellent", "good", "fair"]),
+  keyBenefits: z.array(z.string()).max(5),
+  mainIngredients: z.array(z.string()).max(10),
+  estimatedNutrition: z.object({
+    calories: kcal.describe("kcal per serving"),
+    potassium: LevelSchema,
+    phosphorus: LevelSchema,
+    sodium: LevelSchema,
+  }),
+});
+export const RecipeSearchResponseSchema = z.object({
+  recipes: z.array(RecipeSearchResultSchema).min(1).max(10),
+});
+export type RecipeSearchResponse = z.infer<typeof RecipeSearchResponseSchema>;
+
+export const RecipeDetailsResponseSchema = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  servings: z.number().int().min(1),
+  prepTime: z.string().describe("Minutes as text"),
+  cookTime: z.string().describe("Minutes as text"),
+  totalTime: z.string().describe("Minutes as text"),
+  difficulty: DifficultySchema,
+  cuisineType: z.string(),
+  ingredients: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        amount: z.string().describe("Quantity with unit"),
+        notes: z.string().nullable().optional().describe("Renal-diet note for this ingredient, or null"),
+      })
+    )
+    .min(1),
+  instructions: z.array(z.string()).min(1),
+  renalModifications: z.array(z.string()),
+  nutritionPerServing: NutritionPerServingSchema,
+  tips: z.array(z.string()),
+  storage: z.string(),
+  variations: z.array(z.string()),
+  kidneyFriendlyScore: z.number().int().min(1).max(10).optional().describe("1 = avoid, 10 = ideal for CKD"),
+});
+export type RecipeDetailsResponse = z.infer<typeof RecipeDetailsResponseSchema>;
+
+/**
+ * JSON schema in the OpenAPI-3.0 subset that Gemini's `responseSchema` accepts
+ * (type, format, description, nullable, enum, properties, required, items, min/max).
+ * zod's own JSON Schema output is the source; the few keys Gemini rejects are stripped.
+ */
+export function toGeminiResponseSchema(schema: z.ZodType): Record<string, unknown> {
+  const json = z.toJSONSchema(schema, { target: "openapi-3.0", io: "output" }) as Record<string, unknown>;
+  return stripUnsupported(json) as Record<string, unknown>;
+}
+
+const UNSUPPORTED_KEYS = new Set(["$schema", "additionalProperties", "title", "default", "$id"]);
+
+function stripUnsupported(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripUnsupported);
+  if (node && typeof node === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (UNSUPPORTED_KEYS.has(k)) continue;
+      out[k] = stripUnsupported(v);
+    }
+    return out;
+  }
+  return node;
+}
+
+/** Human-readable unit summary for prompts, derived from the same descriptions. */
+export const UNIT_GUIDE =
+  "Units: calories in kcal; protein, carbs, fat, fiber, sugar in g; calcium, iron, magnesium, phosphorus, " +
+  "potassium, sodium, zinc, oxalates, purines, chloride, sulfur in mg; selenium, vitamin K, vitamin B12 and " +
+  "folate in mcg; vitamin A and vitamin D in IU; vitamins C, E, B1, B2, B3, B6 in mg. Numbers only, no unit strings.";

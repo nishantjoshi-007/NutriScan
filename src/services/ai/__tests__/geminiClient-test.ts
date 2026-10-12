@@ -1,0 +1,111 @@
+import { z } from "zod";
+import { AiError } from "../errors";
+import { extractJsonText, generateJson, parseJsonResponse, retryPolicy, textFromResponse } from "../geminiClient";
+
+const Schema = z.object({ a: z.number(), b: z.string().optional() });
+
+const fetchMock = jest.fn<Promise<Response>, [string, RequestInit]>();
+
+function response(status: number, body: unknown): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;
+}
+function textCandidate(text: string, finishReason = "STOP") {
+  return { candidates: [{ finishReason, content: { parts: [{ text }] } }] };
+}
+
+beforeAll(() => {
+  retryPolicy.baseDelayMs = 0;
+  process.env.EXPO_PUBLIC_GEMINI_API = "test-key";
+});
+beforeEach(() => {
+  fetchMock.mockReset();
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+});
+
+describe("extractJsonText / parseJsonResponse", () => {
+  test("strips code fences", () => {
+    expect(extractJsonText('```json\n{"a":1}\n```')).toBe('{"a":1}');
+    expect(extractJsonText(' {"a":1} ')).toBe('{"a":1}');
+  });
+
+  test("non-JSON and schema failures are invalid_response with a short detail", () => {
+    expect(() => parseJsonResponse("nope", Schema)).toThrow(AiError);
+    try {
+      parseJsonResponse('{"a":"x"}', Schema);
+    } catch (e) {
+      expect((e as AiError).kind).toBe("invalid_response");
+      expect((e as AiError).detail).toMatch(/^schema:a:/);
+    }
+  });
+
+  test("unknown keys are stripped, not rejected", () => {
+    expect(parseJsonResponse('{"a":1,"extra":true}', Schema)).toEqual({ a: 1 });
+  });
+});
+
+describe("textFromResponse", () => {
+  test("blocked prompt", () => {
+    expect(() => textFromResponse({ promptFeedback: { blockReason: "SAFETY" } })).toThrow(
+      expect.objectContaining({ kind: "blocked", detail: "blocked_SAFETY" })
+    );
+  });
+  test("truncated", () => {
+    expect(() => textFromResponse(textCandidate("{", "MAX_TOKENS"))).toThrow(
+      expect.objectContaining({ kind: "truncated" })
+    );
+  });
+  test("joins text parts", () => {
+    expect(
+      textFromResponse({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"a"' }, { text: ":1}" }] } }],
+      })
+    ).toBe('{"a":1}');
+  });
+});
+
+describe("generateJson", () => {
+  test("retries 429 then succeeds", async () => {
+    fetchMock.mockResolvedValueOnce(response(429, { error: { message: "quota" } }));
+    fetchMock.mockResolvedValueOnce(response(200, textCandidate('{"a":1}')));
+    await expect(generateJson({ schema: Schema, prompt: "p" })).resolves.toEqual({ a: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("gives up after maxRetries on 503 with kind server", async () => {
+    fetchMock.mockResolvedValue(response(503, {}));
+    await expect(generateJson({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "server", status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test("does not retry configuration errors", async () => {
+    fetchMock.mockResolvedValueOnce(
+      response(400, { error: { message: "API key not valid. Please pass a valid API key." } })
+    );
+    await expect(generateJson({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "config" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("timeouts are reported as timeout and not retried", async () => {
+    const abort = new Error("aborted");
+    abort.name = "TimeoutError";
+    fetchMock.mockRejectedValueOnce(abort);
+    await expect(generateJson({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "timeout" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("network failures retry then report network", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Network request failed"));
+    await expect(generateJson({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "network" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test("missing key is a config error before any request", async () => {
+    const saved = process.env.EXPO_PUBLIC_GEMINI_API;
+    process.env.EXPO_PUBLIC_GEMINI_API = "";
+    jest.resetModules();
+    const { generateJson: freshGenerate } = require("../geminiClient") as typeof import("../geminiClient");
+    await expect(freshGenerate({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "config" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    process.env.EXPO_PUBLIC_GEMINI_API = saved;
+  });
+});

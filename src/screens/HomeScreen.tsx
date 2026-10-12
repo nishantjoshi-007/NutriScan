@@ -131,7 +131,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       setHistory(historyData);
       setStats(statsData);
     } catch (error) {
-      logger.error("Failed to load history:", error);
+      // TODO Phase 7: surface load errors (the service returns [] / zeros on failure, so this is a last resort)
+      logger.warn("Failed to load history:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);

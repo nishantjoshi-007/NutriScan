@@ -17,6 +17,7 @@ import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import GeminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
 import { RecipeSearchResult } from "../types/nutrition";
 import { RecipeSearchScreenNavigationProp } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
@@ -101,7 +102,7 @@ export default function RecipeSearchScreen() {
       setRecipes(results);
     } catch (error) {
       logger.error("Error searching recipes:", error);
-      Alert.alert(t("recipeSearch.searchFailed"), t("recipeSearch.tryAgain"));
+      Alert.alert(t("recipeSearch.searchFailed"), t(aiErrorMessageKey(error)));
     } finally {
       setIsSearching(false);
     }

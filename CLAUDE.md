@@ -55,8 +55,12 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   `src/theme/greenTheme.ts`, but only WeightInputScreen
   really uses it; the rest is plain `StyleSheet` with inline hex colours. A token file and
   shared components are planned (Phase 6). Do not add a third styling approach.
-- AI: Google Gemini via raw `axios` POST (`gemini-flash-lite-latest`) and Imagen 4 Fast for
-  food images. No SDK, no response validation yet (zod planned, Phase 4).
+- AI: Google Gemini via `src/services/ai/geminiClient.ts` (global `fetch`, `x-goog-api-key` header,
+  timeout, retry on 429/5xx, structured output). Models are pinned in `src/config/index.ts`:
+  `gemini-3.5-flash-lite` for text/vision, `gemini-3.1-flash-lite-image` for thumbnails (Imagen is
+  shut down). Every response is validated by the zod schemas in `src/services/ai/schemas.ts`; failures
+  are `AiError` (`src/services/ai/errors.ts`) and screens map them with `aiErrorMessageKey()`.
+  No SDK, no axios.
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
 - Native modules in use: expo-camera, expo-image-picker, expo-file-system (**legacy entry point**
@@ -80,8 +84,9 @@ src/
                             #   Results, RecipeSearch, RecipeDetails, FoodLog, Reminders)
   components/               # AddFoodModal, AddReminderModal, SearchHistoryModal, LanguageSwitcher
   services/                 # singletons, default-exported instances
-    geminiService.ts        #   all prompts + Gemini calls (food, text, weight, recipes)
-    imageGenerationService.ts #  Imagen calls, disk cache + serial queue
+    ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
+    geminiService.ts        #   prompts + mapping to app types (food, text, weight, recipes)
+    imageGenerationService.ts #  Gemini image model calls, disk cache + serial queue
     searchHistoryService.ts #   AsyncStorage, last 50 analyses
     foodLogService.ts       #   AsyncStorage, daily entries + totals
     reminderService.ts      #   AsyncStorage + expo-notifications scheduling
@@ -107,13 +112,15 @@ legacy-format migration branch in `getSearchHistory`.
 
 ## Environment
 
-- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev. Being `EXPO_PUBLIC_`, it is
-  embedded in the JS bundle and extractable from the APK; a proxy is under consideration
-  (plan Phase 4).
+- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` line only.
+  Being `EXPO_PUBLIC_`, it is embedded in the JS bundle and extractable from the APK; accepted for
+  the private family app with the key restricted to the Gemini API and quota-capped (D-022).
+  Jest gets a dummy key from `jest.setup.js`.
 - EAS builds read it from EAS environment variables: each `eas.json` profile sets
   `environment` (development / preview / production). **One key is shared by all three**
   (private app, no per-env keys). Set it once:
-  `eas env:create --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`.
+  `eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`
+  (also how to rotate it).
   Never put the key in `eas.json`.
 - `.github/workflows/check.yml` runs typecheck, lint, format:check and tests on push / PR.
 
@@ -130,12 +137,13 @@ screens and Phase 4 adds the validation layer.
   status → colour switch in a screen.
 - Safety is never colour-only: pair every coloured dot or level with text or an icon.
 - Potassium, phosphorus and sodium are the headline nutrients; keep them prominent.
-- Units are explicit in UI and prompts: mg for minerals, kcal for energy, g for macros;
-  vitamins per-field (mg / mcg / IU) once pinned in Phase 4. Never mix.
+- Units are pinned in `src/services/ai/schemas.ts` descriptions and `src/types/nutrition.ts`:
+  kcal; macros g; minerals mg (selenium mcg); vitamins A and D in IU, K/B12/folate mcg, the rest mg.
+  UI labels must match. Never mix.
 - Dates for the food log are the **device's local day**, never `toISOString()` (UTC).
   Use the shared local-date helper once it exists; do not add new `toISOString().split`.
-- Model output is untrusted input: parse through the zod schemas (once added) and treat
-  parse failure as _unknown_, not as a crash and not as a default.
+- Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
+  a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
 - Daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`, `percentOfLimit`);
   never hardcode 2000 / 800 / 1500 in a screen or prompt again.
 
@@ -152,8 +160,9 @@ screens and Phase 4 adds the validation layer.
   `src/components/` and use it from at least two places.
 - Use `useSafeAreaInsets()` for top and bottom spacing (Android edge-to-edge is on);
   do not hardcode status-bar or nav-bar paddings.
-- Prompts live only in `geminiService.ts`; the JSON shape they ask for must match
-  `src/types/nutrition.ts` exactly (and the zod schema once it exists).
+- Prompts live only in `geminiService.ts`. They do not spell out JSON shapes any more: the zod
+  schema is sent as `generationConfig.responseFormat`, so change the schema (and the mapping to app
+  types), not the prompt, when a field changes.
 - Keep `package.json` `version` and `app.json` `expo.version` in sync.
 - No `console.*` in app code (ESLint `no-console` is an error). Use `logger` from
   `src/utils/logger`: `debug`/`info` are dev-only no-ops, `warn`/`error` always log.

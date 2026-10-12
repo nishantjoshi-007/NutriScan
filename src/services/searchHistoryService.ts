@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SearchHistoryItem } from "../types/searchHistory";
-import { Alert } from "react-native";
 import { logger } from "../utils/logger";
 
 const SEARCH_HISTORY_KEY = "@NutriScan:SearchHistory";
@@ -41,7 +40,6 @@ class SearchHistoryService {
       return newId;
     } catch (error) {
       logger.error("Failed to save search to history:", error);
-      Alert.alert("Save Error", "Failed to save search to history. Please try again.", [{ text: "OK" }]);
       return null;
     }
   }
@@ -108,13 +106,13 @@ class SearchHistoryService {
       return migratedHistory.sort((a, b) => b.timestamp - a.timestamp);
     } catch (error) {
       logger.error("Failed to load search history:", error);
-      Alert.alert("History Load Error", "Failed to load search history. Please try again later.", [{ text: "OK" }]);
       return [];
     }
   }
 
   /**
-   * Delete a specific search item
+   * Delete a specific search item.
+   * @throws on storage failure (after logging) so the caller can tell the user.
    */
   async deleteSearchItem(id: string): Promise<void> {
     try {
@@ -125,20 +123,20 @@ class SearchHistoryService {
       logger.debug("Search item deleted from history:", id);
     } catch (error) {
       logger.error("Failed to delete search item:", error);
-      Alert.alert("Delete Error", "Failed to delete search item. Please try again.", [{ text: "OK" }]);
+      throw error;
     }
   }
 
   /**
-   * Clear all search history
+   * Clear all search history.
+   * @throws on storage failure (after logging); the caller shows success / failure UI.
    */
   async clearAllHistory(): Promise<void> {
     try {
       await AsyncStorage.removeItem(SEARCH_HISTORY_KEY);
-      Alert.alert("All search history cleared");
     } catch (error) {
       logger.error("Failed to clear search history:", error);
-      Alert.alert("Clear History Error", "Failed to clear search history. Please try again.", [{ text: "OK" }]);
+      throw error;
     }
   }
 
@@ -162,7 +160,6 @@ class SearchHistoryService {
       };
     } catch (error) {
       logger.error("Failed to get search stats:", error);
-      Alert.alert("Stats Error", "Failed to get search stats. Please try again.", [{ text: "OK" }]);
       return { totalSearches: 0, thisWeek: 0, thisMonth: 0 };
     }
   }

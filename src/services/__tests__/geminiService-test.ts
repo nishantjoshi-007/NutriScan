@@ -1,62 +1,184 @@
-import axios from "axios";
-import geminiService from "../geminiService";
 import { CKD_DAILY_LIMITS } from "../../constants/ckdLimits";
+import { AiError } from "../ai/errors";
+import { retryPolicy } from "../ai/geminiClient";
 
-jest.mock("axios");
-jest.mock("expo-file-system/legacy", () => ({ readAsStringAsync: jest.fn(), EncodingType: { Base64: "base64" } }));
+jest.mock("expo-file-system/legacy", () => ({
+  readAsStringAsync: jest.fn().mockResolvedValue("QUJD"),
+  EncodingType: { Base64: "base64" },
+}));
 jest.mock("../foodLogService", () => ({
   __esModule: true,
   default: {
     getFoodLogForDate: jest.fn().mockResolvedValue({
       date: "2026-10-11",
       entries: [],
-      totalNutrients: { calories: 500, potassium: 800, phosphorus: 200, sodium: 600, weight: 0 },
+      totalNutrients: { weight: 0, calories: 500, potassium: 800, phosphorus: 200, sodium: 600 },
     }),
   },
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+import geminiService from "../geminiService";
 
-const minimalNutritionObject = {
-  food: "rice",
+const minimalNutrition = {
+  food: "Rice",
   calories: 130,
-  macros: { protein: 2.7, carbs: 28, fat: 0.3, fiber: 0.4 },
-  vitamins: {},
-  minerals: { potassium: 35, phosphorus: 43, sodium: 1 },
-  renalDiet: { overallSafetyFlag: "safe" },
+  macros: { protein: 2.7, carbs: 28, fat: 0.3, fiber: 0.4, sugar: 0.1 },
+  vitamins: {
+    vitaminA: 0,
+    vitaminC: 0,
+    vitaminD: 0,
+    vitaminE: 0,
+    vitaminK: 0,
+    vitaminB1: 0.02,
+    vitaminB2: 0.01,
+    vitaminB3: 0.4,
+    vitaminB6: 0.09,
+    vitaminB12: 0,
+    folate: 3,
+  },
+  minerals: {
+    calcium: 10,
+    iron: 0.2,
+    magnesium: 12,
+    phosphorus: 43,
+    potassium: 35,
+    sodium: 1,
+    zinc: 0.5,
+    selenium: 7.5,
+  },
+  renalDiet: {
+    suitableForKidneyDisease: true,
+    overallSafetyFlag: "safe",
+    primaryConcerns: [],
+    potassiumLevel: "low",
+    phosphorusLevel: "low",
+    sodiumLevel: "low",
+    proteinLevel: "low",
+    recommendation: "Fine in normal portions.",
+    warnings: [],
+    modifications: "None needed.",
+    recommendedPortionGrams: null,
+  },
   weight: 100,
   confidence: 0.9,
 };
 
-describe("GeminiService daily limits", () => {
-  afterEach(() => {
-    geminiService.setDailyLimits({ ...CKD_DAILY_LIMITS });
-    jest.clearAllMocks();
-  });
+function okResponse(payload: unknown) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(payload) }] } }],
+    }),
+  } as unknown as Response;
+}
 
-  test("getDailyLimits() starts from the shared CKD_DAILY_LIMITS", () => {
+const fetchMock = jest.fn<Promise<Response>, [string, RequestInit]>();
+
+beforeAll(() => {
+  retryPolicy.baseDelayMs = 0;
+  process.env.EXPO_PUBLIC_GEMINI_API = "test-key";
+});
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  geminiService.setDailyLimits({ ...CKD_DAILY_LIMITS });
+});
+
+describe("daily limits", () => {
+  test("default to the shared constant and can be overridden without mutating it", () => {
     expect(geminiService.getDailyLimits()).toEqual(CKD_DAILY_LIMITS);
-  });
-
-  test("setDailyLimits() overrides the instance copy without mutating the shared constant", () => {
     geminiService.setDailyLimits({ sodium: 1500 });
     expect(geminiService.getDailyLimits().sodium).toBe(1500);
     expect(CKD_DAILY_LIMITS.sodium).toBe(2000);
   });
+});
 
-  test("analyzeFoodFromText() builds the remaining-allowance context from the shared limits", async () => {
-    mockedAxios.post.mockResolvedValue({
-      data: { candidates: [{ content: { parts: [{ text: JSON.stringify(minimalNutritionObject) }] } }] },
+describe("analyzeFoodFromText", () => {
+  test("sends a schema-constrained request with the remaining-allowance context and returns typed data", async () => {
+    fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
+
+    const data = await geminiService.analyzeFoodFromText("rice", 100);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toContain("gemini-3.5-flash-lite:generateContent");
+    expect(url).not.toContain("key=");
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
+    const body = JSON.parse(init.body as string);
+    expect(body.contents[0].parts[0].text).toContain("Potassium: 800/2000 mg");
+    expect(body.contents[0].parts[0].text).toContain("Sodium: 600/2000 mg");
+    const fmt = body.generationConfig.responseFormat.text;
+    expect(fmt.mimeType).toBe("APPLICATION_JSON");
+    expect(fmt.schema.type).toBe("object");
+    expect(fmt.schema.required).toContain("renalDiet");
+    expect(JSON.stringify(fmt.schema)).not.toContain("additionalProperties");
+
+    expect(data.food).toBe("Rice");
+    expect(data.renalDiet.overallSafetyFlag).toBe("safe");
+    expect(data.renalDiet.recommendedPortionGrams).toBeUndefined();
+  });
+
+  test("rejects a response that fails the schema instead of returning a default", async () => {
+    fetchMock.mockResolvedValueOnce(okResponse({ ...minimalNutrition, renalDiet: { overallSafetyFlag: "yes" } }));
+    await expect(geminiService.analyzeFoodFromText("rice", 100)).rejects.toMatchObject<Partial<AiError>>({
+      name: "AiError",
+      kind: "invalid_response",
     });
+  });
+});
 
-    const result = await geminiService.analyzeFoodFromText("rice", 100);
+describe("analyzeFood (vision)", () => {
+  test("attaches the image as inlineData", async () => {
+    fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
+    await geminiService.analyzeFood("QUJD", 150);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.contents[0].parts[1].inlineData).toEqual({ mimeType: "image/jpeg", data: "QUJD" });
+  });
+});
 
-    expect(result.food).toBe("rice");
-    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
-    const requestBody = mockedAxios.post.mock.calls[0][1] as { contents: { parts: { text: string }[] }[] };
-    const prompt = requestBody.contents[0].parts[0].text;
-    expect(prompt).toContain("Potassium: 800/2000 mg");
-    expect(prompt).toContain("Phosphorus: 200/800 mg");
-    expect(prompt).toContain("Sodium: 600/2000 mg");
+describe("estimateWeightFromImage", () => {
+  test("maps percent confidence to 0–1 and null volume to undefined", async () => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse({ weight: 182.4, foodType: "Apple", confidence: 85, reasoning: "Medium apple.", volume: null })
+    );
+    const est = await geminiService.estimateWeightFromImage("file:///photo.jpg");
+    expect(est).toEqual({
+      weight: 182,
+      confidence: 0.85,
+      detectedFood: "Apple",
+      reasoning: "Medium apple.",
+      volume: undefined,
+    });
+  });
+});
+
+describe("recipes", () => {
+  test("search unwraps the recipes array", async () => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse({
+        recipes: [
+          {
+            name: "Cabbage sabzi",
+            description: "Low potassium.",
+            cookingTime: "20",
+            difficulty: "easy",
+            servings: 2,
+            cuisineType: "Gujarati",
+            renalFriendliness: "excellent",
+            keyBenefits: ["low K"],
+            mainIngredients: ["cabbage"],
+            estimatedNutrition: { calories: 120, potassium: "low", phosphorus: "low", sodium: "moderate" },
+          },
+        ],
+      })
+    );
+    const recipes = await geminiService.searchRenalFriendlyRecipes("gujarati");
+    expect(recipes).toHaveLength(1);
+    expect(recipes[0].estimatedNutrition.sodium).toBe("moderate");
   });
 });

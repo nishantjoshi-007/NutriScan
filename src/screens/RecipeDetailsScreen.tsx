@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import GeminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
 import { RecipeDetails } from "../types/nutrition";
 import { RecipeDetailsScreenProps } from "../types/navigation";
 import imageGenerationService from "../services/imageGenerationService";
@@ -84,8 +85,9 @@ export default function RecipeDetailsScreen({ navigation, route }: RecipeDetails
       setRecipeDetails(details);
     } catch (error) {
       logger.error("Error fetching recipe details:", error);
-      Alert.alert("Recipe Error", "Failed to fetch recipe details. Please try again.", [{ text: "OK" }]);
-      setError(t("recipeDetails.loadingFailed"));
+      const message = t(aiErrorMessageKey(error));
+      Alert.alert(t("common.error"), message, [{ text: t("common.ok") }]);
+      setError(message);
     } finally {
       setIsLoading(false);
     }

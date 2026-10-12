@@ -208,7 +208,19 @@
   "ai": {
     "generatedContent": "AI-generated content",
     "languageNote": "AI response in your preferred language",
-    "medicalDisclaimer": "AI information - consult a doctor for medical advice"
+    "medicalDisclaimer": "AI information - consult a doctor for medical advice",
+    "errors": {
+      "config": "The AI service is not configured correctly on this device. Check the app's API key.",
+      "network": "No internet connection. Connect and try again.",
+      "timeout": "The AI service took too long to respond. Try again.",
+      "rate_limit": "Too many requests right now. Wait a minute and try again.",
+      "server": "The AI service is having problems. Try again later.",
+      "blocked": "The AI could not analyse this item. Try a clearer photo or a more specific description.",
+      "truncated": "The AI response was cut off. Try again.",
+      "invalid_response": "The AI returned data the app could not verify, so nothing was shown. Try again.",
+      "http": "The AI service returned an unexpected error. Try again.",
+      "unknown": "Something went wrong. Try again."
+    }
   },
   "language": {
     "english": "English",
@@ -270,7 +282,8 @@
     "searchRecipes": "Search Recipes",
     "missingQuery": "Missing Search Query",
     "enterSearchQuery": "Please enter a search query",
-    "tryAgain": "Please try again"
+    "tryAgain": "Please try again",
+    "searchFailed": "Search failed"
   },
   "recipeDetails": {
     "title": "Recipe Details",
@@ -465,7 +478,10 @@
   },
   "searchHistory": {
     "historyLoadError": "History Load Error",
-    "failedToLoadHistory": "Failed to load search history. Please try again later."
+    "failedToLoadHistory": "Failed to load search history. Please try again later.",
+    "cleared": "All search history cleared.",
+    "deleteFailed": "Could not delete this item from history. Please try again.",
+    "clearFailed": "Could not clear search history. Please try again."
   },
   "safety": {
     "safe": "Safe",

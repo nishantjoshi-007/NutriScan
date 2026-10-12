@@ -50,19 +50,6 @@ export interface DailyNutritionContext {
 }
 
 /**
- * Gemini API response structure
- */
-export interface GeminiResponse {
-  candidates: {
-    content: {
-      parts: {
-        text: string;
-      }[];
-    };
-  }[];
-}
-
-/**
  * Service configuration interface
  */
 export interface ServiceConfig {

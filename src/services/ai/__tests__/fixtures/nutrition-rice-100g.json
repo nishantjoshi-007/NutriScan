@@ -1,0 +1,69 @@
+{
+  "food": "Plain cooked white rice",
+  "calories": 130,
+  "macros": {
+    "protein": 2.7,
+    "carbs": 28.2,
+    "fat": 0.3,
+    "fiber": 0.4,
+    "sugar": 0.1
+  },
+  "vitamins": {
+    "vitaminA": 0,
+    "vitaminC": 0,
+    "vitaminD": 0,
+    "vitaminE": 0.04,
+    "vitaminK": 0.1,
+    "vitaminB1": 0.02,
+    "vitaminB2": 0.01,
+    "vitaminB3": 0.4,
+    "vitaminB6": 0.09,
+    "vitaminB12": 0,
+    "folate": 3
+  },
+  "minerals": {
+    "calcium": 10,
+    "iron": 0.2,
+    "magnesium": 12,
+    "phosphorus": 39,
+    "potassium": 35,
+    "sodium": 1,
+    "zinc": 0.4,
+    "selenium": 5.7
+  },
+  "renalDiet": {
+    "suitableForKidneyDisease": true,
+    "overallSafetyFlag": "safe",
+    "primaryConcerns": [
+      "Low in potassium and phosphorus, making it very kidney-friendly.",
+      "High glycemic index requires portion control for patients with diabetes-related CKD."
+    ],
+    "potassiumLevel": "low",
+    "phosphorusLevel": "low",
+    "sodiumLevel": "low",
+    "proteinLevel": "low",
+    "recommendation": "White rice is an excellent grain option for chronic kidney disease patients due to its low phosphorus and potassium content compared to whole grains.",
+    "warnings": ["Refined grains lack the fiber of whole grains; monitor blood sugar if diabetic."],
+    "modifications": "Cook without added salt.",
+    "additionalMinerals": {
+      "oxalates": 1,
+      "purines": 10,
+      "chloride": 2,
+      "sulfur": 15
+    },
+    "antioxidants": {
+      "hasAntioxidants": false,
+      "types": [],
+      "kidneyBenefits": []
+    },
+    "kidneySpecificInfo": {
+      "isDialysisFriendly": true,
+      "ckdStageRecommendations": "Safe for all stages of CKD, especially when potassium or phosphorus restriction is necessary.",
+      "fluidContent": 68.5,
+      "acidLoad": "low"
+    },
+    "recommendedPortionGrams": 150
+  },
+  "weight": 100,
+  "confidence": 0.99
+}

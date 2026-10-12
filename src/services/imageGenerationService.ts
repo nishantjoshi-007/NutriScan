@@ -1,9 +1,15 @@
-// Image Generation Service using Google Imagen 4.0
-// Features: Queue system, persistent storage, food name normalization for reuse
+// Image generation service: food / recipe pictures from the Gemini image model via generateContent.
+// Features: serial queue, on-disk cache with a persisted index, food name normalization for reuse.
+//
+// Imagen was shut down by Google; this talks to `config.gemini.imageModel` with
+// `responseModalities: ["IMAGE"]`. Failures are typed `AiError`s internally, but the public
+// functions keep their `Promise<string | null>` contract: screens treat null as "no picture".
+// Never log prompts, base64 payloads or full responses here.
 import { config } from "../config";
 import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "../utils/logger";
+import { AiError, isAiError } from "./ai/errors";
 
 // Storage keys
 const IMAGE_CACHE_STORAGE_KEY = "@NutriScan:GeneratedImageCache";
@@ -11,11 +17,13 @@ const IMAGE_CACHE_STORAGE_KEY = "@NutriScan:GeneratedImageCache";
 // In-memory cache for quick access
 let memoryCache: Map<string, string> = new Map();
 
+type ImageStyle = "thumbnail" | "hero" | "list";
+
 // Queue system for rate limiting
 let isProcessingQueue = false;
 const imageQueue: {
   foodName: string;
-  style: "thumbnail" | "hero" | "list";
+  style: ImageStyle;
   resolve: (value: string | null) => void;
   reject: (error: Error) => void;
 }[] = [];
@@ -23,15 +31,34 @@ const imageQueue: {
 // Directory for storing generated images
 const IMAGE_CACHE_DIR = `${FileSystem.cacheDirectory}generated_images/`;
 
-interface ImageGenerationResponse {
-  predictions?: {
-    bytesBase64Encoded: string;
-    mimeType: string;
+/** Aspect ratios accepted by the Gemini image model. */
+type ImageAspectRatio = "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9" | "21:9";
+/** Output sizes accepted by the Gemini image model. 512 for thumbnails / lists, 1K for hero shots. */
+// gemini-3.1-flash-lite-image rejects "512" (verified live 2026-10-11); 1K is its smallest size.
+type ImageSize = "1K" | "2K" | "4K";
+
+interface ImageRequestOptions {
+  aspectRatio: ImageAspectRatio;
+  imageSize: ImageSize;
+}
+
+interface GeneratedImage {
+  base64: string;
+  mimeType: string;
+}
+
+interface GeminiImagePart {
+  text?: string;
+  inlineData?: { mimeType?: string; data?: string };
+}
+
+interface GeminiImageResponseBody {
+  candidates?: {
+    content?: { parts?: GeminiImagePart[] };
+    finishReason?: string;
   }[];
-  error?: {
-    message: string;
-    code: number;
-  };
+  promptFeedback?: { blockReason?: string };
+  error?: { code?: number; message?: string; status?: string };
 }
 
 interface PersistedImageCache {
@@ -40,6 +67,12 @@ interface PersistedImageCache {
     timestamp: number;
   };
 }
+
+/** Statuses that get exactly one retry. Injectable delay so tests stay fast. */
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+export const imageRetryPolicy = { delayMs: 1500 };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Normalize food name for consistent caching
@@ -131,121 +164,192 @@ const processQueue = async (): Promise<void> => {
   isProcessingQueue = false;
 };
 
-/**
- * Internal function that actually generates the image
- */
-const generateImageInternal = async (
-  foodName: string,
-  style: "thumbnail" | "hero" | "list"
-): Promise<string | null> => {
-  const normalizedName = normalizeFoodName(foodName);
-  const cacheKey = `${normalizedName}_${style}`;
+/** Map a non-2xx status to a typed error. Same rules as ai/geminiClient.ts. */
+const classifyHttp = (status: number, body: GeminiImageResponseBody | null): AiError => {
+  const detail = `http_${status}${body?.error?.status ? `_${body.error.status}` : ""}`;
+  const apiMessage = body?.error?.message ?? "";
+  if (status === 401 || status === 403 || status === 404 || (status === 400 && /api key/i.test(apiMessage))) {
+    return new AiError("config", "AI image service rejected the app configuration", { status, detail });
+  }
+  if (status === 429) return new AiError("rate_limit", "AI image service rate limit reached", { status, detail });
+  if (status >= 500) return new AiError("server", "AI image service error", { status, detail });
+  return new AiError("http", "AI image service returned an error", { status, detail });
+};
 
-  // Check memory cache first
-  if (memoryCache.has(cacheKey)) {
-    const cachedPath = memoryCache.get(cacheKey)!;
+const classifyNetwork = (error: unknown): AiError => {
+  const name = (error as { name?: string } | null)?.name;
+  if (name === "TimeoutError" || name === "AbortError") {
+    return new AiError("timeout", "AI image request timed out", { detail: "timeout", cause: error });
+  }
+  return new AiError("network", "Could not reach the AI image service", { detail: "network", cause: error });
+};
+
+/** Pull the first inline image out of a 2xx body, or throw the matching AiError. */
+const imageFromResponse = (body: GeminiImageResponseBody): GeneratedImage => {
+  if (body.promptFeedback?.blockReason) {
+    throw new AiError("blocked", "Image prompt was blocked", { detail: `blocked_${body.promptFeedback.blockReason}` });
+  }
+  const candidate = body.candidates?.[0];
+  if (!candidate) throw new AiError("blocked", "No image candidates returned", { detail: "no_candidates" });
+  const reason = candidate.finishReason;
+  if (reason && reason !== "STOP") {
+    throw new AiError("blocked", "Image response was blocked", { detail: `finish_${reason}` });
+  }
+  const inline = (candidate.content?.parts ?? []).find((part) => part.inlineData?.data)?.inlineData;
+  if (!inline?.data) throw new AiError("invalid_response", "Response had no image part", { detail: "no_inline_data" });
+  return { base64: inline.data, mimeType: inline.mimeType || "image/png" };
+};
+
+/**
+ * Call the Gemini image model once (plus one retry on 429 / 5xx / network failure).
+ * Returns the raw image; callers decide where to store it.
+ */
+const requestImage = async (prompt: string, options: ImageRequestOptions): Promise<GeneratedImage> => {
+  const apiKey = config.gemini.apiKey;
+  if (!apiKey) throw new AiError("config", "Gemini API key is not set", { detail: "missing_key" });
+
+  const url = config.gemini.generateContentUrl(config.gemini.imageModel);
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseModalities: ["IMAGE"],
+      imageConfig: { aspectRatio: options.aspectRatio, imageSize: options.imageSize },
+    },
+  });
+
+  let lastError: AiError | null = null;
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    if (attempt > 0) await sleep(imageRetryPolicy.delayMs);
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body,
+        signal: AbortSignal.timeout(config.gemini.imageTimeoutMs),
+      });
+    } catch (error) {
+      lastError = classifyNetwork(error);
+      if (lastError.kind === "network") continue;
+      throw lastError;
+    }
+
+    let json: GeminiImageResponseBody | null = null;
+    try {
+      json = (await response.json()) as GeminiImageResponseBody;
+    } catch {
+      json = null;
+    }
+
+    if (!response.ok) {
+      lastError = classifyHttp(response.status, json);
+      if (RETRYABLE_STATUS.has(response.status)) continue;
+      throw lastError;
+    }
+    if (!json) throw new AiError("invalid_response", "Response body was not JSON", { detail: "body_parse" });
+
+    return imageFromResponse(json);
+  }
+
+  throw lastError ?? new AiError("http", "AI image request failed", { detail: "exhausted" });
+};
+
+/** File extension for a response mime type; unknown types are stored as PNG. */
+const extensionForMimeType = (mimeType: string): string => {
+  const subtype = mimeType.toLowerCase().split("/")[1] ?? "";
+  if (subtype === "jpeg" || subtype === "jpg") return "jpg";
+  if (subtype === "webp") return "webp";
+  return "png";
+};
+
+/** Log a failure without leaking the prompt or the payload. */
+const logImageFailure = (what: string, error: unknown): void => {
+  if (isAiError(error)) {
+    logger.warn(`${what} failed`, { kind: error.kind, detail: error.detail, status: error.status });
+  } else {
+    logger.warn(`${what} failed`, { kind: "unknown", detail: error instanceof Error ? error.message : String(error) });
+  }
+};
+
+/**
+ * Generate an image for `prompt`, write it to the cache directory under `cacheKey`,
+ * and persist the index. Throws AiError or a filesystem error; callers map to null.
+ */
+const generateAndCache = async (cacheKey: string, prompt: string, options: ImageRequestOptions): Promise<string> => {
+  // Ensure cache directory exists
+  const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
+  if (!dirInfo.exists) {
+    await FileSystem.makeDirectoryAsync(IMAGE_CACHE_DIR, { intermediates: true });
+  }
+
+  const image = await requestImage(prompt, options);
+
+  const extension = extensionForMimeType(image.mimeType);
+  const fileName = `${cacheKey.replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.${extension}`;
+  const fileUri = `${IMAGE_CACHE_DIR}${fileName}`;
+
+  await FileSystem.writeAsStringAsync(fileUri, image.base64, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+
+  memoryCache.set(cacheKey, fileUri);
+  await savePersistedCache();
+
+  return fileUri;
+};
+
+/** Return the cached path for `cacheKey` if the file is still on disk. */
+const cachedPathIfExists = async (cacheKey: string): Promise<string | null> => {
+  if (!memoryCache.has(cacheKey)) return null;
+  const cachedPath = memoryCache.get(cacheKey)!;
+  try {
     const fileInfo = await FileSystem.getInfoAsync(cachedPath);
     if (fileInfo.exists) {
       return cachedPath;
     }
+  } catch {
+    // File doesn't exist, caller continues to generate
   }
+  return null;
+};
+
+/**
+ * Internal function that actually generates the image
+ */
+const generateImageInternal = async (foodName: string, style: ImageStyle): Promise<string | null> => {
+  const normalizedName = normalizeFoodName(foodName);
+  const cacheKey = `${normalizedName}_${style}`;
+
+  // Check memory cache first
+  const cached = await cachedPathIfExists(cacheKey);
+  if (cached) return cached;
 
   try {
-    // Ensure cache directory exists
-    const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
-    if (!dirInfo.exists) {
-      await FileSystem.makeDirectoryAsync(IMAGE_CACHE_DIR, { intermediates: true });
-    }
-
-    // Create a descriptive prompt for the food
     const prompt = createFoodImagePrompt(foodName, style);
-
-    // Call Imagen 4.0 API
-    const response = await fetch(`${config.gemini.imageUrl}?key=${config.gemini.apiKey}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        instances: [
-          {
-            prompt: prompt,
-          },
-        ],
-        parameters: {
-          sampleCount: 1,
-          aspectRatio: style === "thumbnail" ? "1:1" : "4:3",
-          safetyFilterLevel: "block_few",
-          personGeneration: "dont_allow",
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      logger.error("Imagen API error:", errorText);
-      throw new Error(`Imagen API error: ${response.status}`);
-    }
-
-    const data: ImageGenerationResponse = await response.json();
-
-    if (data.error) {
-      logger.error("Imagen API returned error:", data.error);
-      throw new Error(data.error.message);
-    }
-
-    if (!data.predictions || data.predictions.length === 0) {
-      throw new Error("No image generated");
-    }
-
-    // Save the base64 image to a file
-    const base64Image = data.predictions[0].bytesBase64Encoded;
-    const fileName = `${cacheKey.replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.png`;
-    const fileUri = `${IMAGE_CACHE_DIR}${fileName}`;
-
-    await FileSystem.writeAsStringAsync(fileUri, base64Image, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-
-    // Cache the URI
-    memoryCache.set(cacheKey, fileUri);
-
-    // Persist to AsyncStorage
-    await savePersistedCache();
-
-    return fileUri;
+    const options: ImageRequestOptions =
+      style === "hero" ? { aspectRatio: "4:3", imageSize: "1K" } : { aspectRatio: "1:1", imageSize: "1K" };
+    return await generateAndCache(cacheKey, prompt, options);
   } catch (error) {
-    logger.error("Image generation failed:", error);
+    logImageFailure("Food image generation", error);
     return null;
   }
 };
 
 /**
- * Generate an image for a food item using Imagen 4.0
+ * Generate an image for a food item using the Gemini image model
  * Uses a queue system to process one at a time
  * @param foodName - Name of the food item
  * @param style - Style of image (thumbnail, hero, list)
  * @returns Promise<string | null> - URI of the generated image or null if failed
  */
-export const generateFoodImage = async (
-  foodName: string,
-  style: "thumbnail" | "hero" | "list" = "thumbnail"
-): Promise<string | null> => {
+export const generateFoodImage = async (foodName: string, style: ImageStyle = "thumbnail"): Promise<string | null> => {
   const normalizedName = normalizeFoodName(foodName);
   const cacheKey = `${normalizedName}_${style}`;
 
-  // Check memory cache first (synchronous check)
-  if (memoryCache.has(cacheKey)) {
-    const cachedPath = memoryCache.get(cacheKey)!;
-    try {
-      const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-      if (fileInfo.exists) {
-        return cachedPath;
-      }
-    } catch {
-      // File doesn't exist, continue to generate
-    }
-  }
+  // Check memory cache first
+  const cached = await cachedPathIfExists(cacheKey);
+  if (cached) return cached;
 
   // Add to queue and return a promise
   return new Promise((resolve, reject) => {
@@ -265,70 +369,14 @@ export const generateRecipeImage = async (recipeName: string, description?: stri
   const cacheKey = `recipe_${normalizedName}`;
 
   // Check memory cache first
-  if (memoryCache.has(cacheKey)) {
-    const cachedPath = memoryCache.get(cacheKey)!;
-    try {
-      const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-      if (fileInfo.exists) {
-        return cachedPath;
-      }
-    } catch {
-      // Continue to generate
-    }
-  }
+  const cached = await cachedPathIfExists(cacheKey);
+  if (cached) return cached;
 
   try {
-    const dirInfo = await FileSystem.getInfoAsync(IMAGE_CACHE_DIR);
-    if (!dirInfo.exists) {
-      await FileSystem.makeDirectoryAsync(IMAGE_CACHE_DIR, { intermediates: true });
-    }
-
     const prompt = createRecipeImagePrompt(recipeName, description);
-
-    const response = await fetch(`${config.gemini.imageUrl}?key=${config.gemini.apiKey}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        instances: [
-          {
-            prompt: prompt,
-          },
-        ],
-        parameters: {
-          sampleCount: 1,
-          aspectRatio: "4:3",
-          safetyFilterLevel: "block_few",
-          personGeneration: "dont_allow",
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Imagen API error: ${response.status}`);
-    }
-
-    const data: ImageGenerationResponse = await response.json();
-
-    if (data.error || !data.predictions || data.predictions.length === 0) {
-      throw new Error(data.error?.message || "No image generated");
-    }
-
-    const base64Image = data.predictions[0].bytesBase64Encoded;
-    const fileName = `${cacheKey.replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.png`;
-    const fileUri = `${IMAGE_CACHE_DIR}${fileName}`;
-
-    await FileSystem.writeAsStringAsync(fileUri, base64Image, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-
-    memoryCache.set(cacheKey, fileUri);
-    await savePersistedCache();
-
-    return fileUri;
+    return await generateAndCache(cacheKey, prompt, { aspectRatio: "4:3", imageSize: "1K" });
   } catch (error) {
-    logger.error("Recipe image generation failed:", error);
+    logImageFailure("Recipe image generation", error);
     return null;
   }
 };
@@ -339,25 +387,9 @@ export const generateRecipeImage = async (recipeName: string, description?: stri
  * @param style - Style of image
  * @returns string | null - Cached image path or null
  */
-export const getCachedImage = async (
-  foodName: string,
-  style: "thumbnail" | "hero" | "list" = "thumbnail"
-): Promise<string | null> => {
+export const getCachedImage = async (foodName: string, style: ImageStyle = "thumbnail"): Promise<string | null> => {
   const normalizedName = normalizeFoodName(foodName);
-  const cacheKey = `${normalizedName}_${style}`;
-
-  if (memoryCache.has(cacheKey)) {
-    const cachedPath = memoryCache.get(cacheKey)!;
-    try {
-      const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-      if (fileInfo.exists) {
-        return cachedPath;
-      }
-    } catch {
-      // File doesn't exist
-    }
-  }
-  return null;
+  return cachedPathIfExists(`${normalizedName}_${style}`);
 };
 
 /**
@@ -367,20 +399,7 @@ export const getCachedImage = async (
  */
 export const getCachedRecipeImage = async (recipeName: string): Promise<string | null> => {
   const normalizedName = normalizeFoodName(recipeName);
-  const cacheKey = `recipe_${normalizedName}`;
-
-  if (memoryCache.has(cacheKey)) {
-    const cachedPath = memoryCache.get(cacheKey)!;
-    try {
-      const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-      if (fileInfo.exists) {
-        return cachedPath;
-      }
-    } catch {
-      // File doesn't exist
-    }
-  }
-  return null;
+  return cachedPathIfExists(`recipe_${normalizedName}`);
 };
 
 /**
@@ -391,53 +410,40 @@ export const getCachedRecipeImage = async (recipeName: string): Promise<string |
  */
 export const findAnyCachedImage = async (foodName: string): Promise<string | null> => {
   const normalizedName = normalizeFoodName(foodName);
-  const styles = ["thumbnail", "hero", "list"] as const;
+  const styles: ImageStyle[] = ["thumbnail", "hero", "list"];
 
   // Also check recipe style
-  const recipeKey = `recipe_${normalizedName}`;
-  if (memoryCache.has(recipeKey)) {
-    const cachedPath = memoryCache.get(recipeKey)!;
-    try {
-      const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-      if (fileInfo.exists) {
-        return cachedPath;
-      }
-    } catch {
-      // Continue checking other styles
-    }
-  }
+  const recipe = await cachedPathIfExists(`recipe_${normalizedName}`);
+  if (recipe) return recipe;
 
   // Check all food styles
   for (const style of styles) {
-    const cacheKey = `${normalizedName}_${style}`;
-    if (memoryCache.has(cacheKey)) {
-      const cachedPath = memoryCache.get(cacheKey)!;
-      try {
-        const fileInfo = await FileSystem.getInfoAsync(cachedPath);
-        if (fileInfo.exists) {
-          return cachedPath;
-        }
-      } catch {
-        // Continue checking other styles
-      }
-    }
+    const cached = await cachedPathIfExists(`${normalizedName}_${style}`);
+    if (cached) return cached;
   }
   return null;
 };
 
 /**
+ * Constraints appended to every prompt. Replaces Imagen's `personGeneration: "dont_allow"`,
+ * which generateContent has no equivalent for.
+ */
+const PROMPT_CONSTRAINTS =
+  "The image must contain no text, no letters, no watermark, no people and no hands; show a single dish only.";
+
+/**
  * Create a descriptive prompt for food image generation
  */
-const createFoodImagePrompt = (foodName: string, style: "thumbnail" | "hero" | "list"): string => {
+const createFoodImagePrompt = (foodName: string, style: ImageStyle): string => {
   const basePrompt = `Professional food photography of ${foodName}`;
 
   if (style === "hero") {
-    return `${basePrompt}, beautifully plated on a clean white plate, soft natural lighting, shallow depth of field, restaurant quality presentation, appetizing and delicious looking, high resolution, food magazine style photography`;
+    return `${basePrompt}, beautifully plated on a clean white plate, soft natural lighting, shallow depth of field, restaurant quality presentation, appetizing and delicious looking, high resolution, food magazine style photography. ${PROMPT_CONSTRAINTS}`;
   } else if (style === "list") {
-    return `${basePrompt}, overhead shot, clean minimal background, soft diffused lighting, appetizing presentation, food blog style photography`;
+    return `${basePrompt}, overhead shot, clean minimal background, soft diffused lighting, appetizing presentation, food blog style photography. ${PROMPT_CONSTRAINTS}`;
   }
   // thumbnail
-  return `${basePrompt}, close-up shot, vibrant colors, appetizing, clean background, professional food photography`;
+  return `${basePrompt}, close-up shot, vibrant colors, appetizing, clean background, professional food photography. ${PROMPT_CONSTRAINTS}`;
 };
 
 /**
@@ -445,7 +451,7 @@ const createFoodImagePrompt = (foodName: string, style: "thumbnail" | "hero" | "
  */
 const createRecipeImagePrompt = (recipeName: string, description?: string): string => {
   const descPart = description ? `, ${description}` : "";
-  return `Professional food photography of ${recipeName}${descPart}, beautifully plated, garnished appropriately, soft natural lighting, shallow depth of field, restaurant quality presentation, appetizing and delicious looking, overhead angle, clean white or wooden table background, food magazine style`;
+  return `Professional food photography of ${recipeName}${descPart}, beautifully plated, garnished appropriately, soft natural lighting, shallow depth of field, restaurant quality presentation, appetizing and delicious looking, overhead angle, clean white or wooden table background, food magazine style. ${PROMPT_CONSTRAINTS}`;
 };
 
 /**

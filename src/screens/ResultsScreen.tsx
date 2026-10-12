@@ -18,6 +18,7 @@ import Svg, { Circle } from "react-native-svg";
 import { NutritionData } from "../types/nutrition";
 import { ResultsScreenProps } from "../types/navigation";
 import GeminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
 import searchHistoryService from "../services/searchHistoryService";
 import foodLogService from "../services/foodLogService";
 import imageGenerationService from "../services/imageGenerationService";
@@ -296,14 +297,9 @@ export default function ResultsScreen({ navigation, route }: ResultsScreenProps)
       }
     } catch (error) {
       logger.error("Error analyzing food:", error);
-      Alert.alert(
-        t("results.analysisFailed"),
-        typeof error === "object" && error !== null && "message" in error
-          ? (error as any).message
-          : t("results.analysisFailed"),
-        [{ text: t("common.ok") }]
-      );
-      setError(t("results.analysisFailed"));
+      const message = t(aiErrorMessageKey(error));
+      Alert.alert(t("results.analysisFailed"), message, [{ text: t("common.ok") }]);
+      setError(message);
     } finally {
       setIsLoading(false);
     }

@@ -20,6 +20,7 @@ import { StackNavigationProp } from "@react-navigation/stack";
 import { RootStackParamList } from "../types/navigation";
 import foodLogService from "../services/foodLogService";
 import GeminiService from "../services/geminiService";
+import { aiErrorMessageKey } from "../services/ai/errors";
 import AddFoodModal from "../components/AddFoodModal";
 import imageGenerationService from "../services/imageGenerationService";
 import searchHistoryService from "../services/searchHistoryService";
@@ -201,7 +202,7 @@ export default function FoodLogScreen() {
       Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodDescription }));
     } catch (error) {
       logger.error("Failed to add food:", error);
-      Alert.alert(t("common.error"), t("foodLog.failedToAnalyze"));
+      Alert.alert(t("common.error"), t(aiErrorMessageKey(error)));
     } finally {
       setAnalyzingFood(false);
     }
