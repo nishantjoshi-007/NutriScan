@@ -3,8 +3,11 @@ import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import HomeScreen from "../HomeScreen";
 import searchHistoryService from "../../services/searchHistoryService";
-import { generateFoodImage } from "../../services/imageGenerationService";
+import { findAnyCachedImage, generateFoodImage } from "../../services/imageGenerationService";
 import type { SearchHistoryItem } from "../../types/searchHistory";
+
+// Flipped per test; the mock factory below only reads it when `useIsOnline()` is called.
+let mockOnline = true;
 
 // A stored scan whose nutritionData has no renalDiet block (older or malformed entry).
 const mockItemWithoutRenalDiet = {
@@ -53,6 +56,10 @@ jest.mock("../../services/imageGenerationService", () => ({
   generateFoodImage: jest.fn(() => Promise.resolve(null)),
 }));
 
+jest.mock("../../network/NetworkProvider", () => ({
+  useIsOnline: () => mockOnline,
+}));
+
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -67,6 +74,10 @@ jest.mock("@react-navigation/native", () => ({
 }));
 
 const route = { key: "h", name: "Home", params: undefined } as any;
+
+afterEach(() => {
+  mockOnline = true;
+});
 
 describe("<HomeScreen /> safety labels", () => {
   test("a history item without renalDiet is shown as 'Not assessed', never 'Safe'", async () => {
@@ -136,5 +147,83 @@ describe("<HomeScreen /> history thumbnails", () => {
     expect(sameFood[0]).toBeLessThan(perItem[0]);
     expect(perItem[0]).toBeLessThan(sameFood[1]);
     expect(sameFood[1]).toBeLessThan(perItem[1]);
+  });
+});
+
+describe("<HomeScreen /> loading and load failures", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test("renders the dashboard immediately; stats show a spinner (not 0) while history loads", async () => {
+    // A load that never settles keeps the screen in its loading state.
+    (searchHistoryService.getSearchHistory as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+
+    const navigation = { navigate: jest.fn() } as any;
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+
+    screen.getByText("Hello 👋");
+    screen.getByText("Camera Scan");
+    screen.getByText("Text Search");
+    screen.getByText("Loading your history...");
+    expect(screen.queryByText("0")).toBeNull();
+    // One small spinner per stat card plus the inline loading state, each labelled.
+    expect(screen.getAllByLabelText("Loading...").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText("View All")).toBeNull();
+  });
+
+  test("a rejected history load shows the error with retry; retry reloads and renders the items", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    (searchHistoryService.getSearchHistory as jest.Mock).mockRejectedValueOnce(new Error("storage down"));
+
+    const navigation = { navigate: jest.fn() } as any;
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+
+    await screen.findByText("Couldn't load your scans.");
+    const retry = screen.getByText("Try again");
+    // Stats never fall back to 0 on a failure.
+    expect(screen.getAllByText("Not available")).toHaveLength(3);
+    expect(screen.queryByText("No scans yet")).toBeNull();
+    expect(screen.queryByText("Mystery Curry")).toBeNull();
+    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalled();
+
+    await fireEvent.press(retry);
+
+    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(2);
+    await screen.findByText("Mystery Curry");
+    expect(screen.queryByText("Couldn't load your scans.")).toBeNull();
+    expect(screen.queryByText("Not available")).toBeNull();
+    screen.getByText("View All");
+    warn.mockRestore();
+  });
+
+  test("offline: image-less items use the cache only, never the image model", async () => {
+    mockOnline = false;
+    (searchHistoryService.getSearchHistory as jest.Mock).mockResolvedValueOnce(mockTextItems);
+
+    const navigation = { navigate: jest.fn() } as any;
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+    await screen.findByText("Dal");
+
+    await waitFor(() => expect(findAnyCachedImage).toHaveBeenCalledTimes(2));
+    expect(generateFoodImage).not.toHaveBeenCalled();
+    expect(searchHistoryService.updateGeneratedImageUrl).not.toHaveBeenCalled();
+    screen.getByTestId("offline-banner");
+  });
+
+  test("the meaningless '+N' badge next to 'This Week' is gone", async () => {
+    (searchHistoryService.getSearchStats as jest.Mock).mockResolvedValueOnce({
+      totalSearches: 12,
+      thisWeek: 5,
+      thisMonth: 9,
+    });
+
+    const navigation = { navigate: jest.fn() } as any;
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+    await screen.findByText("Mystery Curry");
+
+    screen.getByText("12");
+    screen.getByText("5");
+    screen.getByText("9");
+    expect(screen.queryByText(/^\+/)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Alert, Image, StatusBar, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Image, StatusBar, View } from "react-native";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import geminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
 import { generateRecipeImage, getCachedImage } from "../services/imageGenerationService";
+import { useIsOnline } from "../network/NetworkProvider";
 import foodLogService from "../services/foodLogService";
 import type { RecipeDetails } from "../types/nutrition";
 import type { StoredNutrition } from "../types/searchHistory";
@@ -30,8 +31,10 @@ import {
   FooterBar,
   IconButton,
   LoadingState,
+  Notice,
   NutrientLevelCard,
   Screen,
+  ScreenHeader,
   SectionHeader,
   Spinner,
   useFormatAmount,
@@ -107,6 +110,7 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const fmt = useFormatAmount();
+  const online = useIsOnline();
   const { recipeName, servings, imageUrl: passedImageUrl } = route.params;
   const [recipeDetails, setRecipeDetails] = useState<RecipeDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,13 +123,26 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
   const [generatedImage, setGeneratedImage] = useState<string | null | undefined>(undefined);
   const [addingToLog, setAddingToLog] = useState(false);
   const [addedToLog, setAddedToLog] = useState(false);
+  /** Why the last add-to-log did not happen; shown inline above the footer, cleared on the next tap. */
+  const [logError, setLogError] = useState<string | null>(null);
+  /** Set while offline so that one reconnect retries a network failure exactly once. */
+  const wasOfflineRef = useRef(false);
 
-  // Fetch on mount, when the recipe changes, and on retry. State is only set after the await
-  // and only if this effect is still current (no setState synchronously inside the effect, no
-  // stale response overwriting a newer one).
+  // Fetch while `isLoading` (mount, recipe change, retry). Offline, the model is not called at all:
+  // the network error is shown straight away. State is only set after an await and only if this
+  // effect is still current (no setState synchronously inside the effect, no stale response
+  // overwriting a newer one). Reconnecting while loaded does not refetch (`isLoading` is false).
   useEffect(() => {
+    if (!isLoading) return;
     let cancelled = false;
     const fetchRecipeDetails = async () => {
+      if (!online) {
+        await Promise.resolve();
+        if (cancelled) return;
+        setErrorKey("ai.errors.network");
+        setIsLoading(false);
+        return;
+      }
       try {
         const details = await geminiService.getRecipeDetails(recipeName, servings);
         if (cancelled) return;
@@ -144,7 +161,28 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
     return () => {
       cancelled = true;
     };
-  }, [recipeName, servings, fetchAttempt]);
+  }, [recipeName, servings, fetchAttempt, isLoading, online]);
+
+  // Auto-retry once when the device comes back online with the network error showing.
+  useEffect(() => {
+    if (!online) {
+      wasOfflineRef.current = true;
+      return;
+    }
+    if (errorKey !== "ai.errors.network" || !wasOfflineRef.current) return;
+    wasOfflineRef.current = false;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setIsLoading(true);
+      setErrorKey(null);
+      setAddedToLog(false);
+      setFetchAttempt((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [online, errorKey]);
 
   const retryFetch = () => {
     setIsLoading(true);
@@ -154,26 +192,30 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
   };
 
   // Resolve a hero image only when the list did not pass one: disk cache first, then generation.
+  // Offline, only the cache is read and a miss stays unresolved so generation runs on reconnect.
   useEffect(() => {
     if (passedImageUrl) return;
     let cancelled = false;
     const loadImage = async () => {
       let uri: string | null = null;
       try {
-        uri = (await getCachedImage(recipeName, "list")) ?? (await generateRecipeImage(recipeName));
+        uri = await getCachedImage(recipeName, "list");
+        if (!uri && online) uri = await generateRecipeImage(recipeName);
       } catch {
         logger.debug("Failed to generate image for recipe");
       }
-      if (!cancelled) setGeneratedImage(uri);
+      if (cancelled) return;
+      if (!uri && !online) return;
+      setGeneratedImage(uri);
     };
     void loadImage();
     return () => {
       cancelled = true;
     };
-  }, [recipeName, passedImageUrl]);
+  }, [recipeName, passedImageUrl, online]);
 
   const recipeImage = passedImageUrl ?? generatedImage ?? null;
-  const isGeneratingImage = !passedImageUrl && generatedImage === undefined;
+  const isGeneratingImage = online && !passedImageUrl && generatedImage === undefined;
 
   // Grams for ONE serving as returned by the model. Never invent a weight (the old code used 100 g).
   const servingWeight = recipeDetails?.nutritionPerServing?.weight;
@@ -194,12 +236,13 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
 
   const handleAddToLog = async () => {
     if (!recipeDetails || !hasServingWeight || addingToLog || addedToLog) return;
+    setLogError(null);
     const nutrition = recipeDetails.nutritionPerServing;
     // Never write unknown values into the daily totals.
     const { potassium, phosphorus, sodium } = nutrition.minerals ?? {};
     const { calories } = nutrition;
     if (![calories, potassium, phosphorus, sodium].every((v) => typeof v === "number" && Number.isFinite(v))) {
-      Alert.alert(t("common.error"), t("foodLog.incompleteNutrition"));
+      setLogError(t("foodLog.incompleteNutrition"));
       return;
     }
     const customNutritionData: StoredNutrition = {
@@ -224,15 +267,17 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
       setAddedToLog(true);
     } catch (error) {
       logger.error("Failed to add recipe to log:", error);
-      Alert.alert(t("common.error"), t("recipeDetails.failedToAddToLog"));
+      setLogError(t("recipeDetails.failedToAddToLog"));
     } finally {
       setAddingToLog(false);
     }
   };
 
+  // Loading and error both keep a header with a back chevron: there is always a way out.
   if (isLoading) {
     return (
       <Screen scroll={false}>
+        <ScreenHeader title={t("recipeDetails.title")} onBack={() => navigation.goBack()} />
         <LoadingState title={t("recipeDetails.loadingRecipe")} subtitle={t("recipeDetails.loadingSubtext")} />
       </Screen>
     );
@@ -241,6 +286,7 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
   if (errorKey || !recipeDetails) {
     return (
       <Screen scroll={false}>
+        <ScreenHeader title={t("recipeDetails.title")} onBack={() => navigation.goBack()} />
         <ErrorState
           message={errorKey ? t(errorKey) : t("recipeDetails.tryAgain")}
           onRetry={retryFetch}
@@ -286,7 +332,12 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
   return (
     <>
       <StatusBar barStyle="light-content" />
-      <Screen safeTop={false} bottomSpace={FOOTER_SPACE_TWO_ROWS} contentStyle={{ paddingHorizontal: 0 }}>
+      <Screen
+        safeTop={false}
+        offlineBanner="inset"
+        bottomSpace={FOOTER_SPACE_TWO_ROWS}
+        contentStyle={{ paddingHorizontal: 0 }}
+      >
         <View style={styles.hero}>
           {recipeImage ? (
             <Image
@@ -477,6 +528,8 @@ export default function RecipeDetailsScreen({ navigation, route }: ScreenProps<"
               ) : null}
             </View>
           ) : null}
+
+          {logError ? <Notice tone="danger" message={logError} testID="recipe-log-error" /> : null}
         </View>
       </Screen>
 

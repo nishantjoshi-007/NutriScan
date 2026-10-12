@@ -61,8 +61,14 @@ export default function Card({
       </Pressable>
     );
   }
+  // A labelled static card is one accessibility node (stat tiles); unlabelled cards stay transparent.
   return (
-    <View style={content} testID={testID}>
+    <View
+      style={content}
+      testID={testID}
+      accessible={accessibilityLabel ? true : undefined}
+      accessibilityLabel={accessibilityLabel}
+    >
       {children}
     </View>
   );

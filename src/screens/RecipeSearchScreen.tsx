@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Image, KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import geminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
-import { generateFoodImage } from "../services/imageGenerationService";
+import { generateFoodImage, getCachedImage } from "../services/imageGenerationService";
+import { useIsOnline } from "../network/NetworkProvider";
 import type { RecipeSearchResult } from "../types/nutrition";
 import type { ScreenProps } from "../types/navigation";
 import { logger } from "../utils/logger";
@@ -19,11 +20,13 @@ import {
   Chip,
   Divider,
   EmptyState,
+  ErrorState,
   FOOTER_SPACE,
   FooterBar,
   IconButton,
   Input,
   LoadingState,
+  Notice,
   Screen,
   ScreenHeader,
   SectionHeader,
@@ -116,9 +119,16 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
+  const online = useIsOnline();
   const [searchQuery, setSearchQuery] = useState("");
   const [recipes, setRecipes] = useState<RecipeSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  /** Translated message of the last failed search; shown inline with a retry instead of an Alert. */
+  const [searchError, setSearchError] = useState<string | null>(null);
+  /** Inline validation under the input (empty query). Cleared on typing. */
+  const [queryError, setQueryError] = useState<string | null>(null);
+  /** The query behind the current results or error, so "Try again" repeats exactly that search. */
+  const [lastQuery, setLastQuery] = useState("");
   const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
   // Session-only favourites keyed by recipe name (indices shift between searches); cleared per search.
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
@@ -128,7 +138,8 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
   const searchRequestIdRef = useRef(0);
 
   // Resolve a list image for each result (disk cache first, then generation). State is only set
-  // after an await and only while this effect is current.
+  // after an await and only while this effect is current. Offline, only the disk cache is read and
+  // a miss is left absent (not null) so generation resumes when `online` flips back.
   useEffect(() => {
     if (recipes.length === 0) return;
     let cancelled = false;
@@ -136,11 +147,12 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
       for (const recipe of recipes) {
         let uri: string | null = null;
         try {
-          uri = await generateFoodImage(recipe.name, "list");
+          uri = online ? await generateFoodImage(recipe.name, "list") : await getCachedImage(recipe.name, "list");
         } catch {
           logger.debug("Failed to generate image for recipe:", recipe.name);
         }
         if (cancelled) return;
+        if (!uri && !online) continue;
         setRecipeImages((prev) => {
           if (prev.get(recipe.name)) return prev;
           return new Map(prev).set(recipe.name, uri);
@@ -151,17 +163,22 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
     return () => {
       cancelled = true;
     };
-  }, [recipes]);
+  }, [recipes, online]);
 
   const searchRecipes = async (query?: string) => {
     const searchTerm = (query ?? searchQuery).trim();
     if (!searchTerm) {
-      Alert.alert(t("recipeSearch.missingQuery"), t("recipeSearch.enterSearchQuery"));
+      setQueryError(t("recipeSearch.enterSearchQuery"));
       return;
     }
+    // The button and chips are disabled offline; this covers the keyboard's search key.
+    if (!online) return;
 
     const requestId = ++searchRequestIdRef.current;
     setIsSearching(true);
+    setSearchError(null);
+    setQueryError(null);
+    setLastQuery(searchTerm);
     setFavorites(new Set());
 
     try {
@@ -171,14 +188,19 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
     } catch (error) {
       if (requestId !== searchRequestIdRef.current) return;
       logger.error("Error searching recipes:", error);
-      Alert.alert(t("recipeSearch.searchFailed"), t(aiErrorMessageKey(error)));
+      setSearchError(t(aiErrorMessageKey(error)));
     } finally {
       if (requestId === searchRequestIdRef.current) setIsSearching(false);
     }
   };
 
+  const handleQueryChange = (text: string) => {
+    setSearchQuery(text);
+    if (queryError) setQueryError(null);
+  };
+
   const handleFilterPress = (query: string) => {
-    if (isSearching) return;
+    if (isSearching || !online) return;
     if (selectedFilter === query) {
       setSelectedFilter(null);
       setSearchQuery("");
@@ -210,7 +232,7 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
   const difficultyLabel = (difficulty: RecipeSearchResult["difficulty"]) =>
     difficulty === "easy" || difficulty === "medium" || difficulty === "hard" ? t(`recipeSearch.${difficulty}`) : null;
 
-  const canSearch = searchQuery.trim().length > 0 && !isSearching;
+  const canSearch = online && searchQuery.trim().length > 0 && !isSearching;
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -226,9 +248,10 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
             icon="search"
             placeholder={t("recipeSearch.searchInputPlaceholder")}
             value={searchQuery}
-            onChangeText={setSearchQuery}
+            onChangeText={handleQueryChange}
             onSubmitEditing={() => void searchRecipes()}
             returnKeyType="search"
+            error={queryError}
             right={
               searchQuery.length > 0 ? (
                 <IconButton
@@ -241,13 +264,16 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
               ) : undefined
             }
           />
+          {!online ? (
+            <Notice tone="warning" message={t("common.offlineAction")} testID="recipe-search-offline" />
+          ) : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
             {QUICK_SEARCHES.map((item) => (
               <Chip
                 key={item.slug}
                 label={t(`recipeSearch.quick.${item.slug}`)}
                 selected={selectedFilter === item.query}
-                disabled={isSearching}
+                disabled={isSearching || !online}
                 onPress={() => handleFilterPress(item.query)}
               />
             ))}
@@ -256,6 +282,14 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
 
         {isSearching ? (
           <LoadingState inline title={t("recipeSearch.findingRecipes")} />
+        ) : searchError ? (
+          <ErrorState
+            inline
+            title={t("recipeSearch.searchFailed")}
+            message={searchError}
+            onRetry={() => void searchRecipes(lastQuery)}
+            testID="recipe-search-error"
+          />
         ) : recipes.length > 0 ? (
           <>
             <AppText variant="label" color="inkSecondary" style={styles.resultsCount}>
@@ -301,7 +335,7 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
                       />
                     ) : (
                       <View style={styles.imagePlaceholder}>
-                        {image === undefined ? (
+                        {image === undefined && online ? (
                           <Spinner />
                         ) : (
                           <Ionicons name="restaurant" size={48} color={theme.colors.inkMuted} />

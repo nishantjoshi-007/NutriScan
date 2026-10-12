@@ -3,9 +3,22 @@ import { View, Modal, ScrollView, KeyboardAvoidingView, Platform } from "react-n
 import { useTranslation } from "react-i18next";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
+import { useIsOnline } from "../network/NetworkProvider";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import { toneColors } from "../theme/tones";
-import { AppText, Button, Card, Chip, FooterBar, FOOTER_SPACE, IconButton, Input, Screen, ScreenHeader } from "./ui";
+import {
+  AppText,
+  Button,
+  Card,
+  Chip,
+  FooterBar,
+  FOOTER_SPACE,
+  IconButton,
+  Input,
+  Notice,
+  Screen,
+  ScreenHeader,
+} from "./ui";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -45,6 +58,8 @@ interface AddFoodModalProps {
   /** `amount` is in `unit` (grams only when unit === "g"); the model converts other units. */
   onSubmit: (foodDescription: string, amount: number, unit: string) => void;
   loading?: boolean;
+  /** Translated failure from the last submit (AI or storage); shown inside the sheet, which stays open. */
+  error?: string | null;
 }
 
 const useStyles = makeStyles((t) => ({
@@ -62,16 +77,22 @@ const useStyles = makeStyles((t) => ({
  * whenever `visible` is false. Closing (from the screen or the back button) and a successful
  * save (the screen hides the modal) therefore always reopen an empty form.
  */
-const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit, loading = false }) => (
+const AddFoodModal: React.FC<AddFoodModalProps> = ({ visible, onClose, onSubmit, loading = false, error = null }) => (
   <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-    <AddFoodForm onClose={onClose} onSubmit={onSubmit} loading={loading} />
+    <AddFoodForm onClose={onClose} onSubmit={onSubmit} loading={loading} error={error} />
   </Modal>
 );
 
-const AddFoodForm: React.FC<Omit<AddFoodModalProps, "visible">> = ({ onClose, onSubmit, loading = false }) => {
+const AddFoodForm: React.FC<Omit<AddFoodModalProps, "visible">> = ({
+  onClose,
+  onSubmit,
+  loading = false,
+  error = null,
+}) => {
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
+  const online = useIsOnline();
   const infoTone = toneColors(theme, "info");
   const [foodDescription, setFoodDescription] = useState("");
   const [portionAmount, setPortionAmount] = useState(DEFAULT_AMOUNT);
@@ -100,7 +121,7 @@ const AddFoodForm: React.FC<Omit<AddFoodModalProps, "visible">> = ({ onClose, on
 
   const handleSubmit = () => {
     const description = foodDescription.trim();
-    if (!description || loading) return;
+    if (!description || loading || !online) return;
 
     if (portionUnit.value === "g") {
       const result = validateWeightInput(portionAmount);
@@ -121,7 +142,8 @@ const AddFoodForm: React.FC<Omit<AddFoodModalProps, "visible">> = ({ onClose, on
     onSubmit(description, amount, portionUnit.value);
   };
 
-  const canSubmit = foodDescription.trim().length > 0 && !loading;
+  // The analysis is an AI call: offline, the form stays editable but cannot be sent.
+  const canSubmit = foodDescription.trim().length > 0 && !loading && online;
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -221,6 +243,9 @@ const AddFoodForm: React.FC<Omit<AddFoodModalProps, "visible">> = ({ onClose, on
             </View>
           </View>
         </Card>
+
+        {!online ? <Notice tone="warning" message={t("common.offlineAction")} testID="add-food-offline" /> : null}
+        {error ? <Notice tone="danger" message={error} testID="add-food-error" /> : null}
       </Screen>
 
       <FooterBar variant="attached">

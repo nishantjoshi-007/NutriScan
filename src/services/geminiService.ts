@@ -48,7 +48,12 @@ export class GeminiService {
     return { ...this.dailyLimits };
   }
 
-  private async getTodayNutritionContext(): Promise<DailyNutritionContext> {
+  /**
+   * Today's intake and what is left of the daily limits, or null when the food log cannot be read.
+   * Never substitute zeros: "nothing eaten today" would let the model recommend a full portion to
+   * someone who may already be at their potassium limit (D-037).
+   */
+  private async getTodayNutritionContext(): Promise<DailyNutritionContext | null> {
     const limits = this.dailyLimits;
     try {
       const todayLog = await foodLogService.getFoodLogForDate(toLocalDateString());
@@ -70,11 +75,7 @@ export class GeminiService {
       };
     } catch (error) {
       logger.error("Error getting nutrition context:", error);
-      return {
-        currentIntake: { calories: 0, potassium: 0, phosphorus: 0, sodium: 0 },
-        recommendedLimits: limits,
-        remaining: { ...limits },
-      };
+      return null;
     }
   }
 
@@ -83,6 +84,16 @@ export class GeminiService {
 
   private async getPersonalizedPortionInstructions(): Promise<string> {
     const c = await this.getTodayNutritionContext();
+    if (!c) {
+      const l = this.dailyLimits;
+      return `
+PORTION RECOMMENDATION CONTEXT:
+Today's intake is UNAVAILABLE (the food log could not be read). Do NOT assume nothing has been eaten today.
+Daily limits: calories ${l.calories} kcal, potassium ${l.potassium} mg, phosphorus ${l.phosphorus} mg, sodium ${l.sodium} mg.
+For recommendedPortionGrams give a conservative single-meal portion that keeps this food within roughly one third
+of each daily limit, prioritising the most restrictive nutrient; use null when no safe portion exists.
+`;
+    }
     return `
 PERSONALIZED PORTION RECOMMENDATION CONTEXT:
 Today's Current Intake:

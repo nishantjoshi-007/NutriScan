@@ -175,16 +175,12 @@ class ReminderService {
   }
 
   /**
-   * Get all reminders from storage, sorted by dateTime
+   * All reminders sorted by dateTime. Throws on storage failure: add / update / delete start from
+   * this read, so an empty fallback would let the next write drop every reminder (D-037).
    */
   async getAllReminders(): Promise<Reminder[]> {
-    try {
-      const reminders = await readStore(remindersStore);
-      return reminders.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
-    } catch (error) {
-      logger.error("Failed to get reminders:", error);
-      return [];
-    }
+    const reminders = await readStore(remindersStore);
+    return reminders.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
   }
 
   /**

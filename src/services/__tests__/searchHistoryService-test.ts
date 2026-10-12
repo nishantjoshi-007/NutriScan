@@ -106,13 +106,22 @@ describe("searchHistoryService", () => {
     await expect(searchHistoryService.clearAllHistory()).rejects.toThrow("disk");
   });
 
-  it("getSearchStats returns zeros when storage fails", async () => {
+  it("getSearchHistory and getSearchStats reject when storage fails (never an empty history)", async () => {
+    // Once per call: mockRestore() on the storage mock's own jest.fn would erase its implementation.
+    jest
+      .spyOn(AsyncStorage, "getItem")
+      .mockRejectedValueOnce(new Error("disk"))
+      .mockRejectedValueOnce(new Error("disk"));
+
+    await expect(searchHistoryService.getSearchHistory()).rejects.toThrow("disk");
+    await expect(searchHistoryService.getSearchStats()).rejects.toThrow("disk");
+  });
+
+  it("a failed read does not let saveSearch overwrite the stored history", async () => {
+    const id = await searchHistoryService.saveSearch(makeItem("Apple"));
     jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
 
-    await expect(searchHistoryService.getSearchStats()).resolves.toEqual({
-      totalSearches: 0,
-      thisWeek: 0,
-      thisMonth: 0,
-    });
+    await expect(searchHistoryService.saveSearch(makeItem("Banana"))).resolves.toBeNull();
+    expect((await searchHistoryService.getSearchHistory()).map((item) => item.id)).toEqual([id]);
   });
 });

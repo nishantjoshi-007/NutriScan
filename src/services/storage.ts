@@ -40,7 +40,16 @@ function unwrap(raw: unknown): StoreEnvelope<unknown> {
   return { schemaVersion: 0, items: [] };
 }
 
-/** Read, migrate forward if needed (persisting the result), and return the items. */
+/** Where a corrupt payload is parked; the suffix keeps every incident. */
+export function corruptBackupKey(key: string, now: number = Date.now()): string {
+  return `${key}:corrupt:${now}`;
+}
+
+/**
+ * Read, migrate forward if needed (persisting the result), and return the items.
+ * Throws when AsyncStorage itself fails; callers must not treat that as "empty" (a write after a
+ * failed read would wipe the store).
+ */
 export async function readStore<T>(def: StoreDefinition<T>): Promise<T[]> {
   const json = await AsyncStorage.getItem(def.key);
   if (!json) return [];
@@ -49,7 +58,14 @@ export async function readStore<T>(def: StoreDefinition<T>): Promise<T[]> {
   try {
     parsed = JSON.parse(json);
   } catch (error) {
-    logger.error(`Store ${def.key}: corrupt JSON, starting empty`, error);
+    // Never silently overwrite someone's health data: park the payload under a backup key so it
+    // can be recovered, then start empty (D-037).
+    logger.error(`Store ${def.key}: corrupt JSON, keeping a backup and starting empty`, error);
+    try {
+      await AsyncStorage.setItem(corruptBackupKey(def.key), json);
+    } catch (backupError) {
+      logger.error(`Store ${def.key}: could not write the corrupt backup`, backupError);
+    }
     return [];
   }
 

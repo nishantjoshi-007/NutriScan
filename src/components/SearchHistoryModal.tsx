@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, FlatList, Modal, View } from "react-native";
+import { FlatList, Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import type { SearchHistoryItem } from "../types/searchHistory";
@@ -11,6 +11,7 @@ import {
   AppText,
   Card,
   EmptyState,
+  ErrorState,
   Input,
   LoadingState,
   Screen,
@@ -53,9 +54,13 @@ export default function SearchHistoryModal({
   const [searchQuery, setSearchQuery] = useState("");
   // null = not loaded yet (shows the inline loading state).
   const [allHistoryItems, setAllHistoryItems] = useState<SearchHistoryItem[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  // Bumped by "Try again" so the load effect runs once more.
+  const [reloadKey, setReloadKey] = useState(0);
 
-  // Reload every time the sheet opens. State is only set once the promise settles (never
-  // synchronously inside the effect), and a result that lands after the sheet closed is dropped.
+  // Reload every time the sheet opens (or retry is pressed). State is only set once the promise
+  // settles (never synchronously inside the effect), and a result that lands after the sheet
+  // closed is dropped. A storage failure (the service throws, D-037) is an error, never "no scans".
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
@@ -64,19 +69,24 @@ export default function SearchHistoryModal({
       .then((history) => {
         if (cancelled) return;
         setAllHistoryItems(history);
+        setLoadError(false);
         setSearchQuery("");
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         logger.error("Failed to load history:", error);
-        Alert.alert(t("searchHistory.historyLoadError"), t("searchHistory.failedToLoadHistory"), [
-          { text: t("common.ok") },
-        ]);
+        setLoadError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [visible, t]);
+  }, [visible, reloadKey]);
+
+  const retryLoad = () => {
+    setLoadError(false);
+    setAllHistoryItems(null);
+    setReloadKey((k) => k + 1);
+  };
 
   const query = searchQuery.trim().toLowerCase();
   const filteredHistoryItems = useMemo(() => {
@@ -122,19 +132,20 @@ export default function SearchHistoryModal({
     );
   };
 
-  const listEmpty =
-    allHistoryItems === null ? (
-      <LoadingState inline title={t("home.loadingHistory")} />
-    ) : query !== "" ? (
-      <EmptyState
-        inline
-        icon="search-outline"
-        title={t("recipeSearch.noRecipesFound")}
-        subtitle={t("recipeSearch.tryDifferentKeywords")}
-      />
-    ) : (
-      <EmptyState inline icon="restaurant-outline" title={t("home.noScansYet")} subtitle={t("home.noScansSubtitle")} />
-    );
+  const listEmpty = loadError ? (
+    <ErrorState inline message={t("searchHistory.failedToLoadHistory")} onRetry={retryLoad} />
+  ) : allHistoryItems === null ? (
+    <LoadingState inline title={t("home.loadingHistory")} />
+  ) : query !== "" ? (
+    <EmptyState
+      inline
+      icon="search-outline"
+      title={t("searchHistory.noMatches")}
+      subtitle={t("searchHistory.noMatchesSubtitle")}
+    />
+  ) : (
+    <EmptyState inline icon="restaurant-outline" title={t("home.noScansYet")} subtitle={t("home.noScansSubtitle")} />
+  );
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -159,7 +170,7 @@ export default function SearchHistoryModal({
           style={styles.section}
         />
         <FlatList
-          data={filteredHistoryItems}
+          data={loadError ? [] : filteredHistoryItems}
           keyExtractor={(item) => item.id}
           renderItem={renderHistoryItem}
           ListEmptyComponent={listEmpty}

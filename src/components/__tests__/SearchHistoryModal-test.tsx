@@ -65,7 +65,29 @@ describe("<SearchHistoryModal />", () => {
 
     await fireEvent.changeText(input, "zzz");
     expect(screen.queryByText("Banana")).toBeNull();
-    screen.getByText("No recipes found");
+    screen.getByText("No scans match");
+    screen.getByText("Try a different food name.");
+  });
+
+  test("a rejected load shows an inline error (no alert) and retry reloads", async () => {
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    (searchHistoryService.getSearchHistory as jest.Mock).mockRejectedValueOnce(new Error("storage down"));
+
+    const screen = await render(<SearchHistoryModal visible onClose={noop} onItemSelect={noop} />);
+    await screen.findByText("Failed to load search history. Please try again later.");
+    // The sheet stays usable around the error: header and search are still there.
+    screen.getByLabelText("Close");
+    screen.getByPlaceholderText("Text Search");
+    expect(screen.queryByText("No scans yet")).toBeNull();
+    expect(screen.queryByText("Dal")).toBeNull();
+    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByText("Try again"));
+
+    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(2);
+    await screen.findByText("Dal");
+    expect(screen.queryByText("Failed to load search history. Please try again later.")).toBeNull();
+    error.mockRestore();
   });
 
   test("shows the no-scans empty state when history is empty", async () => {

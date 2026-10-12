@@ -131,6 +131,20 @@ describe("analyzeFoodFromText", () => {
     expect(data.renalDiet.recommendedPortionGrams).toBeUndefined();
   });
 
+  test("an unreadable food log is stated as unavailable in the prompt, never as zero intake", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
+    const foodLogService = jest.requireMock("../foodLogService").default;
+    foodLogService.getFoodLogForDate.mockRejectedValueOnce(new Error("disk"));
+    fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
+
+    await geminiService.analyzeFoodFromText("rice", 100);
+
+    const prompt = JSON.parse(fetchMock.mock.calls[0][1].body as string).contents[0].parts[0].text as string;
+    expect(prompt).toContain("Today's intake is UNAVAILABLE");
+    expect(prompt).not.toContain("Potassium: 0/");
+    expect(prompt).not.toContain("Current Intake");
+  });
+
   test("rejects a response that fails the schema instead of returning a default", async () => {
     fetchMock.mockResolvedValueOnce(okResponse({ ...minimalNutrition, renalDiet: { overallSafetyFlag: "yes" } }));
     await expect(geminiService.analyzeFoodFromText("rice", 100)).rejects.toMatchObject<Partial<AiError>>({

@@ -27,14 +27,17 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorState,
   FAB,
   FOOTER_SPACE,
   IconButton,
   LimitBar,
   LoadingState,
+  Notice,
   Screen,
   ScreenHeader,
   SectionHeader,
+  Spinner,
   useFormatAmount,
   type Unit,
 } from "../components/ui";
@@ -78,7 +81,11 @@ const MEAL_SECTIONS: { type: MealType; labelKey: string }[] = [
 
 const useStyles = makeStyles((t) => ({
   scroll: { flex: 1 },
+  fill: { flex: 1 },
   content: { paddingHorizontal: t.spacing.lg, gap: t.spacing.xxl },
+  stack: { gap: t.spacing.xxl },
+  /* Previous day stays visible (dimmed, untouchable) while the next one loads: no blink. */
+  switching: { opacity: 0.5 },
   datePickerDoneRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: t.spacing.lg },
   weekNavigator: { paddingHorizontal: t.spacing.lg, paddingBottom: t.spacing.lg, gap: t.spacing.md },
   monthRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
@@ -124,10 +131,17 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
   const [selectedDate, setSelectedDate] = useState<LocalDateString>(() => toLocalDateString());
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
   const [dailyLog, setDailyLog] = useState<DailyFoodLog | null>(null);
-  const [loading, setLoading] = useState(true);
+  // A failed read shows an error with retry, never an empty day: zero totals would be wrong (D-037).
+  const [loadError, setLoadError] = useState(false);
+  // True while another day loads behind the current content; the first load has no content yet.
+  const [switching, setSwitching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [analyzingFood, setAnalyzingFood] = useState(false);
   const [addModalVisible, setAddModalVisible] = useState(false);
+  // Translated failure of the last add, shown inside the still-open modal.
+  const [addError, setAddError] = useState<string | null>(null);
+  // Name of the last food added; drives the success notice until the next date change or add.
+  const [addedFood, setAddedFood] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   // Monotonic request id: a slow load for an earlier date must not overwrite a newer selection.
   const loadRequestRef = useRef(0);
@@ -137,12 +151,20 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
     const isCurrent = () => requestId === loadRequestRef.current;
     try {
       const log = await foodLogService.getFoodLogForDate(date);
-      if (isCurrent()) setDailyLog(log);
+      if (isCurrent()) {
+        setDailyLog(log);
+        setLoadError(false);
+      }
     } catch (error) {
       logger.error("Failed to load food log:", error);
+      if (isCurrent()) {
+        // Drop whatever day was showing so stale totals can never be read as this day's.
+        setDailyLog(null);
+        setLoadError(true);
+      }
     } finally {
       if (isCurrent()) {
-        setLoading(false);
+        setSwitching(false);
         setRefreshing(false);
       }
     }
@@ -159,10 +181,18 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
     loadFoodLogForDate(selectedDate);
   };
 
+  const handleRetryLoad = () => {
+    setLoadError(false);
+    setSwitching(true);
+    loadFoodLogForDate(selectedDate);
+  };
+
   const handleDateSelect = (date: LocalDateString) => {
     if (date === selectedDate) return;
     setSelectedDate(date);
-    setLoading(true);
+    setLoadError(false);
+    setSwitching(true);
+    setAddedFood(null);
   };
 
   const handleDatePickerChange = (event: DateTimePickerEvent, date?: Date) => {
@@ -180,9 +210,16 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
   const handlePrevWeek = () => handleDateSelect(addDays(selectedDate, -7));
   const handleNextWeek = () => handleDateSelect(addDays(selectedDate, 7));
 
+  const closeAddModal = () => {
+    setAddModalVisible(false);
+    setAddError(null);
+  };
+
   const handleAddFood = async (foodDescription: string, amount: number, unit: string) => {
     if (analyzingFood) return;
     const date = selectedDate;
+    setAddError(null);
+    setAddedFood(null);
     try {
       setAnalyzingFood(true);
 
@@ -190,7 +227,7 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
       const nutritionData = await geminiService.analyzeFoodFromText(foodDescription, amount, unit);
       const grams = nutritionData.weight;
       if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0) {
-        Alert.alert(t("common.error"), t("ai.errors.invalid_response"));
+        setAddError(t("ai.errors.invalid_response"));
         return;
       }
       const foodName = nutritionData.food?.trim() || foodDescription;
@@ -213,12 +250,13 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
       };
 
       await foodLogService.addFoodEntry(entry);
-      setAddModalVisible(false);
+      // Success: close the sheet and confirm inline on the log; failures stay inside the sheet.
+      closeAddModal();
+      setAddedFood(foodName);
       await loadFoodLogForDate(date);
-      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: foodName }));
     } catch (error) {
       logger.error("Failed to add food:", error);
-      Alert.alert(t("common.error"), t(isAiError(error) ? aiErrorMessageKey(error) : "foodLog.failedToAddEntry"));
+      setAddError(t(isAiError(error) ? aiErrorMessageKey(error) : "foodLog.failedToAddEntry"));
     } finally {
       setAnalyzingFood(false);
     }
@@ -478,8 +516,12 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
         </View>
       </View>
 
-      {loading && !refreshing ? (
-        <LoadingState title={t("foodLog.loadingFoodLogs")} />
+      {loadError ? (
+        <View style={styles.fill} testID="food-log-error">
+          <ErrorState message={t("foodLog.loadFailed")} onRetry={handleRetryLoad} />
+        </View>
+      ) : dailyLog === null ? (
+        <LoadingState inline title={t("foodLog.loadingFoodLogs")} testID="food-log-loading" />
       ) : (
         <ScrollView
           style={styles.scroll}
@@ -494,38 +536,51 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
             />
           }
         >
-          {/* Daily summary */}
-          <View>
-            <SectionHeader title={t("foodLog.dailySummary")} />
-            <Card>
-              <View style={styles.summaryBars}>
-                {summaryRows.map((row) => (
-                  <LimitBar
-                    key={row.key}
-                    label={t(row.labelKey)}
-                    value={row.value}
-                    limit={row.limit}
-                    percent={percentOfLimit(row.value, row.limit)}
-                    unit={row.unit}
-                    testID={`food-log-summary-${row.key}`}
-                  />
-                ))}
-              </View>
-            </Card>
-            <MedicalDisclaimer variant="compact" />
-          </View>
+          {addedFood ? (
+            <Notice tone="success" message={t("foodLog.addedSuccess", { food: addedFood })} testID="food-log-added" />
+          ) : null}
 
-          {entries.length === 0 ? (
-            <EmptyState
-              icon="restaurant-outline"
-              title={t("foodLog.noFoodLoggedYet")}
-              subtitle={t("foodLog.startLoggingMessage")}
-              action={{ label: t("foodLog.addYourFirstFood"), onPress: () => setAddModalVisible(true), icon: "add" }}
-              testID="food-log-empty"
-            />
-          ) : (
-            MEAL_SECTIONS.map(renderMealSection)
-          )}
+          <View
+            style={[styles.stack, switching && styles.switching]}
+            pointerEvents={switching ? "none" : "auto"}
+            testID="food-log-content"
+          >
+            {/* Daily summary */}
+            <View>
+              <SectionHeader
+                title={t("foodLog.dailySummary")}
+                action={switching ? <Spinner size="small" /> : undefined}
+              />
+              <Card>
+                <View style={styles.summaryBars}>
+                  {summaryRows.map((row) => (
+                    <LimitBar
+                      key={row.key}
+                      label={t(row.labelKey)}
+                      value={row.value}
+                      limit={row.limit}
+                      percent={percentOfLimit(row.value, row.limit)}
+                      unit={row.unit}
+                      testID={`food-log-summary-${row.key}`}
+                    />
+                  ))}
+                </View>
+              </Card>
+              <MedicalDisclaimer variant="compact" />
+            </View>
+
+            {entries.length === 0 ? (
+              <EmptyState
+                icon="restaurant-outline"
+                title={t("foodLog.noFoodLoggedYet")}
+                subtitle={t("foodLog.startLoggingMessage")}
+                action={{ label: t("foodLog.addYourFirstFood"), onPress: () => setAddModalVisible(true), icon: "add" }}
+                testID="food-log-empty"
+              />
+            ) : (
+              MEAL_SECTIONS.map(renderMealSection)
+            )}
+          </View>
         </ScrollView>
       )}
 
@@ -537,9 +592,10 @@ export default function FoodLogScreen({ navigation }: ScreenProps<"FoodLog">) {
 
       <AddFoodModal
         visible={addModalVisible}
-        onClose={() => setAddModalVisible(false)}
+        onClose={closeAddModal}
         onSubmit={handleAddFood}
         loading={analyzingFood}
+        error={addError}
       />
 
       {analyzingFood && (

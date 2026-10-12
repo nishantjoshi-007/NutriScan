@@ -3,8 +3,12 @@ import { act, fireEvent, render } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import FoodLogScreen from "../FoodLogScreen";
 import foodLogService from "../../services/foodLogService";
+import geminiService from "../../services/geminiService";
+import { AiError } from "../../services/ai/errors";
 import { addDays, toLocalDateString } from "../../utils/date";
+import { logger } from "../../utils/logger";
 import type { FoodLogEntry } from "../../types/foodLog";
+import type { NutritionData } from "../../types/nutrition";
 
 jest.mock("../../services/foodLogService", () => ({
   __esModule: true,
@@ -17,6 +21,9 @@ jest.mock("../../services/foodLogService", () => ({
       })
     ),
     getFullNutritionData: jest.fn().mockResolvedValue(null),
+    addFoodEntry: jest
+      .fn()
+      .mockImplementation((entry: object) => Promise.resolve({ ...entry, id: "new", timestamp: Date.now() })),
   },
 }));
 jest.mock("../../services/geminiService", () => ({
@@ -75,8 +82,57 @@ const entryWithoutRenalDiet = (date: string): FoodLogEntry => ({
   timestamp: new Date(`${date}T08:30:00`).getTime(),
 });
 
+/** A minimal but complete analysis for the add-food path. */
+const analysis = (food: string, weight: number): NutritionData => ({
+  food,
+  weight,
+  calories: 130,
+  macros: { protein: 2.7, carbs: 28, fat: 0.3, fiber: 0.4, sugar: 0 },
+  vitamins: {
+    vitaminA: 0,
+    vitaminC: 0,
+    vitaminD: 0,
+    vitaminE: 0,
+    vitaminK: 0,
+    vitaminB1: 0,
+    vitaminB2: 0,
+    vitaminB3: 0,
+    vitaminB6: 0,
+    vitaminB12: 0,
+    folate: 0,
+  },
+  minerals: { calcium: 10, iron: 0.2, magnesium: 12, phosphorus: 43, potassium: 35, sodium: 1, zinc: 0.5, selenium: 7 },
+  renalDiet: {
+    suitableForKidneyDisease: true,
+    overallSafetyFlag: "safe",
+    primaryConcerns: [],
+    potassiumLevel: "low",
+    phosphorusLevel: "low",
+    sodiumLevel: "low",
+    proteinLevel: "low",
+    recommendation: "Fine in a normal portion.",
+    warnings: [],
+    modifications: "",
+  },
+});
+
+/** Opens the add-food sheet, types a description and submits. */
+const submitFood = async (screen: Awaited<ReturnType<typeof renderScreen>>, description: string) => {
+  await fireEvent.press(screen.getByTestId("food-log-add"));
+  await screen.findByTestId("add-food-description");
+  await fireEvent.changeText(screen.getByTestId("add-food-description"), description);
+  await fireEvent.press(screen.getByTestId("add-food-submit"));
+};
+
 describe("<FoodLogScreen />", () => {
-  afterEach(() => changeLanguage("en"));
+  // Failure paths log through logger.error on purpose; keep the test output quiet.
+  beforeEach(() => {
+    jest.spyOn(logger, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    return changeLanguage("en");
+  });
 
   test("renders the daily totals with the compact medical disclaimer", async () => {
     const screen = await renderScreen();
@@ -171,5 +227,124 @@ describe("<FoodLogScreen />", () => {
     await screen.findByTestId("food-log-empty");
     expect(screen.queryByText("Breakfast")).toBeNull();
     expect(screen.getByText("Add Your First Food")).toBeTruthy();
+  });
+
+  test("a failed read shows an error with retry and never an empty day with zero totals", async () => {
+    const getFoodLogForDate = foodLogService.getFoodLogForDate as jest.Mock;
+    getFoodLogForDate.mockClear();
+    getFoodLogForDate.mockRejectedValueOnce(new Error("storage unavailable"));
+    const screen = await renderScreen();
+
+    await screen.findByText("Couldn't load the food log for this day.");
+    expect(screen.queryByText("Daily Summary")).toBeNull();
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    expect(screen.queryByTestId("food-log-empty")).toBeNull();
+    // Header and week strip stay usable.
+    expect(screen.getByTestId("food-log-next-week")).toBeTruthy();
+    expect(getFoodLogForDate).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByText("Try again"));
+    await screen.findByText("Daily Summary");
+    expect(getFoodLogForDate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Couldn't load the food log for this day.")).toBeNull();
+    expect(screen.getAllByRole("progressbar")).toHaveLength(4);
+  });
+
+  test("switching day keeps the summary mounted and dimmed with a small spinner, no full-screen loader", async () => {
+    const getFoodLogForDate = foodLogService.getFoodLogForDate as jest.Mock;
+    const today = toLocalDateString();
+    const screen = await renderScreen();
+    await screen.findByText("Daily Summary");
+    expect(screen.queryByLabelText("Loading...")).toBeNull();
+
+    let resolveNext: (log: unknown) => void = () => {};
+    getFoodLogForDate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNext = resolve;
+        })
+    );
+    await fireEvent.press(screen.getByTestId(`food-log-day-${addDays(today, 1)}`));
+
+    // Still showing the previous day's content, just not interactive, while the next day loads.
+    expect(screen.getByTestId("food-log-summary-potassium")).toBeTruthy();
+    expect(screen.queryByTestId("food-log-loading")).toBeNull();
+    expect(screen.queryByText("Loading food logs...")).toBeNull();
+    expect(screen.getByTestId("food-log-content").props.pointerEvents).toBe("none");
+    expect(screen.getByLabelText("Loading...")).toBeTruthy();
+
+    await act(async () => {
+      resolveNext({
+        date: addDays(today, 1),
+        entries: [],
+        totalNutrients: { weight: 0, calories: 0, potassium: 0, phosphorus: 0, sodium: 0 },
+      });
+    });
+    expect(screen.getByTestId("food-log-content").props.pointerEvents).toBe("auto");
+    expect(screen.queryByLabelText("Loading...")).toBeNull();
+  });
+
+  test("an AI failure on add shows inside the still-open sheet, not as an alert", async () => {
+    const analyzeFoodFromText = geminiService.analyzeFoodFromText as jest.Mock;
+    analyzeFoodFromText.mockRejectedValueOnce(new AiError("rate_limit", "429"));
+    const screen = await renderScreen();
+    await screen.findByText("Daily Summary");
+
+    await submitFood(screen, "Boiled rice");
+
+    const notice = await screen.findByTestId("add-food-error");
+    expect(notice).toBeTruthy();
+    expect(screen.getByText(i18n.t("ai.errors.rate_limit"))).toBeTruthy();
+    // Sheet stays open with the description intact so the user can retry or edit.
+    expect(screen.getByTestId("add-food-description").props.value).toBe("Boiled rice");
+    expect(screen.queryByTestId("food-log-added")).toBeNull();
+
+    // Closing clears the error; reopening starts clean.
+    await fireEvent.press(screen.getByTestId("add-food-close"));
+    await fireEvent.press(screen.getByTestId("food-log-add"));
+    await screen.findByTestId("add-food-description");
+    expect(screen.queryByTestId("add-food-error")).toBeNull();
+  });
+
+  test("a successful add closes the sheet, reloads the day and confirms inline", async () => {
+    const analyzeFoodFromText = geminiService.analyzeFoodFromText as jest.Mock;
+    const getFoodLogForDate = foodLogService.getFoodLogForDate as jest.Mock;
+    const addFoodEntry = foodLogService.addFoodEntry as jest.Mock;
+    analyzeFoodFromText.mockResolvedValueOnce(analysis("Boiled rice", 150));
+    getFoodLogForDate.mockClear();
+    const screen = await renderScreen();
+    await screen.findByText("Daily Summary");
+
+    await submitFood(screen, "rice, boiled");
+
+    await screen.findByText("Boiled rice added to your log!");
+    expect(screen.getByTestId("food-log-added")).toBeTruthy();
+    expect(screen.queryByTestId("add-food-description")).toBeNull();
+    expect(screen.queryByTestId("add-food-error")).toBeNull();
+    expect(addFoodEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ foodName: "Boiled rice", weight: 150, potassium: 35, phosphorus: 43, sodium: 1 })
+    );
+    expect(getFoodLogForDate).toHaveBeenCalledTimes(2);
+
+    // The confirmation goes away on the next date change.
+    await fireEvent.press(screen.getByTestId("food-log-next-week"));
+    await screen.findByText("Daily Summary");
+    expect(screen.queryByTestId("food-log-added")).toBeNull();
+  });
+
+  test("a model weight that is not a positive number is rejected inside the sheet, never logged", async () => {
+    const analyzeFoodFromText = geminiService.analyzeFoodFromText as jest.Mock;
+    const addFoodEntry = foodLogService.addFoodEntry as jest.Mock;
+    addFoodEntry.mockClear();
+    analyzeFoodFromText.mockResolvedValueOnce(analysis("Boiled rice", 0));
+    const screen = await renderScreen();
+    await screen.findByText("Daily Summary");
+
+    await submitFood(screen, "Boiled rice");
+
+    await screen.findByTestId("add-food-error");
+    expect(screen.getByText(i18n.t("ai.errors.invalid_response"))).toBeTruthy();
+    expect(addFoodEntry).not.toHaveBeenCalled();
+    expect(screen.getByTestId("add-food-description")).toBeTruthy();
   });
 });

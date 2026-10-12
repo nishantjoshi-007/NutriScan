@@ -13,6 +13,7 @@ import {
   LimitBar,
   LimitRing,
   LoadingState,
+  Notice,
   NutrientLevelCard,
   NutrientRow,
   ScreenHeader,
@@ -68,6 +69,23 @@ describe("ui kit", () => {
     const err = await render(<ErrorState message="Boom" onRetry={() => {}} />);
     err.getByText("Boom");
     err.getByLabelText("Try again");
+    const inline = await render(<ErrorState inline title="Scans" message="Nope" onBack={() => {}} />);
+    inline.getByText("Scans");
+    inline.getByLabelText("Back");
+  });
+
+  test("Notice renders tone copy with actions and is announced when it is a warning", async () => {
+    const onPress = jest.fn();
+    const notice = await render(
+      <Notice tone="warning" title="Offline" message="Needs a connection" actions={[{ label: "Retry", onPress }]} />
+    );
+    notice.getByText("Offline");
+    notice.getByText("Needs a connection");
+    notice.getByRole("alert");
+    await fireEvent.press(notice.getByLabelText("Retry"));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    const info = await render(<Notice message="FYI" />);
+    expect(info.queryByRole("alert")).toBeNull();
   });
 
   test("nutrient components never fake a value", async () => {

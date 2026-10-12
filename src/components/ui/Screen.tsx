@@ -2,6 +2,7 @@ import React from "react";
 import { ScrollView, ScrollViewProps, StyleProp, View, ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
+import OfflineBanner from "./OfflineBanner";
 
 export interface ScreenProps {
   children: React.ReactNode;
@@ -15,6 +16,11 @@ export interface ScreenProps {
   bottomSpace?: number;
   /** Full-bleed background (camera, hero). */
   background?: "canvas" | "surface" | "dark";
+  /**
+   * Offline banner above the header: "auto" (default) sits under the safe top, "inset" adds the
+   * status-bar inset itself (hero screens with `safeTop={false}`), "none" hides it (camera).
+   */
+  offlineBanner?: "auto" | "inset" | "none";
   contentStyle?: StyleProp<ViewStyle>;
   style?: StyleProp<ViewStyle>;
   scrollProps?: Omit<ScrollViewProps, "children" | "style" | "contentContainerStyle">;
@@ -37,6 +43,7 @@ export default function Screen({
   safeTop = true,
   bottomSpace = 0,
   background = "canvas",
+  offlineBanner = "auto",
   contentStyle,
   style,
   scrollProps,
@@ -47,10 +54,13 @@ export default function Screen({
   const styles = useStyles();
   const padTop = safeTop ? insets.top : 0;
   const padBottom = insets.bottom + bottomSpace + theme.spacing.lg;
+  const banner =
+    offlineBanner === "none" ? null : <OfflineBanner topInset={offlineBanner === "inset" ? insets.top : 0} />;
 
   if (!scroll) {
     return (
       <View style={[styles.root, styles[background], { paddingTop: padTop }, style]} testID={testID}>
+        {banner}
         {header}
         {children}
       </View>
@@ -58,6 +68,7 @@ export default function Screen({
   }
   return (
     <View style={[styles.root, styles[background], { paddingTop: padTop }, style]} testID={testID}>
+      {banner}
       {header}
       <ScrollView
         {...scrollProps}

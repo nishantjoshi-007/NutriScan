@@ -71,15 +71,15 @@ class FoodLogService {
     return newEntry;
   }
 
+  /**
+   * Throws on storage failure. Every write below starts from this read, so swallowing the error
+   * here would turn a transient read failure into a wiped log on the next add or delete (D-037).
+   */
   async getAllFoodLog(): Promise<FoodLogEntry[]> {
-    try {
-      return await readStore(FOOD_LOG_STORE);
-    } catch (error) {
-      logger.error("Failed to load food log:", error);
-      return [];
-    }
+    return readStore(FOOD_LOG_STORE);
   }
 
+  /** Throws on storage failure. */
   async getFoodLogForDate(date: string): Promise<DailyFoodLog> {
     const entries = (await this.getAllFoodLog()).filter((entry) => entry.date === date);
     return { date, entries, totalNutrients: sumEntries(entries) };

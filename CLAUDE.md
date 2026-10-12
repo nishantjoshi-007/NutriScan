@@ -32,8 +32,8 @@ npx expo-doctor                 # dependency / config diagnostics
 npx eas-cli build --profile development   # dev client build (eas.json profiles: development, preview, production)
 ```
 
-Run `npm run check` before declaring any task done. Lint has ~19 warnings left (all
-`import/no-named-as-default*` plus a few unused vars, Phase 6); do not add new ones. The React
+Run `npm run check` before declaring any task done. Lint is at 0 errors / 0 warnings; keep it
+there. The React
 Compiler is **on** (`experiments.reactCompiler` in app.json, Babel is automatic on SDK 57) and the
 `react-hooks/immutability|set-state-in-effect|refs` rules are errors: do not call setState
 synchronously inside an effect body (fetch inside the effect with a `cancelled` flag and set state
@@ -63,7 +63,8 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
 - Native modules in use: expo-camera, expo-image-picker, expo-file-system (object API:
-  `File` / `Directory` / `Paths`; never the legacy entry point), expo-notifications,
+  `File` / `Directory` / `Paths`; never the legacy entry point), expo-notifications, expo-network
+  (one `NetworkProvider` in `App.tsx`; screens read `useIsOnline()`, D-036),
   expo-splash-screen (config plugin, not the old `splash` key), @react-native-community/datetimepicker,
   `@react-native-vector-icons/ionicons` + `/material-design-icons` with **static** fonts (import
   from `.../static`, config plugins in app.json; icon fonts ship in the native build, so adding an
@@ -77,7 +78,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
 ## Architecture
 
 ```
-App.tsx                     # providers (SafeArea, UI Kitten, NavigationContainer) + stack
+App.tsx                     # providers (SafeArea, Theme, Network, NavigationContainer) + stack
 index.ts                    # registerRootComponent
 src/
   screens/                  # one file per route (Home, Camera, WeightInput, TextSearch,
@@ -93,6 +94,7 @@ src/
     foodLogService.ts       #   AsyncStorage, daily entries + totals
     reminderService.ts      #   AsyncStorage + expo-notifications scheduling
     storage.ts              #   versioned AsyncStorage envelope + migrations (D-029)
+  network/                  # NetworkProvider + useIsOnline (expo-network, D-036)
   utils/                    # date (local day keys), weight, foodName, safety, logger
   types/                    # nutrition.ts is the core shape; navigation.ts the param list
   i18n/                     # i18n.ts + locales/
@@ -111,7 +113,10 @@ Gemini can suggest a portion within the remaining daily K / P / Na allowance.
 **AsyncStorage keys**: `@NutriScan:SearchHistory`, `@NutriScan:FoodLog`, `@nutriscan_reminders`
 are versioned envelopes `{ schemaVersion, items }` via `src/services/storage.ts`; a shape change is
 a new migration in the store definition, never an ad-hoc branch. `@NutriScan:GeneratedImageCache`
-(image index) and `user-language` are plain values.
+(image index) and `user-language` are plain values. **Reads throw on storage failure** (D-037):
+never catch and return `[]` in a service, because every write starts from a read and an empty
+fallback would wipe the store on the next write; a corrupt payload is parked under
+`<key>:corrupt:<timestamp>` and the store starts empty.
 
 ## Environment
 
@@ -157,11 +162,22 @@ screens and Phase 4 adds the validation layer.
   `en.json` and `gu.json` in the same change. Namespaces: `common`, `home`, `camera`,
   `weightInput`, `textSearch`, `results`, `recipeSearch`, `recipeDetails`, `foodLog`,
   `addFoodModal`, `reminders`, `searchHistory`, `language`, `ai`.
-- Services never call `Alert.alert`; they throw, screens decide what to show (existing
-  violations are being removed).
+- Services never call `Alert.alert`; they throw, screens decide what to show.
+- Error presentation (D-038): load failures render `ErrorState` (`inline` for one section) with
+  `Try again` and, off the root screen, `Back`; non-blocking problems (offline, a secondary save
+  that failed, a failed add-to-log) render the kit `Notice` where the user is looking; success is
+  shown in place (button flips to "Added", a success `Notice`), never an alert. `Alert.alert` is
+  only for confirmations (delete, clear all) and failures of an already-confirmed action. Every
+  loading or error state has a way back (a `ScreenHeader` with `onBack`).
+- Offline (D-036): `Screen` shows the offline banner by itself (`offlineBanner="inset"` on hero
+  screens with `safeTop={false}`, `"none"` on the camera). AI actions check `useIsOnline()`:
+  disabled control + `Notice tone="warning"` with `common.offlineAction`; image generation uses
+  the disk cache only. History, food log and reminders work offline. Results and RecipeDetails
+  retry once when the connection returns.
 - Screens compose the kit (`Screen`, `ScreenHeader`, `AppText`, `Button`, `IconButton`,
   `FooterBar`, `FAB`, `Card`, `Chip`, `Input`, `LoadingState`, `EmptyState`, `ErrorState`,
-  `SectionHeader`, `NutrientRow`, `NutrientLevelCard`, `LimitBar`, `LimitRing`); they never
+  `Notice`, `OfflineBanner`, `SectionHeader`, `NutrientRow`, `NutrientLevelCard`, `LimitBar`,
+  `LimitRing`); they never
   define their own header, footer, card, chip, spinner, empty state or nutrient row. Missing
   variant → extend the kit, used from at least two places.
 - No hex / rgba literals in `src/screens` or `src/components` (ESLint `no-restricted-syntax`):

@@ -5,6 +5,8 @@ import { clearStore, defineStore, readStore, writeStore } from "./storage";
 
 /**
  * Search history (last 50 analyses) in AsyncStorage. Never shows UI; callers own alerts.
+ * Reads throw on storage failure (D-037): a failed read must never look like an empty history, and
+ * a write after a failed read would overwrite the store.
  *
  * Schema versions
  *  0 → bare array. Very old items only had `summary`; `nutritionData` is synthesised for them
@@ -93,14 +95,9 @@ class SearchHistoryService {
     }
   }
 
-  /** Most recent first. Returns [] on failure (logged). */
+  /** Most recent first. Throws on storage failure so the screen can show an error, not "no scans". */
   async getSearchHistory(): Promise<SearchHistoryItem[]> {
-    try {
-      return await this.read();
-    } catch (error) {
-      logger.error("Failed to load search history:", error);
-      return [];
-    }
+    return this.read();
   }
 
   /** Throws on storage failure. */
@@ -128,21 +125,17 @@ class SearchHistoryService {
     }
   }
 
+  /** Throws on storage failure (zeros would read as "nothing scanned"). */
   async getSearchStats(): Promise<{ totalSearches: number; thisWeek: number; thisMonth: number }> {
-    try {
-      const history = await this.read();
-      const now = Date.now();
-      const week = now - 7 * 86_400_000;
-      const month = now - 30 * 86_400_000;
-      return {
-        totalSearches: history.length,
-        thisWeek: history.filter((i) => i.timestamp > week).length,
-        thisMonth: history.filter((i) => i.timestamp > month).length,
-      };
-    } catch (error) {
-      logger.error("Failed to get search stats:", error);
-      return { totalSearches: 0, thisWeek: 0, thisMonth: 0 };
-    }
+    const history = await this.read();
+    const now = Date.now();
+    const week = now - 7 * 86_400_000;
+    const month = now - 30 * 86_400_000;
+    return {
+      totalSearches: history.length,
+      thisWeek: history.filter((i) => i.timestamp > week).length,
+      thisMonth: history.filter((i) => i.timestamp > month).length,
+    };
   }
 
   async updateGeneratedImageUrl(id: string, generatedImageUrl: string): Promise<void> {

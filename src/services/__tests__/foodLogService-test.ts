@@ -40,6 +40,18 @@ describe("food log store", () => {
     jest.spyOn(AsyncStorage, "setItem").mockRejectedValueOnce(new Error("disk"));
     await expect(foodLogService.addFoodEntry({ ...base, date: toLocalDateString() })).rejects.toThrow("disk");
   });
+
+  test("a failed read rejects and never wipes the log on the next write", async () => {
+    const today = toLocalDateString();
+    await foodLogService.addFoodEntry({ ...base, date: today });
+    jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
+
+    await expect(foodLogService.getFoodLogForDate(today)).rejects.toThrow("disk");
+    jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
+    await expect(foodLogService.addFoodEntry({ ...base, date: today })).rejects.toThrow("disk");
+
+    expect((await foodLogService.getFoodLogForDate(today)).entries).toHaveLength(1);
+  });
 });
 
 describe("migration 0 → 1: UTC-derived dates", () => {
@@ -62,6 +74,17 @@ describe("migration 0 → 1: UTC-derived dates", () => {
 
     const raw = JSON.parse((await AsyncStorage.getItem(KEY)) as string);
     expect(raw.schemaVersion).toBe(1);
+  });
+
+  test("corrupt JSON is parked under a backup key and the log starts empty", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    await AsyncStorage.setItem(KEY, "{not json");
+
+    expect(await foodLogService.getAllFoodLog()).toEqual([]);
+    const keys = await AsyncStorage.getAllKeys();
+    const backup = keys.find((k) => k.startsWith(`${KEY}:corrupt:`));
+    expect(backup).toBeDefined();
+    expect(await AsyncStorage.getItem(backup as string)).toBe("{not json");
   });
 
   test("corrupt items are dropped, not crashed on", async () => {

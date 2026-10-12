@@ -46,9 +46,15 @@ export interface SpinnerProps {
 
 /** The one spinner (replaces UI Kitten Spinner and ad-hoc ActivityIndicators). */
 export function Spinner({ size = "large", color, style }: SpinnerProps) {
+  const { t } = useTranslation();
   const theme = useAppTheme();
   return (
-    <ActivityIndicator size={size} color={color ?? theme.colors.accent} style={style} accessibilityLabel="loading" />
+    <ActivityIndicator
+      size={size}
+      color={color ?? theme.colors.accent}
+      style={style}
+      accessibilityLabel={t("common.loading")}
+    />
   );
 }
 
@@ -145,22 +151,31 @@ export function EmptyState({
 
 export interface ErrorStateProps {
   message: string;
+  /** Defaults to the generic "Error" heading. */
+  title?: string;
   onRetry?: () => void;
   onBack?: () => void;
+  /** Compact variant for a section of a screen (the rest stays usable). */
+  inline?: boolean;
   testID?: string;
 }
 
-export function ErrorState({ message, onRetry, onBack, testID }: ErrorStateProps) {
+/** Failure with a way out: retry, back, or both. Every loading path that can fail ends here. */
+export function ErrorState({ message, title, onRetry, onBack, inline, testID }: ErrorStateProps) {
   const { t } = useTranslation();
+  // Live region only: an `accessible` wrapper would swallow the retry / back buttons on iOS.
   return (
-    <EmptyState
-      icon="alert-circle-outline"
-      tone="danger"
-      title={t("common.error")}
-      subtitle={message}
-      action={onRetry ? { label: t("common.retry"), onPress: onRetry, icon: "refresh" } : undefined}
-      secondaryAction={onBack ? { label: t("common.back"), onPress: onBack } : undefined}
-      testID={testID}
-    />
+    <View accessibilityLiveRegion="polite">
+      <EmptyState
+        icon="alert-circle-outline"
+        tone="danger"
+        title={title ?? t("common.error")}
+        subtitle={message}
+        action={onRetry ? { label: t("common.retry"), onPress: onRetry, icon: "refresh" } : undefined}
+        secondaryAction={onBack ? { label: t("common.back"), onPress: onBack } : undefined}
+        inline={inline}
+        testID={testID}
+      />
+    </View>
   );
 }

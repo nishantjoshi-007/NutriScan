@@ -6,6 +6,7 @@
  * Never log prompts, image payloads or model output here; `detail` strings are short codes.
  */
 import type { z } from "zod";
+import * as Network from "expo-network";
 import { config } from "../../config";
 import { AiError } from "./errors";
 import { toGeminiResponseSchema } from "./schemas";
@@ -125,12 +126,29 @@ export function textFromResponse(body: GeminiResponseBody): string {
 }
 
 /**
+ * Fail fast with a `network` error when the OS reports no usable connection, instead of waiting out
+ * the timeout and the retries. An unknown state (module failure, undefined fields) lets the call proceed.
+ */
+async function assertOnline(): Promise<void> {
+  let state: Network.NetworkState;
+  try {
+    state = await Network.getNetworkStateAsync();
+  } catch {
+    return;
+  }
+  if (state.isInternetReachable === false || state.isConnected === false) {
+    throw new AiError("network", "Device is offline", { detail: "offline" });
+  }
+}
+
+/**
  * Call generateContent and return a validated object.
  * Retries transient failures (network, 429, 5xx) up to `config.gemini.maxRetries` times.
  */
 export async function generateJson<T>(opts: GenerateJsonOptions<T>): Promise<T> {
   const apiKey = config.gemini.apiKey;
   if (!apiKey) throw new AiError("config", "Gemini API key is not set", { detail: "missing_key" });
+  await assertOnline();
 
   const url = config.gemini.generateContentUrl(opts.model ?? config.gemini.model);
   const body = JSON.stringify(buildGenerateContentBody(opts));

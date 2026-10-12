@@ -46,6 +46,10 @@ const mockRecipe = {
   },
 } as unknown as RecipeDetails;
 
+let mockOnline = true;
+
+jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
+
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
   default: { getRecipeDetails: jest.fn(() => Promise.resolve(mockRecipe)) },
@@ -152,6 +156,25 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
     expect(addFoodEntry).toHaveBeenCalledTimes(1);
   });
 
+  test("a failed save shows an inline notice, not an alert, and the next tap can retry", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    const addFoodEntry = foodLogService.addFoodEntry as jest.Mock;
+    addFoodEntry.mockClear();
+    addFoodEntry.mockRejectedValueOnce(new Error("disk"));
+    const { screen } = await renderScreen();
+    await screen.findByText("Test Recipe");
+
+    await fireEvent.press(screen.getByTestId("recipe-add-to-log"));
+    await screen.findByTestId("recipe-log-error");
+    screen.getByText("Failed to add to food log");
+    expect(screen.queryByText("Added")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("recipe-add-to-log"));
+    await screen.findByText("Added");
+    expect(screen.queryByTestId("recipe-log-error")).toBeNull();
+    expect(addFoodEntry).toHaveBeenCalledTimes(2);
+  });
+
   test("without a per-serving weight shows Not available and disables logging", async () => {
     const { weight: _omit, ...withoutWeight } = mockRecipe.nutritionPerServing;
     (geminiService.getRecipeDetails as jest.Mock).mockImplementationOnce(() =>
@@ -171,15 +194,60 @@ describe("<RecipeDetailsScreen /> safety presentation", () => {
     expect(navigation.navigate).not.toHaveBeenCalled();
   });
 
-  test("a failed fetch shows the error state with retry and back", async () => {
+  test("a failed fetch shows the error state with retry and back, under a header that also goes back", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
     (geminiService.getRecipeDetails as jest.Mock).mockImplementationOnce(() => Promise.reject(new Error("boom")));
     const { screen, navigation } = await renderScreen();
 
     await screen.findByTestId("recipe-error");
+    // Header chevron + ErrorState's own Back button: two ways out.
+    const backControls = screen.getAllByLabelText("Back");
+    expect(backControls).toHaveLength(2);
+    screen.getByText("Recipe Details");
+    await fireEvent.press(backControls[0]);
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByText("Back"));
-    expect(navigation.goBack).toHaveBeenCalled();
+    expect(navigation.goBack).toHaveBeenCalledTimes(2);
 
     await fireEvent.press(screen.getByText("Try again"));
     await screen.findByText("Test Recipe");
+    consoleError.mockRestore();
+  });
+
+  test("the loading screen has a header with a back control", async () => {
+    (geminiService.getRecipeDetails as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
+    const { screen, navigation } = await renderScreen();
+
+    screen.getByText("Loading recipe details...");
+    await fireEvent.press(screen.getByLabelText("Back"));
+    expect(navigation.goBack).toHaveBeenCalled();
+  });
+});
+
+describe("<RecipeDetailsScreen /> offline", () => {
+  beforeEach(() => {
+    mockOnline = true;
+    (geminiService.getRecipeDetails as jest.Mock).mockClear();
+  });
+
+  test("offline on mount makes no model call and shows the network error; reconnecting fetches exactly once", async () => {
+    mockOnline = false;
+    const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) };
+    const route = { key: "RecipeDetails", name: "RecipeDetails", params: { recipeName: "Test", servings: 2 } };
+    const props = { navigation, route } as unknown as ScreenProps<"RecipeDetails">;
+    const screen = await render(<RecipeDetailsScreen {...props} />);
+
+    await screen.findByTestId("recipe-error");
+    screen.getByText("No internet connection. Connect and try again.");
+    screen.getByText("Try again");
+    expect(geminiService.getRecipeDetails).not.toHaveBeenCalled();
+
+    mockOnline = true;
+    await screen.rerender(<RecipeDetailsScreen {...props} />);
+
+    await screen.findByText("Test Recipe");
+    expect(geminiService.getRecipeDetails).toHaveBeenCalledTimes(1);
+    expect(geminiService.getRecipeDetails).toHaveBeenCalledWith("Test", 2);
+    expect(screen.queryByTestId("recipe-error")).toBeNull();
   });
 });

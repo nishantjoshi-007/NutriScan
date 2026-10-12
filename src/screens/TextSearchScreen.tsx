@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
+import { useIsOnline } from "../network/NetworkProvider";
 import type { ScreenProps } from "../types/navigation";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
 import { makeStyles } from "../theme/ThemeProvider";
@@ -13,6 +14,7 @@ import {
   FOOTER_SPACE,
   FooterBar,
   Input,
+  Notice,
   Screen,
   ScreenHeader,
   SectionHeader,
@@ -47,6 +49,7 @@ const useStyles = makeStyles((t) => ({
 export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch">) {
   const { t } = useTranslation();
   const styles = useStyles();
+  const online = useIsOnline();
   const [searchText, setSearchText] = useState("");
   const [weight, setWeight] = useState("");
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
@@ -109,6 +112,8 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
             multiline
             testID="food-description-input"
           />
+          {/* Inputs stay editable offline; only the analysis (a model call) is blocked. */}
+          {!online ? <Notice tone="warning" message={t("common.offlineAction")} testID="text-search-offline" /> : null}
         </View>
 
         <View style={styles.section}>
@@ -181,7 +186,7 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
           icon="analytics"
           label={t("textSearch.analyzeMeal")}
           onPress={analyzeFood}
-          disabled={!searchText.trim()}
+          disabled={!searchText.trim() || !online}
           testID="analyze-button"
         />
       </FooterBar>

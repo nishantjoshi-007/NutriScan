@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Alert, Image, Switch, View } from "react-native";
+import { Image, Switch, View } from "react-native";
 import type { ImageStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import geminiService from "../services/geminiService";
 import { aiErrorMessageKey } from "../services/ai/errors";
+import { useIsOnline } from "../network/NetworkProvider";
 import type { ScreenProps } from "../types/navigation";
 import { WeightEstimate } from "../types/services";
 import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
@@ -19,6 +20,7 @@ import {
   FooterBar,
   Input,
   LoadingState,
+  Notice,
   Screen,
   SectionHeader,
   useFormatAmount,
@@ -42,25 +44,32 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
   const styles = useStyles();
   const formatAmount = useFormatAmount();
   const { imageUri } = route.params;
+  const online = useIsOnline();
   // Two separate inputs: what the AI suggested (fine-tunable) and what the user typed by hand.
   // Switching the toggle swaps between them; neither overwrites the other.
   const [autoWeight, setAutoWeight] = useState("");
   const [manualWeight, setManualWeight] = useState("");
-  const [useAutoWeight, setUseAutoWeight] = useState(true);
+  // Offline at mount: the estimate cannot arrive, so the screen opens in manual input.
+  const [useAutoWeight, setUseAutoWeight] = useState(online);
   const [estimate, setEstimate] = useState<WeightEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
+  const [estimateError, setEstimateError] = useState<string | null>(null);
   const [weightError, setWeightError] = useState<string | null>(null);
   // Mirrors `useAutoWeight` so an in-flight request can read the toggle at resolution time.
-  const autoEnabledRef = useRef(true);
+  const autoEnabledRef = useRef(online);
   // Monotonic id so a slower earlier response (or one from before "Try again") is dropped.
   const requestIdRef = useRef(0);
-  const requestedOnMountRef = useRef(false);
+  // Offline at mount forfeits the mount request; the reconnect effect below asks instead.
+  const requestedOnMountRef = useRef(!online);
+  // Set while offline, consumed on the first online render: the reconnect effect fires once per outage.
+  const wasOfflineRef = useRef(false);
 
   // Named function expression so "Try again" can re-enter without referencing the const before
   // it is declared (React Compiler `react-hooks/immutability`).
   const estimateWeight = useCallback(
     async function runEstimate(): Promise<void> {
       const requestId = ++requestIdRef.current;
+      setEstimateError(null);
       setIsEstimating(true);
       try {
         const result = await geminiService.estimateWeightFromImage(imageUri);
@@ -74,16 +83,7 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
         logger.error("Weight estimation failed:", error);
         // The user already switched to manual input: do not interrupt them.
         if (!autoEnabledRef.current) return;
-        Alert.alert(t("weightInput.estimationFailed"), t(aiErrorMessageKey(error)), [
-          {
-            text: t("weightInput.manualInput"),
-            onPress: () => {
-              autoEnabledRef.current = false;
-              setUseAutoWeight(false);
-            },
-          },
-          { text: t("results.tryAgain"), onPress: () => void runEstimate() },
-        ]);
+        setEstimateError(t(aiErrorMessageKey(error)));
       } finally {
         if (requestId === requestIdRef.current) setIsEstimating(false);
       }
@@ -98,15 +98,28 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
     void estimateWeight();
   }, [estimateWeight]);
 
+  // Reconnect: when the device comes back online with auto on, nothing cached and nothing in flight,
+  // request once. The ref is consumed on the first online run so later state changes never re-request.
+  useEffect(() => {
+    if (!online) wasOfflineRef.current = true;
+    const reconnected = online && wasOfflineRef.current;
+    if (reconnected) wasOfflineRef.current = false;
+    if (!reconnected || !useAutoWeight || estimate || isEstimating) return;
+    void estimateWeight();
+  }, [online, useAutoWeight, estimate, isEstimating, estimateWeight]);
+
   const handleToggleAuto = (checked: boolean) => {
     autoEnabledRef.current = checked;
     setUseAutoWeight(checked);
     setWeightError(null);
+    setEstimateError(null);
     if (!checked) return;
     if (estimate) {
       setAutoWeight(String(estimate.weight));
       return;
     }
+    // Offline: keep the toggle on (the offline notice explains) and request when the connection is back.
+    if (!online) return;
     // No cached estimate (the first attempt failed) and nothing in flight: ask once more.
     if (!isEstimating) void estimateWeight();
   };
@@ -135,6 +148,10 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
 
   const percent = estimate ? confidencePercent(estimate.confidence) : null;
   const waitingForEstimate = useAutoWeight && isEstimating;
+  // Offline with nothing cached: whichever way the toggle sits, the weight has to be typed.
+  const showOfflineNotice = !online && !estimate;
+  // The failure notice is for an online failure; offline is explained by the offline notice instead.
+  const showEstimateError = useAutoWeight && !isEstimating && online && estimateError !== null;
 
   return (
     <View style={styles.root}>
@@ -175,6 +192,19 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
           </Card>
         ) : null}
 
+        {showEstimateError ? (
+          <Notice
+            tone="danger"
+            title={t("weightInput.estimationFailed")}
+            message={estimateError}
+            testID="estimate-error"
+            actions={[
+              { label: t("results.tryAgain"), onPress: () => void estimateWeight() },
+              { label: t("weightInput.manualInput"), onPress: () => handleToggleAuto(false) },
+            ]}
+          />
+        ) : null}
+
         {useAutoWeight && estimate ? (
           <Card testID="estimate-card">
             <SectionHeader title={t("weightInput.aiSmartEstimate")} icon="sparkles-outline" />
@@ -203,6 +233,10 @@ export default function WeightInputScreen({ navigation, route }: ScreenProps<"We
               </View>
             ) : null}
           </Card>
+        ) : null}
+
+        {showOfflineNotice ? (
+          <Notice tone="warning" message={t("weightInput.offlineEstimate")} testID="estimate-offline" />
         ) : null}
 
         <View style={styles.inputSection}>

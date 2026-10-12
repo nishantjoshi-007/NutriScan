@@ -16,7 +16,8 @@ import { logger } from "../utils/logger";
 import { SAFETY_PRESENTATION, overallSafety } from "../utils/safety";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import { toneColors, type Tone } from "../theme/tones";
-import { AppText, Card, EmptyState, LoadingState, Screen, SectionHeader, Spinner } from "../components/ui";
+import { useIsOnline } from "../network/NetworkProvider";
+import { AppText, Card, EmptyState, ErrorState, LoadingState, Screen, SectionHeader, Spinner } from "../components/ui";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 type ActionRoute = Extract<keyof RootStackParamList, "TextSearch" | "RecipeSearch" | "FoodLog" | "Reminders">;
@@ -61,13 +62,7 @@ const useStyles = makeStyles((t) => ({
   totalLabel: { letterSpacing: 1, marginTop: t.spacing.sm },
   statsColumn: { flex: 1, gap: t.spacing.md },
   smallCard: { flex: 1, justifyContent: "center", gap: t.spacing.xxs },
-  smallValueRow: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm },
-  statBadge: {
-    backgroundColor: t.colors.accentSoft,
-    paddingHorizontal: t.spacing.sm,
-    paddingVertical: t.spacing.xxs,
-    borderRadius: t.radii.pill,
-  },
+  statValue: { justifyContent: "center", alignItems: "flex-start" },
   cameraCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -137,17 +132,21 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
   const [stats, setStats] = useState({ totalSearches: 0, thisWeek: 0, thisMonth: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [searchModalVisible, setSearchModalVisible] = useState(false);
   const [generatedImages, setGeneratedImages] = useState<Map<string, string>>(new Map());
   const [loadingImages, setLoadingImages] = useState<Set<string>>(new Set());
+  const online = useIsOnline();
 
   // Fill in thumbnails for history items that have neither a camera image nor a persisted
   // generated one. Runs once per loaded history; the cleanup cancels a pass that is still going
   // when the history reloads or the screen unmounts, so no state or storage write lands late.
   // Storage writes for one item are awaited in sequence (never two writes to the same key at once).
+  // Offline, only the disk cache and this pass's own results are used (no model call); the pass
+  // re-runs when the connection returns. Nothing runs while the history itself failed to load.
   useEffect(() => {
-    if (history.length === 0) return;
+    if (history.length === 0 || loadError) return;
     let cancelled = false;
     // Food name (normalised) -> image resolved earlier in this pass, so same-food items share one generation.
     const resolvedByName = new Map<string, string>();
@@ -171,6 +170,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
           if (cancelled) return;
           if (!imageUri) imageUri = resolvedByName.get(normalizedName) ?? null;
           if (!imageUri) {
+            if (!online) continue;
             setLoadingImages((prev) => new Set(prev).add(item.id));
             imageUri = await generateFoodImage(item.foodName, "thumbnail");
             if (cancelled) return;
@@ -194,7 +194,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     return () => {
       cancelled = true;
     };
-  }, [history]);
+  }, [history, online, loadError]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -204,9 +204,11 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
       ]);
       setHistory(historyData);
       setStats(statsData);
+      setLoadError(false);
     } catch (error) {
-      // TODO Phase 7: surface load errors (the service returns [] / zeros on failure, so this is a last resort)
+      // The services throw on a storage failure (D-037); a failure is shown, never read as "no scans".
       logger.warn("Failed to load history:", error);
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -223,6 +225,31 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     setRefreshing(true);
     void loadHistory();
   };
+
+  const retryLoad = () => {
+    setLoadError(false);
+    setLoading(true);
+    void loadHistory();
+  };
+
+  // Stat value: a small spinner while loading, "Not available" after a failure, never a 0 that
+  // stands in for either. The spinner carries its own "Loading..." label.
+  const statValueText = (value: number) => (loading ? null : loadError ? t("safety.notAvailable") : String(value));
+  const renderStatValue = (value: number, variant: "display" | "title", colorValue?: string) => {
+    const text = statValueText(value);
+    return (
+      <View style={styles.statValue}>
+        {text === null ? (
+          <Spinner size="small" color={colorValue} />
+        ) : (
+          <AppText variant={loadError ? "label" : variant} colorValue={colorValue}>
+            {text}
+          </AppText>
+        )}
+      </View>
+    );
+  };
+  const statLabel = (title: string, value: number) => `${title}: ${statValueText(value) ?? t("common.loading")}`;
 
   const handleHistoryItemSelect = (item: SearchHistoryItem) => {
     // Rebuild the full analysis from the stored item: identity fields live on the item itself.
@@ -287,14 +314,6 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     );
   };
 
-  if (loading) {
-    return (
-      <Screen scroll={false}>
-        <LoadingState title={t("home.loadingHistory")} subtitle={t("home.loadingHistorySubtitle")} />
-      </Screen>
-    );
-  }
-
   return (
     <>
       <Screen
@@ -320,38 +339,37 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
         </View>
 
         <View style={[styles.section, styles.statsRow]}>
-          <Card style={styles.totalCard} accessibilityLabel={`${t("home.totalScans")}: ${stats.totalSearches}`}>
+          <Card style={styles.totalCard} accessibilityLabel={statLabel(t("home.totalScans"), stats.totalSearches)}>
             <Ionicons name="bar-chart" size={24} color={theme.colors.onAccent} />
             <View>
               <AppText variant="tiny" colorValue={theme.colors.onAccent} style={styles.totalLabel}>
                 {t("home.totalScans").toUpperCase()}
               </AppText>
-              <AppText variant="display" colorValue={theme.colors.onAccent}>
-                {stats.totalSearches}
-              </AppText>
+              {renderStatValue(stats.totalSearches, "display", theme.colors.onAccent)}
             </View>
           </Card>
           <View style={styles.statsColumn}>
-            <Card padding="sm" elevated style={styles.smallCard}>
+            <Card
+              padding="sm"
+              elevated
+              style={styles.smallCard}
+              accessibilityLabel={statLabel(t("home.thisWeek"), stats.thisWeek)}
+            >
               <AppText variant="tiny" color="inkSecondary">
                 {t("home.thisWeek")}
               </AppText>
-              <View style={styles.smallValueRow}>
-                <AppText variant="title">{stats.thisWeek}</AppText>
-                {stats.thisWeek > 0 ? (
-                  <View style={styles.statBadge}>
-                    <AppText variant="tiny" color="accentInk">
-                      +{Math.min(stats.thisWeek, 9)}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
+              {renderStatValue(stats.thisWeek, "title")}
             </Card>
-            <Card padding="sm" elevated style={styles.smallCard}>
+            <Card
+              padding="sm"
+              elevated
+              style={styles.smallCard}
+              accessibilityLabel={statLabel(t("home.thisMonth"), stats.thisMonth)}
+            >
               <AppText variant="tiny" color="inkSecondary">
                 {t("home.thisMonth")}
               </AppText>
-              <AppText variant="title">{stats.thisMonth}</AppText>
+              {renderStatValue(stats.thisMonth, "title")}
             </Card>
           </View>
         </View>
@@ -395,10 +413,16 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
           <SectionHeader
             title={t("home.recentScans")}
             action={
-              history.length > 0 ? { label: t("home.viewAll"), onPress: () => setSearchModalVisible(true) } : undefined
+              !loading && !loadError && history.length > 0
+                ? { label: t("home.viewAll"), onPress: () => setSearchModalVisible(true) }
+                : undefined
             }
           />
-          {history.length === 0 ? (
+          {loading ? (
+            <LoadingState inline title={t("home.loadingHistory")} />
+          ) : loadError ? (
+            <ErrorState inline message={t("home.loadFailed")} onRetry={retryLoad} />
+          ) : history.length === 0 ? (
             <EmptyState
               inline
               icon="search-outline"

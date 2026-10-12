@@ -5,7 +5,9 @@ import type { ScreenProps } from "../../types/navigation";
 import RecipeSearchScreen from "../RecipeSearchScreen";
 
 const mockSearchRenalFriendlyRecipes = jest.fn();
+let mockOnline = true;
 
+jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
   default: { searchRenalFriendlyRecipes: (...args: unknown[]) => mockSearchRenalFriendlyRecipes(...args) },
@@ -101,5 +103,60 @@ describe("<RecipeSearchScreen /> favourites", () => {
       servings: 2,
       imageUrl: undefined,
     });
+  });
+});
+
+describe("<RecipeSearchScreen /> errors and offline", () => {
+  beforeEach(() => {
+    mockOnline = true;
+    mockSearchRenalFriendlyRecipes.mockReset();
+  });
+
+  test("a rejected search shows an inline error whose Try again repeats the same search", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    mockSearchRenalFriendlyRecipes.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce([recipe]);
+    const { screen } = await renderScreen();
+    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
+    await fireEvent.press(screen.getByText("Search Recipes"));
+
+    await screen.findByTestId("recipe-search-error");
+    screen.getByText("Search failed");
+    screen.getByText("Something went wrong. Try again.");
+    expect(screen.queryByText("Discover Kidney-Friendly Recipes")).toBeNull();
+
+    await fireEvent.press(screen.getByText("Try again"));
+    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledTimes(2));
+    expect(mockSearchRenalFriendlyRecipes).toHaveBeenLastCalledWith("cabbage");
+    await screen.findByText("Cabbage sabzi");
+    expect(screen.queryByTestId("recipe-search-error")).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  test("offline disables the search button and quick chips and shows the notice; no model call", async () => {
+    mockOnline = false;
+    const { screen } = await renderScreen();
+
+    screen.getByTestId("recipe-search-offline");
+    screen.getByText("Connect to the internet to use this.");
+    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
+    expect(screen.getByTestId("recipe-search-button").props.accessibilityState.disabled).toBe(true);
+    const chip = screen.getByText("Gujarati dishes");
+    await fireEvent.press(chip);
+    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
+    // The keyboard's search key is blocked too.
+    await fireEvent(screen.getByPlaceholderText(/search/i), "submitEditing");
+    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
+  });
+
+  test("an empty query shows the inline input error, makes no model call, and clears on typing", async () => {
+    const { screen } = await renderScreen();
+
+    await fireEvent(screen.getByPlaceholderText(/search/i), "submitEditing");
+    screen.getByText("Please enter a search query");
+    screen.getByRole("alert");
+    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "c");
+    expect(screen.queryByText("Please enter a search query")).toBeNull();
   });
 });

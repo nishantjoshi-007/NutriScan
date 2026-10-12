@@ -1,4 +1,5 @@
 import { z } from "zod";
+import * as Network from "expo-network";
 import { AiError } from "../errors";
 import { extractJsonText, generateJson, parseJsonResponse, retryPolicy, textFromResponse } from "../geminiClient";
 
@@ -64,6 +65,28 @@ describe("textFromResponse", () => {
 });
 
 describe("generateJson", () => {
+  test("fails fast with a network error when the OS reports no connection, without calling fetch", async () => {
+    (Network.getNetworkStateAsync as jest.Mock).mockResolvedValueOnce({
+      type: "NONE",
+      isConnected: false,
+      isInternetReachable: false,
+    });
+
+    await expect(generateJson({ schema: Schema, prompt: "x" })).rejects.toMatchObject({
+      name: "AiError",
+      kind: "network",
+      detail: "offline",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("an unreadable network state does not block the call", async () => {
+    (Network.getNetworkStateAsync as jest.Mock).mockRejectedValueOnce(new Error("no module"));
+    fetchMock.mockResolvedValueOnce(response(200, textCandidate('{"a":1}')));
+
+    await expect(generateJson({ schema: Schema, prompt: "x" })).resolves.toEqual({ a: 1 });
+  });
+
   test("retries 429 then succeeds", async () => {
     fetchMock.mockResolvedValueOnce(response(429, { error: { message: "quota" } }));
     fetchMock.mockResolvedValueOnce(response(200, textCandidate('{"a":1}')));

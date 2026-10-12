@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Alert, Image, ScrollView, StyleSheet, View } from "react-native";
+import { Image, ScrollView, StyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
@@ -8,10 +8,11 @@ import { File } from "expo-file-system";
 import type { NutritionData } from "../types/nutrition";
 import type { ScreenProps } from "../types/navigation";
 import geminiService from "../services/geminiService";
-import { aiErrorMessageKey } from "../services/ai/errors";
+import { aiErrorMessageKey, isAiError } from "../services/ai/errors";
 import searchHistoryService from "../services/searchHistoryService";
 import foodLogService from "../services/foodLogService";
 import { getCachedImage, generateFoodImage } from "../services/imageGenerationService";
+import { useIsOnline } from "../network/NetworkProvider";
 import { logger } from "../utils/logger";
 import { toLocalDateString } from "../utils/date";
 import SafetyBadge from "../components/SafetyBadge";
@@ -28,6 +29,7 @@ import {
   FOOTER_SPACE,
   LimitRing,
   LoadingState,
+  Notice,
   NutrientRow,
   Screen,
   ScreenHeader,
@@ -51,6 +53,13 @@ import {
   type LevelStatus,
   type SafetyStatus,
 } from "../utils/safety";
+
+/** Why the analysis is not on screen. `network` errors retry by themselves once the device reconnects. */
+interface AnalysisError {
+  kind: "network" | "image" | "other";
+  title: string;
+  message: string;
+}
 
 /** Reading the camera file failed before the model was called; shown with its own copy, never as an AI error. */
 class ImageProcessingError extends Error {
@@ -216,6 +225,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const styles = useStyles();
   const fmt = useFormatAmount();
   const insets = useSafeAreaInsets();
+  const online = useIsOnline();
   const {
     source,
     weight,
@@ -235,10 +245,18 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       ? nutritionFromSaved(passedNutritionData, foodName || searchText || t("results.previousAnalysis"))
       : null
   );
-  const [isLoading, setIsLoading] = useState(!passedNutritionData && canAnalyze);
-  const [error, setError] = useState<string | null>(null);
+  // Offline at mount: no model call, the network error shows at once and the reconnect effect retries.
+  const needsAnalysis = !passedNutritionData && canAnalyze;
+  const [isLoading, setIsLoading] = useState(needsAnalysis && online);
+  const [error, setError] = useState<AnalysisError | null>(() =>
+    needsAnalysis && !online
+      ? { kind: "network", title: t("results.analysisFailed"), message: t("ai.errors.network") }
+      : null
+  );
+  const [historySaveFailed, setHistorySaveFailed] = useState(false);
   const [addingToLog, setAddingToLog] = useState(false);
   const [addedToLog, setAddedToLog] = useState(false);
+  const [logError, setLogError] = useState<string | null>(null);
   const [generatedImage, setGeneratedImage] = useState<string | null>(passedGeneratedImageUrl || null);
   // Anything without a photo or a stored generated image gets a hero image; that load starts as soon as
   // nutrition data exists, so the spinner is on from the start.
@@ -249,6 +267,8 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   // (persisting to history still completes). The add-to-log ref blocks a second tap before re-render.
   const isMountedRef = useRef(true);
   const addToLogInFlightRef = useRef(false);
+  // True while the network error is on screen; the reconnect effect consumes it (never read in render).
+  const networkErrorRef = useRef(needsAnalysis && !online);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -319,16 +339,15 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
 
       const file = new File(uri);
 
+      // Size only, never the payload: a large photo is slow to upload but still analysable.
       if (file.exists && file.size > 4 * 1024 * 1024) {
-        Alert.alert(t("results.largeImageWarning"), t("results.largeImageMessage", { size: file.size }), [
-          { text: t("common.ok") },
-        ]);
+        logger.warn("Large image selected for analysis (bytes):", file.size);
       }
 
       return await file.base64();
     } catch (error) {
       logger.error("Error converting image to base64:", error);
-      // No alert here: analyzeFood shows exactly one.
+      // analyzeFood turns this into the image-processing error state.
       throw new ImageProcessingError(t("results.imageProcessingErrorMessage"), { cause: error });
     }
   };
@@ -347,11 +366,13 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     } catch (error) {
       logger.error("Error analyzing food:", error);
       if (!isMountedRef.current) return;
-      const isImageError = error instanceof ImageProcessingError;
-      const title = isImageError ? t("results.imageProcessingError") : t("results.analysisFailed");
-      const message = isImageError ? error.message : t(aiErrorMessageKey(error));
-      Alert.alert(title, message, [{ text: t("common.ok") }]);
-      setError(message);
+      if (error instanceof ImageProcessingError) {
+        setError({ kind: "image", title: t("results.imageProcessingError"), message: error.message });
+      } else {
+        const kind = isAiError(error) && error.kind === "network" ? "network" : "other";
+        networkErrorRef.current = kind === "network";
+        setError({ kind, title: t("results.analysisFailed"), message: t(aiErrorMessageKey(error)) });
+      }
       setIsLoading(false);
       return;
     }
@@ -361,29 +382,48 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       setIsLoading(false);
     }
 
-    // Persist even if the user has already left; only the UI updates are skipped.
+    // Persist even if the user has already left; only the UI updates are skipped. A failed write is
+    // not silent: the result stays on screen with a warning that it is not in the history.
     const savedId = await saveToHistory(result);
     if (!isMountedRef.current) return;
+    if (savedId === null) setHistorySaveFailed(true);
     await loadHeroImage(result.food, savedId);
   };
 
-  // Mount-only: a passed item needs at most its hero image; otherwise run the analysis.
+  const retryAnalysis = () => {
+    networkErrorRef.current = false;
+    setError(null);
+    setIsLoading(true);
+    analyzeFood();
+  };
+
+  // Mount-only: a passed item needs at most its hero image; otherwise run the analysis. Offline at
+  // mount already shows the network error (the ref is set), so nothing is requested until reconnect.
   useEffect(() => {
     if (nutritionData) {
       loadHeroImage(nutritionData.food, historyId ?? null);
-    } else if (canAnalyze) {
+    } else if (canAnalyze && !networkErrorRef.current) {
       analyzeFood();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once per screen instance
   }, []);
 
+  // Reconnect: retry once when the device comes back online while the network error is showing. A
+  // retry that fails again does not change `online`, so this can never loop; the button still works.
+  useEffect(() => {
+    if (!online || !networkErrorRef.current) return;
+    retryAnalysis();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the online transition triggers this
+  }, [online]);
+
   const handleAddToLog = async () => {
     if (!nutritionData || addingToLog || addedToLog || addToLogInFlightRef.current) return;
+    setLogError(null);
     // Never write unknown values into the daily totals: a legacy or partial item has no minerals.
     const { potassium, phosphorus, sodium } = nutritionData.minerals ?? {};
     const { calories } = nutritionData;
     if (![calories, potassium, phosphorus, sodium].every((v) => typeof v === "number" && Number.isFinite(v))) {
-      Alert.alert(t("common.error"), t("foodLog.incompleteNutrition"));
+      setLogError(t("foodLog.incompleteNutrition"));
       return;
     }
 
@@ -400,13 +440,11 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         sodium: nutritionData.minerals.sodium,
       });
 
+      // The button relabels to "Added" and disables; that is the whole confirmation.
       if (isMountedRef.current) setAddedToLog(true);
-      Alert.alert(t("common.success"), t("foodLog.addedSuccess", { food: nutritionData.food }), [
-        { text: t("common.ok") },
-      ]);
     } catch (error) {
       logger.error("Failed to add to log:", error);
-      Alert.alert(t("common.error"), t("foodLog.failedToAddEntry"));
+      if (isMountedRef.current) setLogError(t("foodLog.failedToAddEntry"));
     } finally {
       addToLogInFlightRef.current = false;
       if (isMountedRef.current) setAddingToLog(false);
@@ -424,12 +462,6 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     navigation.goBack();
   };
 
-  const retryAnalysis = () => {
-    setError(null);
-    setIsLoading(true);
-    analyzeFood();
-  };
-
   if (isLoading) {
     return (
       <Screen scroll={false}>
@@ -443,7 +475,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     return (
       <Screen scroll={false}>
         <ScreenHeader title={t("results.title")} onBack={goBack} />
-        <ErrorState message={error} onRetry={retryAnalysis} onBack={goBack} />
+        <ErrorState title={error.title} message={error.message} onRetry={retryAnalysis} onBack={goBack} />
       </Screen>
     );
   }
@@ -528,6 +560,10 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         )}
 
         <MedicalDisclaimer />
+
+        {historySaveFailed && (
+          <Notice tone="warning" message={t("results.notSavedToHistory")} testID="results-history-warning" />
+        )}
 
         {/* Renal diet assessment */}
         <Card tone={safetyPresentation.tone}>
@@ -791,6 +827,8 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
             ))}
           </Card>
         </View>
+
+        {logError && <Notice tone="danger" message={logError} testID="results-log-error" />}
       </ScrollView>
 
       <FooterBar row variant="attached">

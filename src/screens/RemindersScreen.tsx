@@ -16,6 +16,7 @@ import {
   Card,
   Chip,
   EmptyState,
+  ErrorState,
   FAB,
   IconButton,
   LoadingState,
@@ -55,6 +56,8 @@ const RemindersScreen = ({ navigation }: ScreenProps<"Reminders">) => {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [groupedReminders, setGroupedReminders] = useState<GroupedReminders[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Storage failed (D-037: the service rejects, it never resolves []). Shown with a retry, not as "no reminders". */
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
@@ -68,14 +71,20 @@ const RemindersScreen = ({ navigation }: ScreenProps<"Reminders">) => {
       const data = await reminderService.getAllReminders();
       setReminders(data);
       setGroupedReminders(reminderService.groupRemindersByDate(data));
+      setLoadError(false);
     } catch (error) {
       logger.error("Failed to load reminders:", error);
-      Alert.alert(t("common.error"), t("reminders.failedToLoad"));
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [t]);
+  }, []);
+
+  const retryLoad = () => {
+    setLoading(true);
+    void loadReminders();
+  };
 
   const handleClearAll = useCallback(() => {
     if (reminders.length === 0) return;
@@ -91,6 +100,7 @@ const RemindersScreen = ({ navigation }: ScreenProps<"Reminders">) => {
             loadReminders();
           } catch (error) {
             logger.error("Failed to clear reminders:", error);
+            Alert.alert(t("common.error"), t("reminders.failedToClear"));
           }
         },
       },
@@ -270,6 +280,15 @@ const RemindersScreen = ({ navigation }: ScreenProps<"Reminders">) => {
       <Screen scroll={false}>
         {header}
         <LoadingState title={t("reminders.loading")} />
+      </Screen>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Screen scroll={false}>
+        {header}
+        <ErrorState message={t("reminders.failedToLoad")} onRetry={retryLoad} testID="reminders-error" />
       </Screen>
     );
   }

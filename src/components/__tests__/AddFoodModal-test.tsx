@@ -7,6 +7,11 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+let mockOnline = true;
+jest.mock("../../network/NetworkProvider", () => ({
+  useIsOnline: () => mockOnline,
+}));
+
 const noop = () => {};
 
 describe("<AddFoodModal />", () => {
@@ -15,7 +20,10 @@ describe("<AddFoodModal />", () => {
       await i18n.changeLanguage(lng);
     });
 
-  afterEach(() => changeLanguage("en"));
+  afterEach(() => {
+    mockOnline = true;
+    return changeLanguage("en");
+  });
 
   test("unit labels come from i18n, not hardcoded English", async () => {
     const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
@@ -105,5 +113,36 @@ describe("<AddFoodModal />", () => {
     await screen.rerender(<AddFoodModal visible onClose={noop} onSubmit={noop} />);
     expect(screen.getByTestId("add-food-description").props.value).toBe("");
     expect(screen.getByTestId("add-food-amount").props.value).toBe("100");
+  });
+
+  test("offline: the form stays editable but submit is disabled and says why", async () => {
+    mockOnline = false;
+    const onSubmit = jest.fn();
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={onSubmit} />);
+
+    expect(screen.getByTestId("add-food-offline")).toBeTruthy();
+    expect(screen.getByText(i18n.t("common.offlineAction"))).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId("add-food-description"), "Boiled rice");
+    await fireEvent.changeText(screen.getByTestId("add-food-amount"), "150");
+    expect(screen.getByTestId("add-food-description").props.value).toBe("Boiled rice");
+    expect(screen.getByTestId("add-food-amount").props.value).toBe("150");
+    expect(screen.getByTestId("add-food-submit").props.accessibilityState.disabled).toBe(true);
+
+    await fireEvent.press(screen.getByTestId("add-food-submit"));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("add-food-error")).toBeNull();
+  });
+
+  test("renders the submit error from the screen inside the sheet", async () => {
+    const screen = await render(<AddFoodModal visible onClose={noop} onSubmit={noop} error={null} />);
+    expect(screen.queryByTestId("add-food-error")).toBeNull();
+    expect(screen.queryByTestId("add-food-offline")).toBeNull();
+
+    await screen.rerender(<AddFoodModal visible onClose={noop} onSubmit={noop} error="Too many requests right now." />);
+    expect(screen.getByTestId("add-food-error")).toBeTruthy();
+    expect(screen.getByText("Too many requests right now.")).toBeTruthy();
+    // The form is still there behind the notice.
+    expect(screen.getByTestId("add-food-description")).toBeTruthy();
   });
 });

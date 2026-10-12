@@ -17,8 +17,8 @@
     "noScansYet": "No scans yet",
     "noScansSubtitle": "Start scanning foods to see your nutrition history here",
     "loadingHistory": "Loading your history...",
-    "loadingHistorySubtitle": "Preparing your nutrition dashboard",
-    "greeting": "Hello 👋"
+    "greeting": "Hello 👋",
+    "loadFailed": "Couldn't load your scans."
   },
   "textSearch": {
     "title": "Text Search",
@@ -113,10 +113,9 @@
     "ckdRecommendations": "CKD Stage Recommendations",
     "dailyLimits": "Daily Limits",
     "previousAnalysis": "Previous Analysis",
-    "largeImageWarning": "Large Image Warning",
-    "largeImageMessage": "The selected image is large ({{size}} bytes). This may cause issues with analysis. Consider using a smaller image.",
     "imageProcessingError": "Image Processing Error",
-    "imageProcessingErrorMessage": "Failed to process image. Please try a different image or check your device storage."
+    "imageProcessingErrorMessage": "Failed to process image. Please try a different image or check your device storage.",
+    "notSavedToHistory": "This analysis could not be saved to your history."
   },
   "camera": {
     "takePhoto": "Take Photo",
@@ -136,7 +135,8 @@
     "flashOn": "Turn flash on",
     "flashOff": "Turn flash off",
     "flipCamera": "Switch camera",
-    "openGallery": "Choose from gallery"
+    "openGallery": "Choose from gallery",
+    "title": "Scan food"
   },
   "weightInput": {
     "title": "Enter Weight",
@@ -159,7 +159,8 @@
     "confidence": "Confidence",
     "aiReasoning": "AI Reasoning",
     "helpTip": "For best results with AI estimation, ensure good lighting and clear view of the food",
-    "photoLabel": "Photo of the food to weigh"
+    "photoLabel": "Photo of the food to weigh",
+    "offlineEstimate": "The weight estimate needs a connection. Enter the weight by hand."
   },
   "ai": {
     "errors": {
@@ -291,7 +292,6 @@
   "common": {
     "loading": "Loading...",
     "error": "Error",
-    "success": "Success",
     "ok": "OK",
     "save": "Save",
     "close": "Close",
@@ -312,7 +312,10 @@
       "percent": "%",
       "cm3": "cm³",
       "perServing": "per serving"
-    }
+    },
+    "offline": "You're offline",
+    "offlineHint": "Scans and recipes need a connection. History, food log and reminders still work.",
+    "offlineAction": "Connect to the internet to use this."
   },
   "foodLog": {
     "title": "Food Log",
@@ -343,7 +346,8 @@
     "incompleteNutrition": "This item has no nutrient values to log. Analyse it again first.",
     "summaryCalories": "Calories",
     "previousWeek": "Previous week",
-    "nextWeek": "Next week"
+    "nextWeek": "Next week",
+    "loadFailed": "Couldn't load the food log for this day."
   },
   "reminders": {
     "title": "Reminders",
@@ -358,6 +362,7 @@
     "addFirstReminder": "Add Your First Reminder",
     "loading": "Loading reminders...",
     "failedToLoad": "Failed to load reminders",
+    "failedToClear": "Couldn't clear the reminders.",
     "failedToSave": "Failed to save reminder",
     "failedToDelete": "Failed to delete reminder",
     "permissionDeniedTitle": "Notifications are off",
@@ -427,8 +432,9 @@
     }
   },
   "searchHistory": {
-    "historyLoadError": "History Load Error",
-    "failedToLoadHistory": "Failed to load search history. Please try again later."
+    "failedToLoadHistory": "Failed to load search history. Please try again later.",
+    "noMatches": "No scans match",
+    "noMatchesSubtitle": "Try a different food name."
   },
   "safety": {
     "safe": "Safe",

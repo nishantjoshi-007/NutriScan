@@ -8,6 +8,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import { ThemeProvider, useAppTheme } from "./src/theme/ThemeProvider";
+import { NetworkProvider } from "./src/network/NetworkProvider";
 import reminderService from "./src/services/reminderService";
 
 // Initialize i18n
@@ -78,10 +79,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <NavigationContainer>
-          <StatusBar style="auto" />
-          <RootNavigator />
-        </NavigationContainer>
+        <NetworkProvider>
+          <NavigationContainer>
+            <StatusBar style="auto" />
+            <RootNavigator />
+          </NavigationContainer>
+        </NetworkProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

@@ -9,7 +9,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
 import { logger } from "../utils/logger";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
-import { AppText, Button, EmptyState, FooterBar, IconButton, LoadingState, Screen } from "../components/ui";
+import {
+  AppText,
+  Button,
+  EmptyState,
+  FooterBar,
+  IconButton,
+  LoadingState,
+  Screen,
+  ScreenHeader,
+} from "../components/ui";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const FRAME_SIZE = Math.min(SCREEN_WIDTH * 0.75, 280);
@@ -111,9 +120,11 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
     return () => loop.stop();
   }, [scanLineAnim]);
 
+  // Both pre-camera states keep a header with a back chevron so there is always a way out.
   if (!permission) {
     return (
       <Screen scroll={false}>
+        <ScreenHeader title={t("camera.title")} onBack={() => navigation.goBack()} />
         <LoadingState />
       </Screen>
     );
@@ -122,6 +133,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   if (!permission.granted) {
     return (
       <Screen scroll={false}>
+        <ScreenHeader title={t("camera.title")} onBack={() => navigation.goBack()} />
         <EmptyState
           icon="camera-outline"
           title={t("camera.cameraAccessRequired")}
@@ -149,7 +161,10 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert(t("camera.permissionRequired"), t("camera.galleryPermissionMessage"), [{ text: t("common.ok") }]);
+        Alert.alert(t("camera.permissionRequired"), t("camera.galleryPermissionMessage"), [
+          { text: t("common.ok") },
+          { text: t("common.openSettings"), onPress: () => void Linking.openSettings() },
+        ]);
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -178,7 +193,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
 
   if (capturedImage) {
     return (
-      <Screen scroll={false} safeTop={false} background="dark">
+      <Screen scroll={false} safeTop={false} background="dark" offlineBanner="none">
         <StatusBar barStyle="light-content" />
         <Image
           source={{ uri: capturedImage }}
@@ -218,7 +233,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   }
 
   return (
-    <Screen scroll={false} safeTop={false} background="dark">
+    <Screen scroll={false} safeTop={false} background="dark" offlineBanner="none">
       <StatusBar barStyle="light-content" />
       <CameraView
         style={styles.fill}

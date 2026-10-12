@@ -3,6 +3,9 @@ import { fireEvent, render } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import TextSearchScreen from "../TextSearchScreen";
 
+let mockOnline = true;
+
+jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
@@ -16,6 +19,10 @@ async function renderScreen() {
 }
 
 describe("<TextSearchScreen />", () => {
+  beforeEach(() => {
+    mockOnline = true;
+  });
+
   test("an invalid weight shows the validation error and does not navigate", async () => {
     const { screen, navigation } = await renderScreen();
 
@@ -51,5 +58,32 @@ describe("<TextSearchScreen />", () => {
 
     await fireEvent.press(button);
     expect(navigation.navigate).toHaveBeenCalledWith("Results", { source: "text", weight: 100, searchText: "Rice" });
+  });
+});
+
+describe("<TextSearchScreen /> offline", () => {
+  afterEach(() => {
+    mockOnline = true;
+  });
+
+  test("offline keeps the inputs editable but disables Analyze and shows the notice", async () => {
+    mockOnline = false;
+    const { screen, navigation } = await renderScreen();
+
+    screen.getByTestId("text-search-offline");
+    screen.getByText("Connect to the internet to use this.");
+    await fireEvent.changeText(screen.getByTestId("food-description-input"), "rice");
+    expect(screen.getByTestId("food-description-input").props.value).toBe("rice");
+
+    const button = screen.getByTestId("analyze-button");
+    expect(button.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(button);
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    // Back online: the same input is enough to proceed.
+    mockOnline = true;
+    await screen.rerender(<TextSearchScreen navigation={navigation} route={{ params: undefined } as any} />);
+    expect(screen.queryByTestId("text-search-offline")).toBeNull();
+    expect(screen.getByTestId("analyze-button").props.accessibilityState.disabled).toBe(false);
   });
 });

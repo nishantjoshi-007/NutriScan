@@ -1,6 +1,6 @@
 import React from "react";
 import { Alert } from "react-native";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, waitFor, within } from "@testing-library/react-native";
 import "../../i18n/i18n";
 import ResultsScreen from "../ResultsScreen";
 import gemini from "../../services/geminiService";
@@ -8,6 +8,14 @@ import searchHistoryService from "../../services/searchHistoryService";
 import foodLogService from "../../services/foodLogService";
 import { generateFoodImage } from "../../services/imageGenerationService";
 import { toLocalDateString } from "../../utils/date";
+import { AiError } from "../../services/ai/errors";
+
+// Flipped per test; `rerender` after a flip simulates the device reconnecting.
+let mockOnline = true;
+jest.mock("../../network/NetworkProvider", () => ({
+  __esModule: true,
+  useIsOnline: () => mockOnline,
+}));
 
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
@@ -99,9 +107,13 @@ const baseRenalDiet = {
 
 const navigation = { navigate: jest.fn(), goBack: jest.fn(), reset: jest.fn(), canGoBack: () => true } as any;
 
-function renderResults(params: Record<string, unknown>) {
+function resultsElement(params: Record<string, unknown>) {
   const route = { key: "r", name: "Results", params } as any;
-  return render(<ResultsScreen navigation={navigation} route={route} />);
+  return <ResultsScreen navigation={navigation} route={route} />;
+}
+
+function renderResults(params: Record<string, unknown>) {
+  return render(resultsElement(params));
 }
 
 /** A history item: the analysis arrives fully formed, calories and confidence inside `nutritionData`. */
@@ -170,10 +182,11 @@ describe("<ResultsScreen /> safety rendering", () => {
 describe("<ResultsScreen /> add to log", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockOnline = true;
     jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
 
-  test("two quick taps add the entry once, dated with the device-local day", async () => {
+  test("two quick taps add the entry once, dated with the device-local day, with no alert", async () => {
     const screen = await renderResults(historyParams(baseRenalDiet));
     const button = screen.getByTestId("results-add-to-log");
     screen.getByText("Add to Daily Log");
@@ -186,16 +199,48 @@ describe("<ResultsScreen /> add to log", () => {
     expect(entry.date).toBe(toLocalDateString());
     expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(entry.foodName).toBe("Rice");
-    // Alert shows once; the button is disabled and relabelled so the same result cannot be logged twice.
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId("results-add-to-log")).toBeDisabled();
+    // The button is disabled and relabelled: that is the confirmation, no alert.
     await screen.findByText("Added");
+    expect(screen.getByTestId("results-add-to-log")).toBeDisabled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("results-log-error")).toBeNull();
+  });
+
+  test("a storage failure shows an inline notice instead of an alert and keeps the button usable", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
+    (foodLogService.addFoodEntry as jest.Mock).mockRejectedValueOnce(new Error("disk full"));
+    const screen = await renderResults(historyParams(baseRenalDiet));
+
+    await fireEvent.press(screen.getByTestId("results-add-to-log"));
+
+    const notice = await screen.findByTestId("results-log-error");
+    expect(within(notice).getByText("Failed to add food entry")).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.getByText("Add to Daily Log")).toBeTruthy();
+
+    // The next tap clears the notice and succeeds.
+    await fireEvent.press(screen.getByTestId("results-add-to-log"));
+    await screen.findByText("Added");
+    expect(screen.queryByTestId("results-log-error")).toBeNull();
+    expect(foodLogService.addFoodEntry).toHaveBeenCalledTimes(2);
+  });
+
+  test("a legacy item without nutrient values is never logged; the reason shows inline", async () => {
+    const screen = await renderResults({ ...historyParams(baseRenalDiet), nutritionData: { food: "Rice" } });
+
+    await fireEvent.press(screen.getByTestId("results-add-to-log"));
+
+    const notice = await screen.findByTestId("results-log-error");
+    expect(within(notice).getByText("This item has no nutrient values to log. Analyse it again first.")).toBeTruthy();
+    expect(foodLogService.addFoodEntry).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 });
 
 describe("<ResultsScreen /> analysis flow", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockOnline = true;
     jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
 
@@ -222,6 +267,20 @@ describe("<ResultsScreen /> analysis flow", () => {
       nutritionData: { macros, vitamins, minerals, renalDiet: analysisResult.renalDiet },
     });
     expect(screen.getByText("90% confidence")).toBeTruthy();
+    // The default mock resolves null (history write failed): the result stays, with a warning.
+    await screen.findByTestId("results-history-warning");
+    expect(screen.getByText("This analysis could not be saved to your history.")).toBeTruthy();
+  });
+
+  test("a history item that saved shows no history warning", async () => {
+    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
+    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-9");
+
+    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
+
+    await screen.findAllByText("Use with caution");
+    await waitFor(() => expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("results-history-warning")).toBeNull();
   });
 
   test("links the generated hero image to the history item saved for this analysis", async () => {
@@ -254,13 +313,97 @@ describe("<ResultsScreen /> analysis flow", () => {
     expect(gemini.analyzeFood).not.toHaveBeenCalled();
   });
 
-  test("a failed analysis shows exactly one alert and offers retry", async () => {
+  test("a failed analysis shows the error state with no alert; Try again re-runs it, Back goes back", async () => {
     jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
-    (gemini.analyzeFoodFromText as jest.Mock).mockRejectedValueOnce(new Error("boom"));
+    (gemini.analyzeFoodFromText as jest.Mock)
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(analysisResult);
     const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
 
     await screen.findByText("Try again");
-    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Analysis Failed")).toBeTruthy();
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
     expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText("Back"));
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByText("Try again"));
+    await screen.findAllByText("Use with caution");
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(2);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  test("an unreadable photo shows the image-processing title, not an AI error", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    const screen = await renderResults({ source: "camera", weight: 100, imageUri: undefined });
+
+    await screen.findByText("Try again");
+    expect(screen.getByText("Image Processing Error")).toBeTruthy();
+    expect(gemini.analyzeFood).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe("<ResultsScreen /> offline", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    mockOnline = true;
+  });
+
+  test("offline at mount never calls the model and shows the network error", async () => {
+    mockOnline = false;
+    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
+
+    expect(screen.getByText("Analysis Failed")).toBeTruthy();
+    expect(screen.getByText("No internet connection. Connect and try again.")).toBeTruthy();
+    expect(screen.getByText("Try again")).toBeTruthy();
+    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
+    expect(gemini.analyzeFood).not.toHaveBeenCalled();
+    expect(screen.queryByText("Analyzing your food...")).toBeNull();
+  });
+
+  test("coming back online retries exactly once", async () => {
+    mockOnline = false;
+    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
+    const params = { source: "text", weight: 100, searchText: "rice" };
+    const screen = await renderResults(params);
+    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
+
+    mockOnline = true;
+    await screen.rerender(resultsElement(params));
+
+    await screen.findAllByText("Use with caution");
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledWith("rice", 100, "g");
+
+    // A further re-render with the same connection state must not analyse again.
+    await screen.rerender(resultsElement(params));
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+  });
+
+  test("a network failure while online retries by itself only after an offline → online transition", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    (gemini.analyzeFoodFromText as jest.Mock)
+      .mockRejectedValueOnce(new AiError("network", "offline"))
+      .mockResolvedValueOnce(analysisResult);
+    const params = { source: "text", weight: 100, searchText: "rice" };
+    const screen = await renderResults(params);
+
+    await screen.findByText("No internet connection. Connect and try again.");
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+
+    mockOnline = false;
+    await screen.rerender(resultsElement(params));
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+
+    mockOnline = true;
+    await screen.rerender(resultsElement(params));
+    await screen.findAllByText("Use with caution");
+    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(2);
   });
 });
