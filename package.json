@@ -16,7 +16,8 @@
     "test:watch": "jest --watch",
     "check": "npm run typecheck && npm run lint && npm test",
     "eval:run": "node --import ./eval/node/register.mjs eval/run.ts",
-    "eval:score": "node --import ./eval/node/register.mjs eval/score.ts"
+    "eval:score": "node --import ./eval/node/register.mjs eval/score.ts",
+    "data:build": "node --import ./eval/node/register.mjs scripts/build-food-table.ts"
   },
   "dependencies": {
     "@expo/ui": "~57.0.23",
@@ -69,7 +70,8 @@
     "jest": "~29.7.0",
     "jest-expo": "~57.0.6",
     "prettier": "^3.9.10",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "yaml": "^2.9.1"
   },
   "private": true,
   "jest": {

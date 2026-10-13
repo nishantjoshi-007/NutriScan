@@ -1,0 +1,224 @@
+# Curated names for the family's dishes (Phase 11 slice 4, D-039, D-044).
+#
+# Read by scripts/build-food-table.ts. Each dish maps search words to one or more food ids in the
+# table; the person confirms the right one from the candidate list, so a dish may point at several
+# rows (plain and vegetable khichdi). Ids: fndds:<FDC id>, indb:<INDB food_code>, household:<key>.
+# An unknown id fails the build.
+#
+#   foods[].name_gu      Gujarati display name for that row (the source has none).
+#   foods[].portions     extra household measures; `basis` says where the grams come from.
+#   aliases.en           English words (lang en, kind alias)
+#   aliases.gu           Gujarati script (lang gu, kind alias)
+#   aliases.translit     Gujarati / Hindi in Latin letters (lang gu-Latn, kind transliteration):
+#                        searched with a spelling-tolerant key as well, so add the spellings people
+#                        actually type, not every variant.
+#   needs_native_check   true while any Gujarati string in the entry was written by a model and not
+#                        yet read by a native speaker. The build prints how many remain.
+#
+# A dish with `foods: []` has no source yet (INDB and FNDDS lack it): its words are kept here so the
+# alias exists the day a household recipe is added, and the build reports it as unmapped.
+
+dishes:
+  - key: dal
+    needs_native_check: true
+    foods:
+      - id: fndds:2707427 # Dal
+        name_gu: દાળ
+        portions:
+          - label_en: 1 katori (200 ml)
+            label_gu: 1 વાટકી (200 ml)
+            grams: 203
+            basis: FNDDS gives 1 cup (236.6 ml) = 240 g, so 1.014 g/ml × 200 ml (NIN 2024 medium katori)
+      - id: indb:ASC155 # Mixed dal
+        name_gu: મિક્સ દાળ
+    aliases:
+      en: [dal, lentil curry, lentil soup]
+      gu: [દાળ, તુવેર દાળ, મિક્સ દાળ]
+      translit: [dal, daal, dhal, toor dal, tuver dal, tuvar dal]
+
+  - key: khichdi
+    needs_native_check: true
+    note: INDB entries disagree (plain khichdi K 69 mg/100 g vs rice-dal porridge 466); curate before trusting.
+    foods:
+      - id: indb:BFP144 # Plain khitchdi
+        name_gu: સાદી ખીચડી
+      - id: indb:BFP554 # Rice dal porridge (khichdi)
+        name_gu: દાળ-ચોખાની ખીચડી
+      - id: indb:ASC487 # Vegetable khichdi
+        name_gu: શાકભાજીવાળી ખીચડી
+    aliases:
+      en: [khichdi, rice and lentil porridge]
+      gu: [ખીચડી]
+      translit: [khichdi, khichadi, khichri, khichdee, khichadee, khichdo]
+
+  - key: rotli
+    needs_native_check: true
+    foods:
+      - id: fndds:2707713 # Bread, chappatti or roti (portions 27 / 40 / 52 g from FNDDS)
+        name_gu: રોટલી
+      - id: indb:ASC096 # Chapati/Roti
+        name_gu: રોટલી
+    aliases:
+      en: [chapati, roti, flatbread, phulka]
+      gu: [રોટલી, ફૂલકા, ચપાતી]
+      translit: [rotli, rotlee, roti, rotali, chapati, chapatti, phulka, fulka]
+
+  - key: rotlo
+    needs_native_check: true
+    note: Bajra (pearl millet) rotlo is in neither INDB nor FNDDS; needs a household recipe.
+    foods: []
+    aliases:
+      en: [millet flatbread, bajra roti]
+      gu: [રોટલો, બાજરીનો રોટલો]
+      translit: [rotlo, rotla, bajra rotlo, bajri no rotlo]
+
+  - key: thepla
+    needs_native_check: true
+    foods:
+      - id: indb:OSR104 # Methi thepla
+        name_gu: મેથીના થેપલા
+    aliases:
+      en: [thepla, fenugreek flatbread]
+      gu: [થેપલા, થેપલું, મેથીના થેપલા]
+      translit: [thepla, theplu, methi thepla, methi na thepla]
+
+  - key: dhokla
+    needs_native_check: true
+    note: INDB dhokla K 287 mg/100 g vs khaman 92; curate before trusting.
+    foods:
+      - id: indb:ASC474 # Dhokla
+        name_gu: ઢોકળા
+      - id: indb:BFP440 # Instant dhokla
+        name_gu: ઇન્સ્ટન્ટ ઢોકળા
+      - id: indb:OSR115 # Semolina dhokla
+        name_gu: રવા ઢોકળા
+    aliases:
+      en: [dhokla, steamed gram flour cake]
+      gu: [ઢોકળા, ઢોકળાં]
+      translit: [dhokla, dhokala, dhoklaa, dokla]
+
+  - key: khaman
+    needs_native_check: true
+    foods:
+      - id: indb:BFP439 # Khaman (dhokla)
+        name_gu: ખમણ
+    aliases:
+      gu: [ખમણ, ખમણ ઢોકળા]
+      translit: [khaman, khaman dhokla]
+
+  - key: undhiyu
+    needs_native_check: true
+    note: Not in INDB or FNDDS; needs a household recipe.
+    foods: []
+    aliases:
+      en: [mixed winter vegetable casserole]
+      gu: [ઊંધિયું]
+      translit: [undhiyu, undhiyun, undhiya, oondhiyu]
+
+  - key: shaak
+    needs_native_check: true
+    note: Generic; the family's own shaak recipes belong in household-recipes.yaml.
+    foods:
+      - id: fndds:2710067 # Vegetable curry
+        name_gu: શાક
+    aliases:
+      en: [vegetable curry, sabzi]
+      gu: [શાક, શાકભાજી]
+      translit: [shaak, shak, saak, sabzi, sabji, subji]
+
+  - key: bhinda
+    needs_native_check: true
+    foods:
+      - id: indb:BFP269 # Okra fry (Bhindi sabzi)
+        name_gu: ભીંડાનું શાક
+    aliases:
+      en: [okra, lady finger]
+      gu: [ભીંડા, ભીંડાનું શાક]
+      translit: [bhinda, bhindi, bhinda nu shaak]
+
+  - key: kadhi
+    needs_native_check: true
+    note: The only INDB kadhi is Punjabi-style with pakoras; Gujarati kadhi (sweeter, no pakoras) needs a household recipe.
+    foods:
+      - id: indb:ASC168 # Besan kadhi with pakodies
+        name_gu: પકોડાવાળી કઢી
+    aliases:
+      en: [kadhi, yogurt curry]
+      gu: [કઢી]
+      translit: [kadhi, kadi, karhi]
+
+  - key: handvo
+    needs_native_check: true
+    foods:
+      - id: indb:OSR146 # Gujarati handvo
+        name_gu: હાંડવો
+    aliases:
+      gu: [હાંડવો]
+      translit: [handvo, handwo]
+
+  - key: dal-dhokli
+    needs_native_check: true
+    foods:
+      - id: indb:OSR145 # Dal dhokli
+        name_gu: દાળ ઢોકળી
+    aliases:
+      gu: [દાળ ઢોકળી]
+      translit: [dal dhokli, daal dhokli]
+
+  - key: bhaat
+    needs_native_check: true
+    note: INDB boiled rice is unsalted (Na 1 mg/100 g); FNDDS cooked rice assumes US salting (Na 245).
+    foods:
+      - id: indb:ASC113 # Boiled rice (Uble chawal)
+        name_gu: ભાત
+      - id: fndds:2708408 # Rice, white, cooked, no added fat (salted, US style)
+    aliases:
+      en: [rice, plain rice, boiled rice]
+      gu: [ભાત]
+      translit: [bhaat, bhat, chawal]
+
+  - key: chaas
+    needs_native_check: true
+    note: US buttermilk (FNDDS) and INDB lassi differ from the family's chaas in water and salt; needs a household recipe.
+    foods: []
+    aliases:
+      en: [spiced buttermilk]
+      gu: [છાશ]
+      translit: [chaas, chhaas, chhash, chhachh, chaach]
+
+  - key: dahi
+    needs_native_check: true
+    foods:
+      - id: fndds:2705418 # Yogurt, whole milk, plain
+        name_gu: દહીં
+    aliases:
+      en: [curd, yogurt, plain yogurt]
+      gu: [દહીં]
+      translit: [dahi, dahin, dahee]
+
+  - key: paneer
+    needs_native_check: true
+    foods:
+      - id: fndds:2705740 # Cheese, paneer
+        name_gu: પનીર
+    aliases:
+      gu: [પનીર]
+      translit: [paneer, panir]
+
+  - key: shrikhand
+    needs_native_check: true
+    foods:
+      - id: indb:OSR024 # Sweetened yogurt (Shrikhand)
+        name_gu: શ્રીખંડ
+    aliases:
+      gu: [શ્રીખંડ]
+      translit: [shrikhand, shreekhand]
+
+  - key: puran-poli
+    needs_native_check: true
+    foods:
+      - id: indb:ASC467 # Sweet split chickpea roti (Puranpoli)
+        name_gu: પૂરણપોળી
+    aliases:
+      gu: [પૂરણપોળી, વેડમી]
+      translit: [puran poli, puranpoli, vedmi]

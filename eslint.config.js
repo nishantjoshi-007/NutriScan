@@ -48,8 +48,9 @@ module.exports = defineConfig([
     rules: { "no-console": "off" },
   },
   {
-    // eval/ is a Node CLI harness outside the app bundle (eval/README.md): it prints its report.
-    files: ["eval/**"],
+    // eval/ and scripts/ are Node CLIs outside the app bundle (eval/README.md, scripts/build-food-table.ts):
+    // they print their reports.
+    files: ["eval/**", "scripts/**"],
     rules: { "no-console": "off" },
   },
   {

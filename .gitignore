@@ -49,3 +49,7 @@ coverage/
 # eval harness: family meal photos and run outputs stay local (eval/README.md)
 eval/photos/
 eval/results/
+
+# food-table build inputs (data/SOURCES.md): downloaded, never committed
+data/raw/
+assets/db/*.tmp

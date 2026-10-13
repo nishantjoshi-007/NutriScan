@@ -1,0 +1,55 @@
+# Household recipes: the family's own dishes, computed from weighed ingredients (D-039, D-044).
+#
+# Read by scripts/build-food-table.ts. Each recipe becomes a food row `household:<key>` with
+# source "household", data_quality "household". Entries with `draft: true` are skipped: they are
+# templates until someone weighs the real thing.
+#
+# How the numbers are made (per 100 g of the cooked dish, every nutrient column):
+#
+#   total  = Σ  ingredient per-100 g value × ingredient grams / 100
+#   per100 = total / cooked_weight_g × 100
+#
+# - Ingredient ids must exist in the table (fndds:…, indb:…). If any ingredient's value is unknown,
+#   the dish's value is unknown (null), never 0.
+# - cooked_weight_g is the weight of the whole pot after cooking. Water lost to steam concentrates
+#   every nutrient; water absorbed dilutes it. Leave it out only for no-cook dishes (it then equals
+#   the sum of ingredient grams).
+# - No retention factors are applied. USDA Retention Factors Release 6 gives 100% K/P/Na retention
+#   when the cooking water is eaten (dal, shaak, kadhi), which is how these dishes are cooked. If
+#   vegetables are boiled and drained, or leached, record it in `note`; the table does not model it.
+# - Caveat on ingredients: FNDDS is "as eaten" and US-salted (cooked lentils carry Na 233 mg/100 g).
+#   Real household recipes want raw ingredients; USDA SR Legacy (CC0) is the next data step for that.
+#
+# Fields: key, name_en, name_gu, needs_native_check, weighed_on (YYYY-MM-DD), ingredients[] {food_id,
+# grams}, cooked_weight_g, portions[] {label_en, label_gu, grams}, aliases {en, gu, translit}, note.
+
+recipes:
+  # Worked example (a template, not a family measurement):
+  #   Lentils, from dried, no added fat   fndds:2707425   300 g   K 367  P 179  Na 233 mg/100 g
+  #   Water, tap                          fndds:2710707   150 g   K 0    P 0    Na 4
+  #   Ghee, clarified butter              fndds:2710168     5 g   K 5    P 3    Na 2
+  #   total K = 367×3 + 0×1.5 + 5×0.05 = 1101.25 mg;  P = 537.15 mg;  Na = 699 + 6 + 0.1 = 705.1 mg
+  #   cooked weight 430 g → per 100 g: K 256.1, P 124.9, Na 164.0 mg
+  #   (scripts/lib/__tests__/household-test.ts checks this arithmetic)
+  - key: example-masoor-dal
+    draft: true
+    name_en: Masoor dal (example recipe)
+    name_gu: મસૂરની દાળ
+    needs_native_check: true
+    weighed_on: null
+    ingredients:
+      - food_id: fndds:2707425
+        grams: 300
+      - food_id: fndds:2710707
+        grams: 150
+      - food_id: fndds:2710168
+        grams: 5
+    cooked_weight_g: 430
+    portions:
+      - label_en: 1 katori (200 ml)
+        label_gu: 1 વાટકી (200 ml)
+        grams: 200
+    aliases:
+      gu: [મસૂરની દાળ]
+      translit: [masoor dal, masoor ni dal]
+    note: Template only. Replace the grams with a weighed family batch and remove `draft`.
