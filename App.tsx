@@ -4,17 +4,21 @@ import * as Notifications from "expo-notifications";
 import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
+import * as SplashScreen from "expo-splash-screen";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
-import { ThemeProvider, useAppTheme, useReduceMotion } from "./src/theme/ThemeProvider";
+import { ThemeProvider, useAppTheme, useReduceMotion, useThemeMode } from "./src/theme/ThemeProvider";
 import { NetworkProvider } from "./src/network/NetworkProvider";
 import reminderService from "./src/services/reminderService";
+import { SplashGate } from "./src/splash/SplashGate";
+import { logger } from "./src/utils/logger";
 
 // Initialize i18n
 import "./src/i18n/i18n";
 
 import HomeScreen from "./src/screens/HomeScreen";
 import CameraScreen from "./src/screens/CameraScreen";
+import BarcodeScreen from "./src/screens/BarcodeScreen";
 import WeightInputScreen from "./src/screens/WeightInputScreen";
 import ResultsScreen from "./src/screens/ResultsScreen";
 import TextSearchScreen from "./src/screens/TextSearchScreen";
@@ -23,6 +27,12 @@ import RecipeDetailsScreen from "./src/screens/RecipeDetailsScreen";
 import FoodLogScreen from "./src/screens/FoodLogScreen";
 import RemindersScreen from "./src/screens/RemindersScreen";
 import { RootStackParamList } from "./src/types/navigation";
+
+// Keep the native splash up until SplashGate hands over to its identical in-app layer. Global scope,
+// not awaited (https://docs.expo.dev/versions/v57.0.0/sdk/splash-screen.md#splashscreenpreventautohideasync).
+SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
+  logger.warn("Could not hold the native splash:", error);
+});
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -55,6 +65,7 @@ function RootNavigator() {
     >
       <Stack.Screen name="Home" component={HomeScreen} />
       <Stack.Screen name="Camera" component={CameraScreen} />
+      <Stack.Screen name="Barcode" component={BarcodeScreen} />
       <Stack.Screen
         name="WeightInput"
         component={WeightInputScreen}
@@ -74,6 +85,7 @@ function RootNavigator() {
 /** Navigation container on the app theme, so stack cards and transitions use the canvas colour. */
 function ThemedNavigation() {
   const theme = useAppTheme();
+  const { hydrated } = useThemeMode();
   const base = theme.scheme === "dark" ? DarkTheme : DefaultTheme;
   const navTheme: Theme = {
     ...base,
@@ -88,10 +100,12 @@ function ThemedNavigation() {
     },
   };
   return (
-    <NavigationContainer theme={navTheme}>
-      <StatusBar style="auto" />
-      <RootNavigator />
-    </NavigationContainer>
+    <SplashGate ready={hydrated}>
+      <NavigationContainer theme={navTheme}>
+        <StatusBar style="auto" />
+        <RootNavigator />
+      </NavigationContainer>
+    </SplashGate>
   );
 }
 

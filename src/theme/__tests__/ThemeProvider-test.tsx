@@ -138,4 +138,45 @@ describe("ThemeProvider", () => {
     expect(await AsyncStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
     expect(lightTheme.scheme).toBe("light");
   });
+
+  test("hydrated turns true with the stored mode in the same render, and at once when forced", async () => {
+    await AsyncStorage.setItem(THEME_STORAGE_KEY, "dark");
+    const seen: string[] = [];
+    function Hydration() {
+      const { mode, hydrated } = useThemeMode();
+      seen.push(`${hydrated}/${mode}`);
+      return null;
+    }
+    await render(
+      <ThemeProvider>
+        <Hydration />
+      </ThemeProvider>
+    );
+    await waitFor(() => expect(seen.at(-1)).toBe("true/dark"));
+    expect(seen[0]).toBe("false/system");
+    // Never "hydrated" with the default mode: the splash must not lift onto the wrong scheme.
+    expect(seen).not.toContain("true/system");
+
+    seen.length = 0;
+    await render(
+      <ThemeProvider forcedScheme="dark">
+        <Hydration />
+      </ThemeProvider>
+    );
+    expect(seen[0]).toBe("true/system");
+  });
+
+  test("hydrated turns true when the stored read fails", async () => {
+    jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
+    jest.spyOn(console, "warn").mockImplementation(() => {}); // logger.warn is expected here
+    function Hydration() {
+      return <Text testID="hydrated">{String(useThemeMode().hydrated)}</Text>;
+    }
+    const screen = await render(
+      <ThemeProvider>
+        <Hydration />
+      </ThemeProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId("hydrated").props.children).toBe("true"));
+  });
 });

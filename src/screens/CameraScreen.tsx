@@ -1,316 +1,323 @@
-import React, { useState, useRef, useEffect } from "react";
-import { Alert, Animated, Dimensions, Easing, Image, Linking, Pressable, StatusBar, View } from "react-native";
-import type { ImageStyle } from "react-native";
-import { CameraView, CameraType, useCameraPermissions, FlashMode } from "expo-camera";
+import React, { useEffect, useRef, useState } from "react";
+import { AppState, Linking, StyleSheet, View, useWindowDimensions } from "react-native";
+import { CameraView, useCameraPermissions, type CameraType } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
+import { StatusBar } from "expo-status-bar";
 import { useTranslation } from "react-i18next";
-import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
+import { config } from "../config";
 import { logger } from "../utils/logger";
+import { useIsOnline } from "../network/NetworkProvider";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
-  Button,
+  BackButton,
+  Dock,
   EmptyState,
-  FooterBar,
+  ErrorState,
   IconButton,
-  LoadingState,
+  Notice,
   Screen,
   ScreenHeader,
 } from "../components/ui";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-const FRAME_SIZE = Math.min(SCREEN_WIDTH * 0.75, 280);
-const CORNER = 28;
-const CAPTURE_SIZE = 76;
+/** Dock geometry (kit `Dock`): 14 above the safe bottom, 84 tall, the shutter ring 20 above it. */
+/** Ask on the first visit; afterwards only read the stored answer. Module-level so the hook stays stable. */
+const PERMISSION_OPTIONS = { request: true };
+const DOCK_BOTTOM_GAP = 14;
+const DOCK_HEIGHT = 84;
+const SHUTTER_RISE = 20;
+/** Framing guide (camera.html `.cam-guide`): 296 square, never wider than the screen allows. */
+const GUIDE_MAX = 296;
+const BRACKET = 46;
 
 const useStyles = makeStyles((t) => ({
-  fill: { flex: 1 },
-  absoluteFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  topGradient: { position: "absolute", top: 0, left: 0, right: 0, height: 160 },
-  bottomGradient: { position: "absolute", bottom: 0, left: 0, right: 0, height: 240 },
-  topControls: {
+  // The viewfinder stays dark in both themes, like every camera (camera.html `--cam-bg`).
+  root: { backgroundColor: t.colors.dock },
+  top: {
+    position: "absolute",
+    left: t.spacing.lg,
+    right: t.spacing.lg,
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: t.spacing.lg,
+    justifyContent: "space-between",
+    gap: 10,
   },
-  centerContent: { flex: 1, alignItems: "center", justifyContent: "center" },
-  scanFrame: { width: FRAME_SIZE, height: FRAME_SIZE, overflow: "hidden" },
-  corner: { position: "absolute", width: CORNER, height: CORNER, borderColor: t.colors.accent },
-  cornerTopLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: t.radii.sm },
-  cornerTopRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: t.radii.sm },
-  cornerBottomLeft: {
-    bottom: 0,
+  topRight: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm },
+  torchOn: { backgroundColor: t.colors.onDock },
+  stage: {
+    position: "absolute",
     left: 0,
-    borderBottomWidth: 3,
-    borderLeftWidth: 3,
-    borderBottomLeftRadius: t.radii.sm,
-  },
-  cornerBottomRight: {
-    bottom: 0,
     right: 0,
-    borderBottomWidth: 3,
-    borderRightWidth: 3,
-    borderBottomRightRadius: t.radii.sm,
-  },
-  scanLine: { position: "absolute", left: 0, right: 0, height: 2, backgroundColor: t.colors.accent, opacity: 0.9 },
-  bottomControls: { paddingHorizontal: t.spacing.xxl, gap: t.spacing.xl, alignItems: "center" },
-  controlsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    alignSelf: "stretch",
-  },
-  sideControl: { width: 56, height: 56 },
-  captureOuter: {
-    width: CAPTURE_SIZE,
-    height: CAPTURE_SIZE,
-    borderRadius: CAPTURE_SIZE / 2,
-    borderWidth: 4,
-    borderColor: t.colors.surface,
     alignItems: "center",
     justifyContent: "center",
+    gap: 22,
   },
-  captureInner: {
-    width: CAPTURE_SIZE - 16,
-    height: CAPTURE_SIZE - 16,
-    borderRadius: (CAPTURE_SIZE - 16) / 2,
-    backgroundColor: t.colors.accent,
+  guide: { position: "relative" },
+  bracket: { position: "absolute", width: BRACKET, height: BRACKET, borderColor: t.colors.onDock },
+  tl: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: t.radii.card },
+  tr: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: t.radii.card },
+  bl: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: t.radii.card },
+  br: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: t.radii.card },
+  plate: {
+    position: "absolute",
+    top: 28,
+    left: 28,
+    right: 28,
+    bottom: 28,
+    borderRadius: t.radii.pill,
+    borderWidth: 2,
+    borderStyle: "dashed",
+    borderColor: t.colors.dockRing,
   },
-  capturePressed: { opacity: 0.8 },
-  previewImage: { width: "100%", height: "100%" },
-  previewClose: { position: "absolute", left: t.spacing.lg },
-  previewActions: { flexDirection: "row", gap: t.spacing.md },
+  plateInner: {
+    position: "absolute",
+    top: 30,
+    left: 30,
+    right: 30,
+    bottom: 30,
+    borderRadius: t.radii.pill,
+    borderWidth: 2,
+    borderStyle: "dashed",
+    borderColor: t.colors.dockRing,
+    opacity: 0.55,
+  },
+  hint: { paddingHorizontal: t.spacing.xxl },
+  over: { position: "absolute", left: t.spacing.lg, right: t.spacing.lg, gap: t.spacing.sm },
 }));
 
+type Problem = "capture" | "gallery" | null;
+
+/**
+ * Camera (camera.html, D-046): full-bleed viewfinder, back / torch / flip on top, the dark dock
+ * with gallery, the raised shutter and barcode. A photo goes straight to dish confirmation.
+ * Photo analysis needs the network (D-036): offline, the shutter and gallery are off with a notice.
+ */
 export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const [facing, setFacing] = useState<CameraType>("back");
-  const [flashMode, setFlashMode] = useState<FlashMode>("off");
-  const [permission, requestPermission] = useCameraPermissions();
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const { width } = useWindowDimensions();
+  const online = useIsOnline();
+  const [permission, requestPermission, getPermission] = useCameraPermissions(PERMISSION_OPTIONS);
   const cameraRef = useRef<CameraView>(null);
+  const [facing, setFacing] = useState<CameraType>("back");
+  const [torch, setTorch] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [mountFailed, setMountFailed] = useState(false);
+  /** Bumped by "Try again" after a mount error to remount the camera. */
+  const [attempt, setAttempt] = useState(0);
+  const [problem, setProblem] = useState<Problem>(null);
 
-  // Scanning animation. Held in state (not read from a ref during render) so the React Compiler
-  // can treat it as a stable value; the loop is stopped on unmount.
-  const [scanLineAnim] = useState(() => new Animated.Value(0));
-  const [scanLineTranslate] = useState(() =>
-    scanLineAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0, FRAME_SIZE - 4],
-    })
-  );
-
+  // Re-read the permission when the user comes back from the phone's settings.
   useEffect(() => {
-    scanLineAnim.setValue(0);
-    const loop = Animated.loop(
-      Animated.timing(scanLineAnim, {
-        toValue: 1,
-        duration: 2500,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [scanLineAnim]);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void getPermission();
+    });
+    return () => subscription.remove();
+  }, [getPermission]);
 
-  // Both pre-camera states keep a header with a back chevron so there is always a way out.
-  if (!permission) {
-    return (
-      <Screen scroll={false}>
-        <ScreenHeader title={t("camera.title")} onBack={() => navigation.goBack()} />
-        <LoadingState />
-      </Screen>
-    );
-  }
+  const goBack = () => navigation.goBack();
+  const typeDish = () => navigation.navigate("Confirm", { query: "" });
 
-  if (!permission.granted) {
-    return (
-      <Screen scroll={false}>
-        <ScreenHeader title={t("camera.title")} onBack={() => navigation.goBack()} />
-        <EmptyState
-          icon="camera-outline"
-          title={t("camera.cameraAccessRequired")}
-          subtitle={t("camera.cameraPermissionMessage")}
-          action={{ label: t("camera.cameraPermission"), onPress: () => void requestPermission() }}
-          secondaryAction={{ label: t("common.openSettings"), onPress: () => void Linking.openSettings() }}
-        />
-      </Screen>
-    );
-  }
-
-  const takePicture = async () => {
-    if (!cameraRef.current) return;
+  const takePhoto = async () => {
+    const camera = cameraRef.current;
+    if (!camera || capturing) return;
+    setProblem(null);
+    setCapturing(true);
     try {
-      // No base64: Results re-reads the file from disk, so keep the payload off the JS heap.
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
-      if (photo) setCapturedImage(photo.uri);
+      // No base64: the next screen reads the file from disk. Shutter sound stays at the default (on).
+      const photo = await camera.takePictureAsync({ quality: config.app.imageQuality });
+      setCapturing(false);
+      if (photo?.uri) {
+        navigation.navigate("Confirm", { photoUri: photo.uri });
+      } else {
+        setProblem("capture");
+      }
     } catch (error) {
-      logger.error("Error taking picture:", error);
-      Alert.alert(t("common.error"), t("camera.failedToTakePhoto"));
+      logger.warn("Camera capture failed", error instanceof Error ? error.message : "unknown");
+      setCapturing(false);
+      setProblem("capture");
     }
   };
 
-  const pickImageFromGallery = async () => {
+  const pickFromGallery = async () => {
+    setProblem(null);
     try {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert(t("camera.permissionRequired"), t("camera.galleryPermissionMessage"), [
-          { text: t("common.ok") },
-          { text: t("common.openSettings"), onPress: () => void Linking.openSettings() },
-        ]);
-        return;
-      }
+      // Images only, no cropping; the library picker needs no permission prompt for images.
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
+        allowsEditing: false,
+        quality: config.app.imageQuality,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCapturedImage(result.assets[0].uri);
-      }
+      const uri = !result.canceled ? result.assets?.[0]?.uri : undefined;
+      if (uri) navigation.navigate("Confirm", { photoUri: uri });
     } catch (error) {
-      logger.error("Error picking image:", error);
-      Alert.alert(t("common.error"), t("camera.failedToPickImage"));
+      logger.warn("Gallery pick failed", error instanceof Error ? error.message : "unknown");
+      setProblem("gallery");
     }
   };
 
-  const retakePicture = () => setCapturedImage(null);
-
-  const proceedToWeightInput = () => {
-    if (capturedImage) navigation.navigate("WeightInput", { imageUri: capturedImage });
+  const retryMount = () => {
+    setMountFailed(false);
+    setReady(false);
+    setAttempt((n) => n + 1);
   };
 
-  const toggleCameraFacing = () => setFacing((current) => (current === "back" ? "front" : "back"));
-  const toggleFlash = () => setFlashMode((current) => (current === "off" ? "on" : "off"));
-
-  if (capturedImage) {
+  // ---- Page states (canvas): no permission, camera failed to start ----
+  if (permission && !permission.granted) {
+    const canAsk = permission.canAskAgain;
     return (
-      <Screen scroll={false} safeTop={false} background="dark" offlineBanner="none">
-        <StatusBar barStyle="light-content" />
-        <Image
-          source={{ uri: capturedImage }}
-          style={styles.previewImage as ImageStyle}
-          resizeMode="cover"
-          accessibilityLabel={t("camera.previewLabel")}
+      <Screen scroll={false} testID="camera-permission">
+        <ScreenHeader onBack={goBack} />
+        <EmptyState
+          symbol="camera-off"
+          title={t("camera.permissionTitle")}
+          subtitle={t("camera.permissionText")}
+          action={
+            canAsk
+              ? { label: t("camera.allowCamera"), onPress: () => void requestPermission() }
+              : { label: t("common.openSettings"), onPress: () => void Linking.openSettings() }
+          }
+          secondaryAction={{ label: t("camera.typeDish"), onPress: typeDish }}
         />
-        <LinearGradient
-          colors={[theme.colors.overlayStrong, "transparent", theme.colors.overlayStrong]}
-          style={styles.absoluteFill}
-          pointerEvents="none"
-        />
-        <IconButton
-          icon="close"
-          variant="overlay"
-          accessibilityLabel={t("common.close")}
-          onPress={retakePicture}
-          style={[styles.previewClose, { top: insets.top + theme.spacing.md }]}
-        />
-        <FooterBar>
-          <AppText variant="subheading" color="inkInverse" center>
-            {t("camera.useThisPhoto")}
-          </AppText>
-          <View style={styles.previewActions}>
-            <Button
-              variant="secondary"
-              icon="refresh"
-              label={t("camera.retake")}
-              onPress={retakePicture}
-              style={styles.fill}
-            />
-            <Button icon="checkmark" label={t("camera.usePhoto")} onPress={proceedToWeightInput} style={styles.fill} />
-          </View>
-        </FooterBar>
       </Screen>
     );
   }
 
+  if (mountFailed) {
+    return (
+      <Screen scroll={false} testID="camera-error">
+        <ScreenHeader onBack={goBack} />
+        <ErrorState message={t("camera.mountError")} onRetry={retryMount} onBack={goBack} />
+      </Screen>
+    );
+  }
+
+  // ---- Viewfinder (dark): starting, ready, offline ----
+  const starting = !permission || !ready;
+  const guide = Math.min(GUIDE_MAX, width - 64);
+  const dockTop = insets.bottom + DOCK_BOTTOM_GAP + DOCK_HEIGHT + SHUTTER_RISE;
+  const shutterOff = !online || starting || capturing;
+
   return (
-    <Screen scroll={false} safeTop={false} background="dark" offlineBanner="none">
-      <StatusBar barStyle="light-content" />
-      <CameraView
-        style={styles.fill}
-        facing={facing}
-        flash={flashMode}
-        ref={cameraRef}
-        enableTorch={flashMode === "on"}
+    <Screen scroll={false} safeTop={false} offlineBanner="none" style={styles.root} testID="camera-screen">
+      <StatusBar style="light" />
+      {permission?.granted ? (
+        <CameraView
+          key={attempt}
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          facing={facing}
+          enableTorch={torch}
+          onCameraReady={() => setReady(true)}
+          onMountError={(event) => {
+            logger.warn("Camera did not start", event.message);
+            setMountFailed(true);
+          }}
+        />
+      ) : null}
+
+      <View
+        style={[styles.stage, { top: insets.top + 60, bottom: dockTop + 16 }]}
+        pointerEvents="none"
+        aria-busy={starting}
       >
-        <LinearGradient
-          colors={[theme.colors.overlayStrong, "transparent"]}
-          style={styles.topGradient}
-          pointerEvents="none"
-        />
-        <LinearGradient
-          colors={["transparent", theme.colors.overlayStrong]}
-          style={styles.bottomGradient}
-          pointerEvents="none"
-        />
+        <View style={[styles.guide, { width: guide, height: guide }]} importantForAccessibility="no-hide-descendants">
+          <View style={[styles.bracket, styles.tl]} />
+          <View style={[styles.bracket, styles.tr]} />
+          <View style={[styles.bracket, styles.bl]} />
+          <View style={[styles.bracket, styles.br]} />
+          {!starting ? (
+            <View style={styles.plate}>
+              <View style={styles.plateInner} />
+            </View>
+          ) : null}
+        </View>
+        <AppText
+          variant="tileTitle"
+          colorValue={theme.colors.onDock}
+          center
+          style={styles.hint}
+          accessibilityLiveRegion="polite"
+        >
+          {starting ? t("camera.starting") : t("camera.hint")}
+        </AppText>
+      </View>
 
-        <View style={[styles.topControls, { paddingTop: insets.top + theme.spacing.md }]}>
+      <View style={[styles.top, { top: insets.top + 8 }]}>
+        <BackButton onPress={goBack} onDark />
+        <View style={styles.topRight}>
           <IconButton
-            icon="close"
+            symbol="torch"
             variant="overlay"
-            accessibilityLabel={t("common.close")}
-            onPress={() => navigation.goBack()}
+            color={torch ? theme.colors.dock : theme.colors.onDock}
+            accessibilityLabel={t("camera.torch")}
+            checked={torch}
+            disabled={starting}
+            onPress={() => setTorch((on) => !on)}
+            style={torch ? styles.torchOn : undefined}
+            testID="camera-torch"
           />
           <IconButton
-            icon={flashMode === "on" ? "flash" : "flash-off"}
+            symbol="flip"
             variant="overlay"
-            color={flashMode === "on" ? theme.colors.accent : undefined}
-            accessibilityLabel={flashMode === "on" ? t("camera.flashOff") : t("camera.flashOn")}
-            onPress={toggleFlash}
+            color={theme.colors.onDock}
+            accessibilityLabel={t("camera.flip")}
+            disabled={starting}
+            onPress={() => {
+              setTorch(false);
+              setFacing((current) => (current === "back" ? "front" : "back"));
+            }}
+            testID="camera-flip"
           />
         </View>
+      </View>
 
-        <View style={styles.centerContent}>
-          <View style={styles.scanFrame}>
-            <View style={[styles.corner, styles.cornerTopLeft]} />
-            <View style={[styles.corner, styles.cornerTopRight]} />
-            <View style={[styles.corner, styles.cornerBottomLeft]} />
-            <View style={[styles.corner, styles.cornerBottomRight]} />
-            <Animated.View style={[styles.scanLine, { transform: [{ translateY: scanLineTranslate }] }]} />
-          </View>
+      {!online || problem ? (
+        <View style={[styles.over, { bottom: dockTop + 12 }]}>
+          {!online ? (
+            <Notice
+              tone="warning"
+              symbol="offline"
+              title={t("common.offline")}
+              message={t("common.offlineAction")}
+              testID="camera-offline"
+            />
+          ) : null}
+          {problem ? (
+            <Notice
+              tone="danger"
+              message={problem === "capture" ? t("camera.captureFailed") : t("camera.galleryFailed")}
+              testID="camera-problem"
+            />
+          ) : null}
         </View>
+      ) : null}
 
-        <View style={[styles.bottomControls, { paddingBottom: insets.bottom + theme.spacing.xxl }]}>
-          <AppText variant="label" color="inkInverse" center>
-            {t("camera.alignFood")}
-          </AppText>
-          <View style={styles.controlsRow}>
-            <IconButton
-              icon="images-outline"
-              variant="overlay"
-              size={26}
-              accessibilityLabel={t("camera.openGallery")}
-              onPress={pickImageFromGallery}
-              style={styles.sideControl}
-            />
-            <Pressable
-              onPress={takePicture}
-              accessibilityRole="button"
-              accessibilityLabel={t("camera.takePhoto")}
-              style={({ pressed }) => [styles.captureOuter, pressed && styles.capturePressed]}
-            >
-              <View style={styles.captureInner} />
-            </Pressable>
-            <IconButton
-              icon="camera-reverse-outline"
-              variant="overlay"
-              size={28}
-              accessibilityLabel={t("camera.flipCamera")}
-              onPress={toggleCameraFacing}
-              style={styles.sideControl}
-            />
-          </View>
-        </View>
-      </CameraView>
+      <Dock
+        accessibilityLabel={t("camera.toolbar")}
+        shutterLabel={t("camera.takePhoto")}
+        shutterDisabled={shutterOff}
+        onShutter={() => void takePhoto()}
+        left={{
+          label: t("camera.gallery"),
+          symbol: "gallery",
+          onPress: () => void pickFromGallery(),
+          disabled: !online,
+          testID: "camera-gallery",
+        }}
+        right={{
+          label: t("camera.barcode"),
+          symbol: "barcode",
+          onPress: () => navigation.navigate("Barcode"),
+          testID: "camera-barcode",
+        }}
+        testID="camera-dock"
+      />
     </Screen>
   );
 }

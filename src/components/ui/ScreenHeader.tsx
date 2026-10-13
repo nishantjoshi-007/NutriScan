@@ -52,28 +52,47 @@ const useStyles = makeStyles((t) => ({
     paddingRight: t.spacing.lg,
     backgroundColor: t.colors.surfaceAlt,
   },
+  // Over a camera feed (camera.html `.cam-pill`, barcode.html `.back.on-dark`): translucent, light ink.
+  backOnDark: { backgroundColor: t.colors.overlay },
   right: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginLeft: "auto" },
   title: { marginTop: 6, marginHorizontal: 2 },
   subtitle: { marginTop: 6, marginHorizontal: 2 },
 }));
 
-/** "Back" pill (`.back`): sage pill with the back arrow and the word, never an icon alone. */
-export function BackButton({ onPress, label }: { onPress: () => void; label?: string }) {
+/**
+ * "Back" pill (`.back`): sage pill with the back arrow and the word, never an icon alone.
+ * `onDark` is the camera / scanner variant: translucent over the feed, light ink.
+ */
+export function BackButton({
+  onPress,
+  label,
+  onDark = false,
+}: {
+  onPress: () => void;
+  label?: string;
+  onDark?: boolean;
+}) {
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const press = usePressFeedback();
   const text = label ?? t("common.back");
+  const ink = onDark ? theme.colors.onDock : theme.colors.ink;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={text}
-      style={({ pressed }) => [styles.back, press(pressed)]}
+      style={({ pressed }) => [styles.back, onDark && styles.backOnDark, press(pressed)]}
     >
-      <Icon name="back" size={24} color={theme.colors.ink} />
+      <Icon name="back" size={24} color={ink} />
       {/* The pill is one accessible node named by `accessibilityLabel`; the visible word is not read twice. */}
-      <AppText variant="bodyStrong" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <AppText
+        variant="bodyStrong"
+        colorValue={ink}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         {text}
       </AppText>
     </Pressable>

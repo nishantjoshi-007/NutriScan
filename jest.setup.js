@@ -15,3 +15,10 @@ jest.mock("expo-network", () => ({
   getNetworkStateAsync: jest.fn(() => Promise.resolve({ type: "WIFI", isConnected: true, isInternetReachable: true })),
   addNetworkStateListener: jest.fn(() => ({ remove: () => {} })),
 }));
+
+// Reanimated 4 + Worklets in Jest (react-native-reanimated docs "Testing with Jest" and react-native-worklets
+// docs "Testing with Jest": https://docs.swmansion.com/react-native-reanimated/docs/guides/testing,
+// https://docs.swmansion.com/react-native-worklets/docs/guides/testing). Worklets uses its Jest mock;
+// Reanimated runs its JS implementation, driven by Jest's fake timers.
+jest.mock("react-native-worklets", () => require("react-native-worklets/lib/module/mock"));
+require("react-native-reanimated").setUpTests();

@@ -28,10 +28,20 @@ export interface ThemeModeValue {
   mode: ThemeMode;
   resolved: ResolvedScheme;
   setMode: (mode: ThemeMode) => void;
+  /**
+   * True once the stored mode has been read (or the read failed, or the scheme is forced), so the
+   * first frame after the splash is already in the right scheme. The splash gate waits for it.
+   */
+  hydrated: boolean;
 }
 
 const ThemeContext = createContext<AppTheme>(lightTheme);
-const ThemeModeContext = createContext<ThemeModeValue>({ mode: "system", resolved: "light", setMode: () => {} });
+const ThemeModeContext = createContext<ThemeModeValue>({
+  mode: "system",
+  resolved: "light",
+  setMode: () => {},
+  hydrated: true,
+});
 const ReduceMotionContext = createContext(false);
 
 /**
@@ -65,6 +75,7 @@ interface Props {
 export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Props) {
   const fixed = forcedScheme ?? fixedTheme?.scheme;
   const [mode, setModeState] = useState<ThemeMode>("system");
+  const [loaded, setLoaded] = useState(false);
   const chosen = useRef(false);
   const system = useColorScheme();
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -82,6 +93,8 @@ export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Pro
         setModeState(stored);
       } catch (error) {
         logger.warn("Could not read the theme setting:", error);
+      } finally {
+        if (!cancelled) setLoaded(true);
       }
     })();
     return () => {
@@ -107,6 +120,7 @@ export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Pro
   }, []);
 
   const resolved: ResolvedScheme = fixed ?? resolveScheme(mode, system);
+  const hydrated = fixed !== undefined || loaded;
   const theme = fixedTheme ?? themeFor(resolved);
 
   // Root view background behind the navigator (visible during transitions and keyboard resize).
@@ -130,8 +144,9 @@ export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Pro
           logger.warn("Could not save the theme setting:", error);
         });
       },
+      hydrated,
     }),
-    [mode, resolved, fixed]
+    [mode, resolved, fixed, hydrated]
   );
 
   return (
