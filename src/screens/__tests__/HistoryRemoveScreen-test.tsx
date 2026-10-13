@@ -5,15 +5,10 @@ import HistoryRemoveScreen from "../HistoryRemoveScreen";
 import type { SearchHistoryItem } from "../../types/searchHistory";
 
 const mockGetHistory = jest.fn();
-const mockGetActivePerson = jest.fn();
 
 jest.mock("../../services/searchHistoryService", () => ({
   __esModule: true,
   default: { getSearchHistory: (...a: unknown[]) => mockGetHistory(...a) },
-}));
-jest.mock("../../services/peopleService", () => ({
-  __esModule: true,
-  default: { getActivePerson: (...a: unknown[]) => mockGetActivePerson(...a) },
 }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -49,7 +44,6 @@ const route = { key: "rm", name: "HistoryRemove", params: { id: "2" } } as any;
 beforeEach(async () => {
   jest.useFakeTimers({ now: new Date(2026, 9, 13, 12, 41) });
   mockGetHistory.mockReset().mockResolvedValue([dal]);
-  mockGetActivePerson.mockReset().mockResolvedValue({ id: "p1", name: "Mummy", createdAt: "" });
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
@@ -67,7 +61,7 @@ describe("<HistoryRemoveScreen />", () => {
     // The source line is drawn but spoken through the row label.
     expect(screen.getByText("Photo", { includeHiddenElements: true })).toBeTruthy();
     expect(
-      await screen.findByText("It comes off Mummy’s history on this phone. You can undo it straight after.")
+      await screen.findByText("It comes off the history on this phone. You can undo it straight after.")
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
@@ -86,14 +80,6 @@ describe("<HistoryRemoveScreen />", () => {
     const screen = await render(<HistoryRemoveScreen navigation={navigation} route={route} />);
     await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
     expect(navigation.popTo).toHaveBeenCalledWith("History", { removeId: "2" }, { merge: true });
-  });
-
-  test("without an active person the sentence leaves the name out", async () => {
-    mockGetActivePerson.mockResolvedValue(null);
-    const screen = await render(<HistoryRemoveScreen navigation={makeNavigation()} route={route} />);
-    expect(
-      await screen.findByText("It comes off the history on this phone. You can undo it straight after.")
-    ).toBeTruthy();
   });
 
   test("an item that is already gone: a notice and Keep only", async () => {

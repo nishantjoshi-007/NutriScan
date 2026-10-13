@@ -6,7 +6,6 @@ import type { DishCandidate } from "../types/analysis";
 import recognitionService, { type Recognition } from "../services/recognitionService";
 import { aiErrorMessageKey, isAiError } from "../services/ai/errors";
 import { useIsOnline } from "../network/NetworkProvider";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { localNames, sourceTagOf } from "../utils/dishAnalysis";
 import { logger } from "../utils/logger";
 import { makeStyles } from "../theme/ThemeProvider";
@@ -51,7 +50,6 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   const { t } = useTranslation();
   const styles = useStyles();
   const online = useIsOnline();
-  const { person } = useActivePerson();
   const { photoUri, barcode } = route.params ?? {};
   const query = route.params?.query?.trim() ?? "";
   const language = useAppLanguage();
@@ -107,12 +105,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   const typeInstead = () => navigation.navigate("TextSearch");
   const source = photoUri ? "camera" : "text";
 
-  const header = (
-    <ScreenHeader
-      onBack={goBack}
-      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
-    />
-  );
+  const header = <ScreenHeader onBack={goBack} />;
 
   const ask = (sub?: React.ReactNode) => (
     <View style={styles.ask}>

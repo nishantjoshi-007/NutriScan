@@ -6,7 +6,6 @@ import type { SearchHistoryItem } from "../types/searchHistory";
 import type { SearchCandidate } from "../services/foodTableService";
 import searchHistoryService from "../services/searchHistoryService";
 import { useIsOnline } from "../network/NetworkProvider";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { useFoodSearch } from "../hooks/useFoodSearch";
 import { useFocusLoad } from "../hooks/useLoad";
 import { localNames, sourceTagOf } from "../utils/dishAnalysis";
@@ -68,7 +67,6 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
   const styles = useStyles();
   const online = useIsOnline();
   const language = useAppLanguage();
-  const { person } = useActivePerson();
   const [text, setText] = useState("");
   const query = text.trim();
   // Recent dishes are a shortcut; without them (a failed read) the screen still works.
@@ -88,12 +86,7 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
   const choose = (hit: SearchCandidate) =>
     navigation.navigate("Portion", { foodId: hit.id, dishName: hit.nameEn, source: "text" });
 
-  const header = (
-    <ScreenHeader
-      onBack={() => navigation.goBack()}
-      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
-    />
-  );
+  const header = <ScreenHeader onBack={() => navigation.goBack()} />;
 
   const top = (
     <View>

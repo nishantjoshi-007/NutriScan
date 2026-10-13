@@ -3,9 +3,10 @@
 Expo / React Native app for people with chronic kidney disease (CKD). Photograph, type or
 scan (barcode) a food; Gemini recognises it and writes a short explanation, the numbers come
 from a bundled food table (or the package label, or a flagged model estimate), and the verdict
-is arithmetic in app code, checked against the person's usual day. Keeps health reminders.
-English and Gujarati. Private app for family: no backend, no auth, everything on the device
-(AsyncStorage and two SQLite databases).
+is arithmetic in app code, checked against the usual day. Keeps health reminders.
+English and Gujarati. Private family app for **exactly one person** (D-059: no people list, no
+person switcher): no backend, no auth, everything on the device (AsyncStorage and two SQLite
+databases).
 
 **It is a health app.** Wrong output can hurt someone. See "Medical safety rules".
 
@@ -53,7 +54,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   configure native behaviour in `app.json` and config plugins.
 - **Navigation is `@react-navigation/native-stack`, not Expo Router.** Screens are registered in
   `App.tsx` (every route `headerShown: false`; screens draw their own `ScreenHeader`); params are
-  typed in `src/types/navigation.ts`. PersonSwitcher and AddReminder are `formSheet` routes
+  typed in `src/types/navigation.ts`. AddReminder and HistoryRemove are `formSheet` routes
   (`src/navigation/sheets.ts`). Do not migrate to Expo Router unless the plan says so.
 - UI: an in-house kit in `src/components/ui/` on a semantic theme (`src/theme/`): `useAppTheme()`
   gives colours/spacing/radii/typography/shadows; `makeStyles(theme => styles)` replaces
@@ -75,8 +76,11 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   map them with `aiErrorMessageKey()`. No SDK, no axios.
 - Data: `expo-sqlite`. The bundled, read-only food table `assets/db/foods-<ver>.db` (FTS5 search,
   built by `npm run data:build` from `data/`, read by `foodTableService`) and the family's own
-  `user.db` (people, limits, usual day, household recipes, active person; `src/services/userDb.ts`,
-  numbered migrations, never overwritten). Barcodes go to Open Food Facts (`barcodeService`).
+  `user.db` (limits, usual day, household recipes; `src/services/userDb.ts`, numbered migrations,
+  never overwritten). Its `people` / `person_limits` / `usual_day_items` tables stay per person, but
+  the app uses one row: `peopleService.ensurePerson()` returns the active person, else makes the
+  earliest existing one active, else creates one; every other `peopleService` method takes no
+  person id (D-059). Rows of other people from earlier builds are left untouched. Barcodes go to Open Food Facts (`barcodeService`).
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
 - Native modules in use: expo-camera (viewfinder and barcodes), expo-image-picker, expo-image,
@@ -99,10 +103,10 @@ App.tsx                     # providers (SafeArea, Theme, Network, SplashGate, N
 index.ts                    # registerRootComponent
 src/
   screens/                  # one file per route: Home, Camera, Barcode, Confirm, Portion, Results,
-                            #   TextSearch, RecipeSearch, RecipeDetails, UsualDay, PersonSwitcher,
-                            #   Settings, Reminders, AddReminder; KitGallery (dev only)
-  components/               # CheckRows (list card, rows, tags, tiles, thumbs) and PersonRow, shared
-                            #   by several screens; MedicalDisclaimer (Settings)
+                            #   TextSearch, RecipeSearch, RecipeDetails, UsualDay, Settings,
+                            #   History, HistoryRemove, Reminders, AddReminder; KitGallery (dev only)
+  components/               # HistoryParts (History and HistoryRemove rows); MedicalDisclaimer
+                            #   (Settings)
     ui/                     #   the component kit (see Conventions); icons/paths.ts is generated
   services/                 # singletons, default-exported instances
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
@@ -111,7 +115,7 @@ src/
     explanationService.ts   #   v2: short explanation of the computed numbers
     geminiService.ts        #   legacy prompts (recipes, eval baseline)
     foodTableService.ts     #   bundled food table: search, getById, scale
-    peopleService.ts        #   people, limits, usual day (user.db)
+    peopleService.ts        #   the one person's limits and usual day (user.db), ensurePerson()
     userDb.ts               #   user.db migrations
     barcodeService.ts       #   Open Food Facts lookup
     photoPipeline.ts        #   resize + JPEG before upload
@@ -119,7 +123,7 @@ src/
     searchHistoryService.ts #   AsyncStorage, last 50 checks
     reminderService.ts      #   AsyncStorage + expo-notifications scheduling
     storage.ts              #   versioned AsyncStorage envelope + migrations (D-029)
-  hooks/                    # useActivePerson
+  hooks/                    # useLoad / useFocusLoad (reads with loading / error), useFoodSearch
   navigation/               # sheets.ts (formSheet options)
   network/                  # NetworkProvider + useIsOnline (expo-network, D-036)
   splash/                   # SplashGate (native splash hand-off) + motion
@@ -140,11 +144,12 @@ eval/                       # offline AI evaluation harness
 candidates plus the model's own reading, or the barcode product) → Portion (grams) → Results.
 Results computes everything locally: per-serving bands and the usual-day fit come from
 `utils/verdict.ts` on food-table, label or (flagged) model numbers; Gemini only writes the optional
-explanation. Results saves the check to search history and can add the food to the person's usual
-day. RecipeSearch → RecipeDetails → Results (per-serving estimate). Home shows the active person's
-usual day as gauges and the recent checks; older history items open through their stored
-`nutritionData`. No prompt carries the person's intake or limits. There is no food log (D-042):
-"does this fit today" is the item on top of the person's usual day.
+explanation. Results saves the check to search history and can add the food to the usual day.
+RecipeSearch → RecipeDetails → Results (per-serving estimate). Home shows the usual day as gauges
+(or "Set up your usual day" while it is empty) and the recent checks; older history items open
+through their stored `nutritionData`. No prompt carries the person's intake or limits. There is no
+food log (D-042): "does this fit today" is the item on top of the usual day. Daily limits are
+edited in place in Settings; the usual day in UsualDay.
 
 **AsyncStorage keys**: `@NutriScan:SearchHistory` and `@nutriscan_reminders` are versioned envelopes
 `{ schemaVersion, items }` via `src/services/storage.ts`; a shape change is a new migration in the
@@ -153,8 +158,8 @@ store definition, never an ad-hoc branch. `@NutriScan:GeneratedImageCache` (imag
 devices from before the removal; nothing reads or deletes it (no destructive data action). **Reads
 throw on storage failure** (D-037): never catch and return `[]` in a service, because every write
 starts from a read and an empty fallback would wipe the store on the next write; a corrupt payload
-is parked under `<key>:corrupt:<timestamp>` and the store starts empty. People, limits and the
-usual day live in `user.db`, not AsyncStorage.
+is parked under `<key>:corrupt:<timestamp>` and the store starts empty. Limits and the usual day
+live in `user.db`, not AsyncStorage.
 
 ## Environment
 
@@ -193,15 +198,15 @@ screens and Phase 4 adds the validation layer.
 - Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
   a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,
-  `DAILY_LIMIT_UNITS`, per-serving `SERVING_BANDS`); each person's own limits are in `user.db`
-  (`peopleService`). Never hardcode 2000 / 800 / 1500 in a screen or prompt again.
+  `DAILY_LIMIT_UNITS`, per-serving `SERVING_BANDS`); the person's own limits are in `user.db`
+  (`peopleService.getLimits()` / `setLimits()`). Never hardcode 2000 / 800 / 1500 in a screen or prompt again.
 
 ## Conventions
 
 - Every user-facing string goes through `t("namespace.key")`; add the key to **both**
   `en.json` and `gu.json` in the same change. Namespaces: `common`, `home`, `camera`, `barcode`,
   `confirm`, `portion`, `textSearch`, `results`, `verdict`, `recipeSearch`, `recipeDetails`,
-  `usualDay`, `people`, `settings`, `reminders`, `safety` (the disclaimer), `kit`, `kitGallery`,
+  `usualDay`, `settings`, `history`, `reminders`, `safety` (the disclaimer), `kit`, `kitGallery`,
   `ai`. Dynamic keys use a literal prefix (``t(`results.source.${kind}`)``) so
   `npm run locales:check` can see them; it reports keys nothing references.
 - Services never call `Alert.alert`; they throw, screens decide what to show.
@@ -214,15 +219,14 @@ screens and Phase 4 adds the validation layer.
 - Offline (D-036): `Screen` shows the offline banner by itself (`offlineBanner="inset"` on hero
   screens with `safeTop={false}`, `"none"` on the camera). AI actions check `useIsOnline()`:
   disabled control + `Notice tone="warning"` with `common.offlineAction`; image generation uses
-  the disk cache only. History, the usual day, people and reminders work offline. Results and RecipeDetails
+  the disk cache only. History, the usual day, limits and reminders work offline. Results and RecipeDetails
   retry once when the connection returns.
 - Screens compose the kit (`Screen`, `ScreenHeader` / `BackButton`, `AppText`, `Button`,
   `IconButton`, `Icon`, `Card`, `Chip`, `Input`, `Segmented`, `Toggle`, `ThemeToggle` /
-  `ThemeModePicker`, `LanguageToggle`, `PersonChip` / `Avatar`, `Notice`, `OfflineBanner`,
-  `LoadingState` / `Skeleton` / `Spinner`, `EmptyState`, `ErrorState`, `FooterBar`, `Dock`,
-  `Gauge` / `GaugeLegend`, `NutrientCard`, `VerdictBlock`, `SourceLine`, `BrandMark`) plus the two
-  shared files outside it, `src/components/CheckRows.tsx` (`ListCard`, `ListRow`, `Radio`,
-  `BandTag`, `SourceTag`, `Tile`, `Thumb`) and `src/components/PersonRow.tsx`; they never define
+  `ThemeModePicker`, `LanguageToggle`, `Notice`, `OfflineBanner`, `LoadingState` / `Skeleton` /
+  `Spinner`, `EmptyState`, `ErrorState`, `FooterBar`, `Dock`, `Gauge` / `GaugeLegend`,
+  `NutrientCard`, `VerdictBlock`, `SourceLine`, `BrandMark`, `ListRow`, `BandTag` / `SourceTag`,
+  `Tile`, `Thumb`); there is no person chip, avatar or person row (D-059). They never define
   their own header, footer, card, chip, spinner, empty state or nutrient card. Missing variant →
   extend the kit, used from at least two places. Icons are kit `symbol` names only (no icon font).
 - No hex / rgba literals in `src/screens` or `src/components` (ESLint `no-restricted-syntax`):

@@ -6,24 +6,18 @@ import type { SearchHistoryItem } from "../../types/searchHistory";
 
 let mockOnline = true;
 const mockPeople = {
-  getActivePerson: jest.fn(),
-  listPeople: jest.fn(),
   usualDayTotals: jest.fn(),
   getLimits: jest.fn(),
   listUsualDay: jest.fn(),
-  createPerson: jest.fn(),
 };
 const mockHistory = jest.fn();
 
 jest.mock("../../services/peopleService", () => ({
   __esModule: true,
   default: {
-    getActivePerson: (...a: unknown[]) => mockPeople.getActivePerson(...a),
-    listPeople: (...a: unknown[]) => mockPeople.listPeople(...a),
     usualDayTotals: (...a: unknown[]) => mockPeople.usualDayTotals(...a),
     getLimits: (...a: unknown[]) => mockPeople.getLimits(...a),
     listUsualDay: (...a: unknown[]) => mockPeople.listUsualDay(...a),
-    createPerson: (...a: unknown[]) => mockPeople.createPerson(...a),
   },
 }));
 jest.mock("../../services/searchHistoryService", () => ({
@@ -49,7 +43,6 @@ jest.mock("@react-navigation/native", () => ({
   },
 }));
 
-const mummy = { id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00Z" };
 const limits = { calories: 2000, potassium: 2000, phosphorus: 800, sodium: 2000, protein: 40 };
 const totals = { calories: 1500, potassium_mg: 1420, phosphorus_mg: 610, sodium_mg: 1560, protein_g: 34 };
 const unknownTotals = { calories: null, potassium_mg: null, phosphorus_mg: null, sodium_mg: null, protein_g: null };
@@ -83,12 +76,9 @@ const route = { key: "h", name: "Home", params: undefined } as any;
 
 beforeEach(async () => {
   mockOnline = true;
-  mockPeople.getActivePerson.mockReset().mockResolvedValue(mummy);
-  mockPeople.listPeople.mockReset().mockResolvedValue([]);
   mockPeople.usualDayTotals.mockReset().mockResolvedValue(totals);
   mockPeople.getLimits.mockReset().mockResolvedValue(limits);
   mockPeople.listUsualDay.mockReset().mockResolvedValue([{ id: "i1" }]);
-  mockPeople.createPerson.mockReset().mockResolvedValue(mummy);
   mockHistory.mockReset().mockResolvedValue([newItem, legacyItem]);
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
@@ -99,11 +89,14 @@ afterEach(() => {
 });
 
 describe("<HomeScreen /> usual day", () => {
-  test("shows the active person's usual day as four gauges with what is left", async () => {
+  test("shows the usual day as four gauges with what is left", async () => {
     const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
 
-    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "Your usual day" })).toBeTruthy();
+    // The service reads the one person's day: no person id is passed (D-059).
+    expect(mockPeople.usualDayTotals).toHaveBeenCalledWith();
+    expect(mockPeople.getLimits).toHaveBeenCalledWith();
     expect(screen.getByLabelText("Potassium 1,420 of 2,000 mg")).toBeTruthy();
     expect(screen.getByLabelText("Phosphorus 610 of 800 mg")).toBeTruthy();
     expect(screen.getByLabelText("Sodium 1,560 of 2,000 mg")).toBeTruthy();
@@ -112,10 +105,11 @@ describe("<HomeScreen /> usual day", () => {
     // Theme is changed in Settings only; Home keeps the language toggle.
     expect(screen.queryByTestId("theme-toggle")).toBeNull();
 
-    await fireEvent.press(screen.getByLabelText("Change person. Now: Mummy"));
-    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+    // One person: no person control and no first-run form.
+    expect(screen.queryByText(/person/i)).toBeNull();
+    expect(screen.queryByLabelText("Name")).toBeNull();
     await fireEvent.press(screen.getByText("Edit"));
-    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay");
   });
 
   test("an empty usual day is 'Not set', never zero, with a set-up action", async () => {
@@ -124,62 +118,26 @@ describe("<HomeScreen /> usual day", () => {
     const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
 
-    expect(await screen.findByText(/Not set yet\. Add what Mummy eats/)).toBeTruthy();
+    expect(await screen.findByText(/Not set yet\. Add what you eat on a normal day/)).toBeTruthy();
     expect(screen.getAllByText("Not set")).toHaveLength(4);
     expect(screen.getByLabelText("Potassium: Not set")).toBeTruthy();
     expect(screen.queryByText(/left$/)).toBeNull();
+    expect(screen.queryByText("Edit")).toBeNull();
     await fireEvent.press(screen.getByText("Set up usual day"));
-    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
-  });
-
-  test("first run: no person yet, create one inline", async () => {
-    mockPeople.getActivePerson.mockResolvedValueOnce(null);
-    const navigation = makeNavigation();
-    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-    expect(await screen.findByText("Who is NutriScan for?")).toBeTruthy();
-    expect(screen.getByTestId("home-first-run")).toBeTruthy();
-    expect(mockPeople.listPeople).toHaveBeenCalled();
-    expect(navigation.navigate).not.toHaveBeenCalled();
-
-    await fireEvent.press(screen.getByTestId("home-add-person"));
-    expect(screen.getByText("Enter a name.")).toBeTruthy();
-    expect(mockPeople.createPerson).not.toHaveBeenCalled();
-
-    await fireEvent.changeText(screen.getByLabelText("Name"), " Mummy ");
-    await fireEvent.press(screen.getByTestId("home-add-person"));
-    expect(mockPeople.createPerson).toHaveBeenCalledWith("Mummy");
-    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
-  });
-
-  test("people exist but none is active: opens the switcher once, never the first-run form", async () => {
-    mockPeople.getActivePerson.mockResolvedValue(null);
-    mockPeople.listPeople.mockResolvedValue([mummy]);
-    const navigation = makeNavigation();
-    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-
-    expect(await screen.findByTestId("home-choose-person")).toBeTruthy();
-    expect(screen.queryByTestId("home-first-run")).toBeNull();
-    expect(screen.queryByLabelText("Name")).toBeNull();
-    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
-    expect(navigation.navigate).toHaveBeenCalledTimes(1);
-    expect(mockPeople.createPerson).not.toHaveBeenCalled();
-
-    // Closed without a choice: the card offers the switcher again.
-    await fireEvent.press(screen.getByText("Choose a person"));
-    expect(navigation.navigate).toHaveBeenCalledTimes(2);
-    expect(navigation.navigate).toHaveBeenLastCalledWith("PersonSwitcher");
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay");
   });
 
   test("a failed read is an error with Try again, not an empty day", async () => {
-    mockPeople.getActivePerson.mockRejectedValueOnce(new Error("db"));
+    mockPeople.usualDayTotals.mockRejectedValueOnce(new Error("db"));
     const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
     expect(await screen.findByText("Couldn’t load the usual day.")).toBeTruthy();
+    expect(screen.queryByText("Not set")).toBeNull();
     await fireEvent.press(screen.getAllByText("Try again")[0]);
-    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+    expect(await screen.findByText("Your usual day")).toBeTruthy();
   });
 
   test("loading shows skeletons for the gauges and the list", async () => {
-    mockPeople.getActivePerson.mockReturnValue(new Promise(() => {}));
+    mockPeople.usualDayTotals.mockReturnValue(new Promise(() => {}));
     mockHistory.mockReturnValue(new Promise(() => {}));
     const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
     expect(screen.getByLabelText("Loading the usual day")).toBeTruthy();
@@ -364,7 +322,7 @@ describe("<HomeScreen /> History tile", () => {
   test("still loading: no tile", async () => {
     mockHistory.mockReturnValue(new Promise(() => {}));
     const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
-    await screen.findByText("Mummy’s usual day");
+    await screen.findByText("Your usual day");
     expect(screen.queryByTestId("tile-history")).toBeNull();
   });
 
@@ -380,7 +338,7 @@ describe("<HomeScreen /> Gujarati", () => {
   test("Gujarati labels and the table's Gujarati dish name", async () => {
     await i18n.changeLanguage("gu");
     const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
-    expect(await screen.findByText("Mummyનો સામાન્ય દિવસ")).toBeTruthy();
+    expect(await screen.findByText("તમારો સામાન્ય દિવસ")).toBeTruthy();
     expect(screen.getByText("તાજેતરની તપાસ")).toBeTruthy();
     expect(screen.getByText("રોટલી")).toBeTruthy();
     expect(screen.getByText("ફોટો લો")).toBeTruthy();
@@ -388,8 +346,7 @@ describe("<HomeScreen /> Gujarati", () => {
 });
 
 test("no hardcoded person name or greeting", async () => {
-  mockPeople.getActivePerson.mockResolvedValue({ ...mummy, name: "Ba" });
   const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
-  await waitFor(() => expect(screen.getByText("Ba’s usual day")).toBeTruthy());
-  expect(screen.queryByText(/Mummy|Nishant/)).toBeNull();
+  await waitFor(() => expect(screen.getByText("Your usual day")).toBeTruthy());
+  expect(screen.queryByText(/Mummy|Nishant|’s usual day/)).toBeNull();
 });

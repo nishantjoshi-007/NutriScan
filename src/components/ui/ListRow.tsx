@@ -75,7 +75,7 @@ function Highlighted({ text, query }: { text: string; query?: string }) {
 
 /**
  * One 72 px row of a list card (`.row-btn`): dish over a muted line, something on the right. Put rows
- * in a `<Card padding="none">`; `PersonRow` is the people-list form.
+ * in a `<Card padding="none">`.
  */
 export default function ListRow({
   title,

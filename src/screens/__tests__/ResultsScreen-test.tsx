@@ -10,7 +10,6 @@ import type { NutritionData } from "../../types/nutrition";
 let mockOnline = true;
 const mockGetById = jest.fn();
 const mockPeople = {
-  getActivePerson: jest.fn(),
   usualDayTotals: jest.fn(),
   getLimits: jest.fn(),
   listUsualDay: jest.fn(),
@@ -26,7 +25,6 @@ jest.mock("../../services/foodTableService", () => ({
 jest.mock("../../services/peopleService", () => ({
   __esModule: true,
   default: {
-    getActivePerson: (...a: unknown[]) => mockPeople.getActivePerson(...a),
     usualDayTotals: (...a: unknown[]) => mockPeople.usualDayTotals(...a),
     getLimits: (...a: unknown[]) => mockPeople.getLimits(...a),
     listUsualDay: (...a: unknown[]) => mockPeople.listUsualDay(...a),
@@ -51,8 +49,8 @@ jest.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
 }));
 /**
- * `refocus()` re-runs every focus effect (the active person and the usual day), as when the screen
- * comes back from the person switcher or the usual-day editor.
+ * `refocus()` re-runs every focus effect (the usual day), as when the screen comes back from the
+ * usual-day editor.
  */
 const mockFocus = {
   listeners: new Set<() => void>(),
@@ -123,7 +121,6 @@ const estimate: ModelEstimate = {
   portionGrams: 150,
 };
 
-const mummy = { id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00Z" };
 const limits = { calories: 2000, potassium: 2000, phosphorus: 800, sodium: 2000, protein: 40 };
 const usualTotals = { calories: 1500, potassium_mg: 1420, phosphorus_mg: 610, sodium_mg: 1560, protein_g: 34 };
 
@@ -143,7 +140,6 @@ const v2Params = { source: "camera", weight: 80, grams: 80, foodId: "fndds:chapa
 beforeEach(async () => {
   mockOnline = true;
   mockGetById.mockReset().mockResolvedValue(chapati);
-  mockPeople.getActivePerson.mockReset().mockResolvedValue(mummy);
   mockPeople.usualDayTotals.mockReset().mockResolvedValue(usualTotals);
   mockPeople.getLimits.mockReset().mockResolvedValue(limits);
   mockPeople.listUsualDay.mockReset().mockResolvedValue([{ id: "i1" }]);
@@ -184,7 +180,10 @@ describe("<ResultsScreen /> verified table dish", () => {
     // PRAL line and an unknown additive flag (the table has no ingredient list).
     expect(screen.getByTestId("results-pral")).toBeTruthy();
     expect(screen.getByTestId("results-additive-unknown")).toBeTruthy();
-    expect(screen.getByLabelText("Change person. Now: Mummy")).toBeTruthy();
+    // One person (D-059): no person chip, and the day is read without a person id.
+    expect(screen.queryByText(/person/i)).toBeNull();
+    expect(mockPeople.usualDayTotals).toHaveBeenCalledWith();
+    expect(mockPeople.getLimits).toHaveBeenCalledWith();
   });
 
   test("says the portion fits when every nutrient stays within the limit", async () => {
@@ -240,7 +239,7 @@ describe("<ResultsScreen /> verified table dish", () => {
     const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
     expect(await screen.findByText("Set up the usual day to see whether this fits today.")).toBeTruthy();
     await fireEvent.press(screen.getByText("Set up usual day"));
-    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay");
 
     // The day is set up on UsualDay; Results gains focus again.
     mockPeople.listUsualDay.mockResolvedValue([{ id: "i1" }]);
@@ -274,32 +273,36 @@ describe("<ResultsScreen /> verified table dish", () => {
     expect(input.dayFit.protein.status).toBe("over");
   });
 
-  test.each([
-    ["a different usual day", { ...usualTotals, potassium_mg: 1950, protein_g: 10 }],
-    ["the same usual day", usualTotals],
-  ])("switching person hides the old explanation and fetches a new one (%s)", async (_case, papaTotals) => {
-    const papa = { id: "p2", name: "Papa", createdAt: "2026-10-02T00:00:00Z" };
-    mockPeople.usualDayTotals.mockImplementation(async (id: string) => (id === "p2" ? papaTotals : usualTotals));
+  test("a changed usual day hides the old explanation and fetches a new one", async () => {
     mockExplain
       .mockReset()
-      .mockResolvedValueOnce({ text: "Explanation for Mummy." })
-      .mockResolvedValueOnce({ text: "Explanation for Papa." });
+      .mockResolvedValueOnce({ text: "Explanation for the old day." })
+      .mockResolvedValueOnce({ text: "Explanation for the new day." });
     const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
-    expect(await screen.findByText("Explanation for Mummy.")).toBeTruthy();
+    expect(await screen.findByText("Explanation for the old day.")).toBeTruthy();
 
-    mockPeople.getActivePerson.mockResolvedValue(papa);
+    mockPeople.usualDayTotals.mockResolvedValue({ ...usualTotals, potassium_mg: 1950, protein_g: 10 });
     await act(async () => mockFocus.refocus());
 
-    expect(await screen.findByText("Explanation for Papa.")).toBeTruthy();
-    expect(screen.queryByText("Explanation for Mummy.")).toBeNull();
+    expect(await screen.findByText("Explanation for the new day.")).toBeTruthy();
+    expect(screen.queryByText("Explanation for the old day.")).toBeNull();
     expect(mockExplain).toHaveBeenCalledTimes(2);
     const second = mockExplain.mock.calls[1][0];
-    expect(mockPeople.usualDayTotals).toHaveBeenLastCalledWith("p2");
-    if (papaTotals !== usualTotals) {
-      // 1,950 + 157 mg goes over; protein 10 + 6.4 g stays within.
-      expect(second.dayFit.potassium.status).toBe("over");
-      expect(second.dayFit.protein.status).toBe("within");
-    }
+    // 1,950 + 157 mg goes over; protein 10 + 6.4 g stays within.
+    expect(second.dayFit.potassium.status).toBe("over");
+    expect(second.dayFit.protein.status).toBe("within");
+  });
+
+  test("coming back to the same usual day keeps the explanation without asking again", async () => {
+    mockExplain.mockReset().mockResolvedValue({ text: "Explanation for the day." });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Explanation for the day.")).toBeTruthy();
+
+    await act(async () => mockFocus.refocus());
+
+    expect(await screen.findByText("Explanation for the day.")).toBeTruthy();
+    await waitFor(() => expect(mockPeople.usualDayTotals).toHaveBeenCalledTimes(2));
+    expect(mockExplain).toHaveBeenCalledTimes(1);
   });
 
   test("an explanation that fails shows nothing", async () => {
@@ -378,11 +381,11 @@ describe("<ResultsScreen /> verified table dish", () => {
     expect(await screen.findByText("Couldn’t save this check to history. Try again.")).toBeTruthy();
   });
 
-  test("Add to usual day adds the food for the active person", async () => {
+  test("Add to usual day adds the food to the usual day", async () => {
     const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
     await screen.findByText("Chapati");
     await fireEvent.press(await screen.findByTestId("results-add-usual"));
-    expect(mockPeople.addUsualDayItem).toHaveBeenCalledWith("p1", { foodId: "fndds:chapati", grams: 80 });
+    expect(mockPeople.addUsualDayItem).toHaveBeenCalledWith({ foodId: "fndds:chapati", grams: 80 });
     expect(await screen.findByText("Added to usual day")).toBeTruthy();
   });
 
@@ -450,17 +453,7 @@ describe("<ResultsScreen /> unknown values are never safe", () => {
     expect(screen.getByLabelText("Potassium: Not available")).toBeTruthy();
     expect(screen.queryByText("Fits on top of the usual day.")).toBeNull();
     await fireEvent.press(screen.getByText("Set up usual day"));
-    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
-  });
-
-  test("no active person: asks who the check is for", async () => {
-    mockPeople.getActivePerson.mockResolvedValue(null);
-    const navigation = makeNavigation();
-    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
-    expect(await screen.findByText("Choose who this check is for to see the room left today.")).toBeTruthy();
-    expect(screen.queryByTestId("results-add-usual")).toBeNull();
-    await fireEvent.press(screen.getByText("Choose a person"));
-    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay");
   });
 });
 

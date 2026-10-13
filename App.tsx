@@ -28,7 +28,6 @@ import RemindersScreen from "./src/screens/RemindersScreen";
 import AddReminderScreen from "./src/screens/AddReminderScreen";
 import { sheetScreenOptions } from "./src/navigation/sheets";
 import UsualDayScreen from "./src/screens/UsualDayScreen";
-import PersonSwitcherScreen from "./src/screens/PersonSwitcherScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import HistoryScreen from "./src/screens/HistoryScreen";
 import HistoryRemoveScreen from "./src/screens/HistoryRemoveScreen";
@@ -76,7 +75,6 @@ function RootNavigator() {
       <Stack.Screen name="Confirm" component={ConfirmScreen} />
       <Stack.Screen name="Portion" component={PortionScreen} />
       <Stack.Screen name="UsualDay" component={UsualDayScreen} />
-      <Stack.Screen name="PersonSwitcher" component={PersonSwitcherScreen} options={sheetScreenOptions(theme)} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen name="History" component={HistoryScreen} />
       <Stack.Screen name="HistoryRemove" component={HistoryRemoveScreen} options={sheetScreenOptions(theme)} />

@@ -29,10 +29,8 @@ export type RootStackParamList = {
   Portion: PortionParams;
   /** Barcode scanner. */
   Barcode: undefined;
-  /** Usual-day editor for the active person (or `personId`). */
-  UsualDay: { personId?: string } | undefined;
-  /** Person switcher, presented as a form sheet. */
-  PersonSwitcher: undefined;
+  /** Usual-day editor (one person, D-059). */
+  UsualDay: undefined;
   /** Add or edit a reminder, presented as a form sheet. */
   AddReminder: { reminderId?: string } | undefined;
   Settings: undefined;

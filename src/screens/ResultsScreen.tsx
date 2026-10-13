@@ -9,7 +9,6 @@ import peopleService from "../services/peopleService";
 import searchHistoryService from "../services/searchHistoryService";
 import explanationService from "../services/explanationService";
 import { useIsOnline } from "../network/NetworkProvider";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { useFocusLoad, useLoad } from "../hooks/useLoad";
 import {
   FULL_NUTRITION_ROWS,
@@ -42,7 +41,6 @@ import {
   AppText,
   Button,
   Card,
-  EmptyState,
   ErrorState,
   FOOTER_SPACE,
   FooterBar,
@@ -61,9 +59,7 @@ import {
   useAppLanguage,
 } from "../components/ui";
 
-type Day =
-  | { personId: string; kind: "error" }
-  | { personId: string; kind: "ready"; totals: DayAmounts; limits: DailyLimits; empty: boolean };
+type Day = { kind: "error" } | { kind: "ready"; totals: DayAmounts; limits: DailyLimits; empty: boolean };
 type Action = "idle" | "busy" | "done" | "failed";
 
 const GAUGES: { key: Exclude<DailyLimitKey, "calories">; unit: "mg" | "g"; labelKey: string }[] = [
@@ -127,7 +123,7 @@ function isV2(params: ResultsParams): boolean {
 
 /**
  * Result (results.html): dish, portion, where the numbers come from, the verdict worked out by
- * verdict.ts, the headline K / P / Na / protein, room left on top of the person's usual day, acid
+ * verdict.ts, the headline K / P / Na / protein, room left on top of the usual day, acid
  * load, phosphate additives, full nutrition and an optional AI explanation. Numbers come from the
  * food table (verified), a model reading or an INDB row (estimates), or a package label. Older
  * history and recipe items that carry `nutritionData` go through the same verdict functions.
@@ -145,8 +141,6 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const foodId = v2 && typeof params.foodId === "string" ? params.foodId : null;
   const grams = v2 ? (params.grams as number) : params.weight;
 
-  const { state: personState, person, reload: reloadPerson } = useActivePerson();
-
   // ---- Food-table row (none for a model, label or legacy reading) ----
   const { state: load, reload } = useLoad(() => foodTableService.getById(foodId as string), [foodId], {
     failure: "Result food did not load",
@@ -157,30 +151,27 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const [usualAdd, setUsualAdd] = useState<Action>("idle");
   const [fullOpen, setFullOpen] = useState(false);
 
-  // ---- The person's usual day and limits ----
-  // Re-read on focus too: coming back from the usual-day editor ("Set up usual day") or the person
-  // switcher must show the day as it is now. A failure is tagged with its person, so it never shows
-  // for someone else; the last answer stays on screen while a focus re-read runs.
-  const personId = person?.id ?? null;
+  // ---- The usual day and limits (one person, D-059) ----
+  // Re-read on focus too: coming back from the usual-day editor ("Set up usual day") must show the
+  // day as it is now. The last answer stays on screen while a focus re-read runs.
   const { state: dayLoad, reload: reloadDay } = useFocusLoad(
-    async (): Promise<Day | null> => {
-      if (!personId) return null;
+    async (): Promise<Day> => {
       try {
         const [totals, limits, items] = await Promise.all([
-          peopleService.usualDayTotals(personId),
-          peopleService.getLimits(personId),
-          peopleService.listUsualDay(personId),
+          peopleService.usualDayTotals(),
+          peopleService.getLimits(),
+          peopleService.listUsualDay(),
         ]);
-        return { personId, kind: "ready", totals, limits, empty: items.length === 0 };
+        return { kind: "ready", totals, limits, empty: items.length === 0 };
       } catch (error) {
         logger.warn("Usual day did not load", error instanceof Error ? error.message : "unknown");
-        return { personId, kind: "error" };
+        return { kind: "error" };
       }
     },
-    [personId],
+    [],
     { failure: "Usual day did not load" }
   );
-  const day = dayLoad.status === "ready" ? dayLoad.data : null;
+  const currentDay = dayLoad.status === "ready" ? dayLoad.data : null;
 
   const food = load.status === "ready" ? load.data : null;
   const missing = load.status === "ready" && !!foodId && food === null;
@@ -191,7 +182,6 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     : v2 && load.status === "ready" && !missing
       ? analysePortion(perHundredOf(food, modelEstimate), grams)
       : null;
-  const currentDay = day && personId && day.personId === personId ? day : null;
   const dayFit =
     analysis && currentDay?.kind === "ready"
       ? fitsUsualDay(
@@ -205,19 +195,17 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     numbers === "label" ? phosphateAdditiveFlag(modelEstimate?.ingredients ?? null) : "unknown";
   const nameEn = food?.nameEn ?? params.foodName ?? modelEstimate?.dishName ?? legacyData?.food ?? "";
   const dishName = food && language === "gu" && food.nameGu ? food.nameGu : nameEn;
-  // Ready to explain once the day settled (loaded, failed, or no person to load).
-  const daySettled = personState.status !== "loading" && (!personId || currentDay !== null);
-  // The explanation describes this person's day fit too, so a person switch or a changed usual day
-  // (status or amount over, per nutrient) gives a new key: the old text is hidden and a new one fetched.
+  // Ready to explain once the day settled (loaded or failed).
+  const daySettled = currentDay !== null;
+  // The explanation describes the day fit too, so a changed usual day or limit (status or amount
+  // over, per nutrient) gives a new key: the old text is hidden and a new one fetched.
   const fitSignature = dayFit
     ? (Object.keys(dayFit) as DailyLimitKey[])
         .sort()
         .map((k) => `${k}:${dayFit[k].status}:${dayFit[k].overBy ?? ""}`)
         .join(",")
     : "none";
-  const explainKey = analysis
-    ? `${foodId ?? "estimate"}|${grams}|${language}|${personId ?? "nobody"}|${fitSignature}`
-    : null;
+  const explainKey = analysis ? `${foodId ?? "estimate"}|${grams}|${language}|${fitSignature}` : null;
 
   // ---- Explanation: optional copy, loaded after the numbers; nothing shows on failure or offline ----
   useEffect(() => {
@@ -294,10 +282,10 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   };
 
   const addToUsualDay = async () => {
-    if (!foodId || !person || usualAdd === "busy" || usualAdd === "done") return;
+    if (!foodId || usualAdd === "busy" || usualAdd === "done") return;
     setUsualAdd("busy");
     try {
-      await peopleService.addUsualDayItem(person.id, { foodId, grams });
+      await peopleService.addUsualDayItem({ foodId, grams });
       setUsualAdd("done");
     } catch (error) {
       logger.warn("Could not add to the usual day", error instanceof Error ? error.message : "unknown");
@@ -305,12 +293,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     }
   };
 
-  const header = (
-    <ScreenHeader
-      onBack={goBack}
-      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
-    />
-  );
+  const header = <ScreenHeader onBack={goBack} />;
 
   // ---- Page states ----
   if (!v2 && !legacyData) {
@@ -460,16 +443,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         <AppText variant="bodySmall" color="inkMuted" style={styles.sub}>
           {t("results.roomSub")}
         </AppText>
-        {personState.status === "error" ? (
-          <ErrorState inline message={t("results.personFailed")} onRetry={reloadPerson} />
-        ) : personState.status === "ready" && !person ? (
-          <EmptyState
-            inline
-            symbol="unknown"
-            title={t("results.noPerson")}
-            action={{ label: t("results.choosePerson"), onPress: () => navigation.navigate("PersonSwitcher") }}
-          />
-        ) : currentDay?.kind === "error" ? (
+        {currentDay?.kind === "error" ? (
           <ErrorState inline message={t("results.dayFailed")} onRetry={reloadDay} />
         ) : dayFit ? (
           <Card style={styles.room} testID="results-room">
@@ -479,7 +453,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
               <Button
                 label={t("results.setUpDay")}
                 variant="secondary"
-                onPress={() => navigation.navigate("UsualDay", { personId: currentDay.personId })}
+                onPress={() => navigation.navigate("UsualDay")}
                 style={styles.roomAction}
               />
             ) : null}
@@ -602,7 +576,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         ) : null}
 
         <View style={styles.actions}>
-          {foodId && person ? (
+          {foodId ? (
             <Button
               label={t(usualAdd === "done" ? "results.addedToUsual" : "results.addToUsual")}
               symbol={usualAdd === "done" ? "check" : "plus"}

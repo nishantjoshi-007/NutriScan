@@ -13,12 +13,6 @@ jest.mock("../../services/recognitionService", () => ({
   __esModule: true,
   default: { recognizeDish: (...a: unknown[]) => mockRecognize(...a) },
 }));
-jest.mock("../../services/peopleService", () => ({
-  __esModule: true,
-  default: {
-    getActivePerson: jest.fn(() => Promise.resolve({ id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00Z" })),
-  },
-}));
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),

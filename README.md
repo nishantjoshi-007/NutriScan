@@ -2,7 +2,7 @@
 
 NutriScan is a private Expo / React Native app for one family. It helps a person with chronic kidney disease (CKD, stage 4-5) judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium per serving and against the person's usual day, and it sets health reminders. The interface is in English and Gujarati.
 
-There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (people, limits, usual day). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
+There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (the one person's limits and usual day). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
 
 **This is a health app.** Wrong output can hurt someone. It is not medical advice, it has not been clinically validated, and it must not replace the person's dietitian or nephrologist. The rules the code follows are in "Medical safety rules" in `CLAUDE.md`; read them before changing anything that shows a status, a level or a number.
 
@@ -75,7 +75,7 @@ App.tsx                     # providers (SafeArea, Theme, Network, SplashGate, N
 index.ts                    # registerRootComponent
 src/
   screens/                  # one file per route
-  components/               # CheckRows, PersonRow (shared by screens), MedicalDisclaimer
+  components/               # HistoryParts (shared by History screens), MedicalDisclaimer
     ui/                     #   the component kit; icons/paths.ts is generated (scripts/extract-icons.mjs)
   services/                 # singletons
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)

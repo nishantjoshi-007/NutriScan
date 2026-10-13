@@ -12,10 +12,6 @@ jest.mock("../../services/foodTableService", () => ({
   __esModule: true,
   default: { getById: (...a: unknown[]) => mockGetById(...a) },
 }));
-jest.mock("../../services/peopleService", () => ({
-  __esModule: true,
-  default: { getActivePerson: jest.fn(() => Promise.resolve(null)) },
-}));
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => true }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),

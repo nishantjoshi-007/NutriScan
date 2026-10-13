@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import foodTableService, { type Portion } from "../services/foodTableService";
 import { config } from "../config";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { useLoad } from "../hooks/useLoad";
 import {
   analysePortion,
@@ -88,7 +87,6 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   const styles = useStyles();
   const { foodId, dishName, photoUri, suggestedGrams, modelEstimate, source, barcode } = route.params;
   const language = useAppLanguage();
-  const { person } = useActivePerson();
   const maxGrams = config.app.maxWeight;
 
   // A model or label reading has no table row: nothing to read.
@@ -101,12 +99,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   const [gramsError, setGramsError] = useState<string | null>(null);
 
   const goBack = () => navigation.goBack();
-  const header = (
-    <ScreenHeader
-      onBack={goBack}
-      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
-    />
-  );
+  const header = <ScreenHeader onBack={goBack} />;
 
   if (load.status === "loading") {
     return (

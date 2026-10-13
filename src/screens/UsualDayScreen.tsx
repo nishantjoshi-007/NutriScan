@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, FlatList, Pressable, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
-import peopleService, { type Person, type UsualDayItem } from "../services/peopleService";
+import peopleService, { type UsualDayItem } from "../services/peopleService";
 import foodTableService, { dayAmountsOf, type Food, type SearchCandidate } from "../services/foodTableService";
 import { DAILY_LIMIT_UNITS, type DailyLimitKey, type DailyLimits } from "../constants/ckdLimits";
 import { useFoodSearch } from "../hooks/useFoodSearch";
@@ -13,7 +13,6 @@ import { logger } from "../utils/logger";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
-  Avatar,
   Button,
   Card,
   Chip,
@@ -62,20 +61,17 @@ interface Row {
 }
 
 interface Loaded {
-  person: Person;
   rows: Row[];
   totals: DayAmounts;
   limits: DailyLimits;
 }
 
 /** Everything the screen shows, read from user.db and the food table. Throws on storage failure (D-037). */
-async function fetchUsualDay(personId: string | undefined): Promise<Loaded | null> {
-  const person = personId ? await peopleService.getPerson(personId) : await peopleService.getActivePerson();
-  if (!person) return null;
+async function fetchUsualDay(): Promise<Loaded> {
   const [items, limits, totals] = await Promise.all([
-    peopleService.listUsualDay(person.id),
-    peopleService.getLimits(person.id),
-    peopleService.usualDayTotals(person.id),
+    peopleService.listUsualDay(),
+    peopleService.getLimits(),
+    peopleService.usualDayTotals(),
   ]);
   const foods = new Map<string, Food | null>();
   for (const id of new Set(items.map((i) => i.foodId))) foods.set(id, await foodTableService.getById(id));
@@ -84,7 +80,7 @@ async function fetchUsualDay(personId: string | undefined): Promise<Loaded | nul
     const amounts = food ? dayAmountsOf(foodTableService.scale(food, item.grams).nutrients) : UNKNOWN_AMOUNTS;
     return { item, food, amounts };
   });
-  return { person, rows, totals, limits };
+  return { rows, totals, limits };
 }
 
 /** A typed amount in grams to one decimal, or null when it is not a number from 1 to MAX_ITEM_GRAMS. */
@@ -95,17 +91,6 @@ export function parseGrams(text: string): number | null {
 
 const useStyles = makeStyles((t) => ({
   usual: { paddingHorizontal: 14, paddingTop: t.spacing.lg, paddingBottom: 18 },
-  person: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: t.spacing.sm,
-    minHeight: 44,
-    borderRadius: t.radii.pill,
-    paddingRight: 6,
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-  },
-  personName: { flexShrink: 1 },
   note: { marginTop: 2, marginBottom: 14 },
   tubes: { flexDirection: "row", gap: 6 },
   section: { marginTop: 26, marginBottom: 10, marginHorizontal: 2 },
@@ -227,23 +212,21 @@ function GramsEditor({ food, initialGrams, confirmLabel, busy, onConfirm, onCanc
 }
 
 /**
- * Usual-day editor (people.html "Usual-day editor"): the person's standard day as gauge tubes over
- * the list of foods it is made of. Add a food from the local table, change its grams, remove it.
+ * Usual-day editor (people.html "Usual-day editor", one person: D-059): the standard day as gauge
+ * tubes over the list of foods it is made of. Add a food from the local table, change its grams, remove it.
  * Everything is on the phone, so it works offline. An empty day is unknown, never zero (D-042).
  */
-export default function UsualDayScreen({ navigation, route }: ScreenProps<"UsualDay">) {
+export default function UsualDayScreen({ navigation }: ScreenProps<"UsualDay">) {
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const language = useAppLanguage();
-  const personIdParam = route.params?.personId;
 
-  // Null: no person to show (first run, or the person was deleted).
   const {
     state: phase,
     setState: setPhase,
     reload: retry,
-  } = useFocusLoad(() => fetchUsualDay(personIdParam), [personIdParam], { failure: "Failed to load the usual day" });
+  } = useFocusLoad(fetchUsualDay, [], { failure: "Failed to load the usual day" });
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -264,16 +247,11 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
   /** Re-read after a change; a failed read shows the load error (D-037). */
   const refresh = async () => {
     try {
-      setPhase({ status: "ready", data: await fetchUsualDay(personIdParam) });
+      setPhase({ status: "ready", data: await fetchUsualDay() });
     } catch (error) {
       logger.warn("Failed to load the usual day", error instanceof Error ? error.message : "unknown");
       setPhase({ status: "error" });
     }
-  };
-
-  const openSwitcher = () => {
-    if (personIdParam) navigation.setParams({ personId: undefined });
-    navigation.navigate("PersonSwitcher");
   };
 
   const openAdd = () => {
@@ -304,10 +282,10 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     }
   };
 
-  const add = async (person: Person, food: Food, grams: number) => {
+  const add = async (food: Food, grams: number) => {
     setBusy(true);
     try {
-      await peopleService.addUsualDayItem(person.id, { foodId: food.id, grams });
+      await peopleService.addUsualDayItem({ foodId: food.id, grams });
       closeAdd();
       await refresh();
       setNotice({ tone: "success", message: t("usualDay.added", { food: foodName(food) }) });
@@ -333,9 +311,9 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     }
   };
 
-  const confirmRemove = (person: Person, row: Row) => {
+  const confirmRemove = (row: Row) => {
     const food = foodName(row.food);
-    Alert.alert(t("usualDay.removeTitle", { food }), t("usualDay.removeBody", { name: person.name }), [
+    Alert.alert(t("usualDay.removeTitle", { food }), t("usualDay.removeBody"), [
       { text: t("common.cancel"), style: "cancel" },
       {
         text: t("usualDay.remove"),
@@ -377,19 +355,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     );
   }
 
-  if (phase.data === null) {
-    return (
-      <Screen header={header} scroll={false}>
-        <EmptyState
-          symbol="bowl"
-          title={t("usualDay.noPerson")}
-          action={{ label: t("usualDay.noPersonAction"), onPress: openSwitcher }}
-        />
-      </Screen>
-    );
-  }
-
-  const { person, rows, totals, limits } = phase.data;
+  const { rows, totals, limits } = phase.data;
   const fits = fitsUsualDay({ usual: totals, portion: NO_PORTION }, limits);
   const amountText = (value: number | null, unit: "mg" | "g") =>
     value === null
@@ -400,19 +366,9 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
   return (
     <Screen header={header} testID="usual-day">
       <Card style={styles.usual} padding="none">
-        <Pressable
-          onPress={openSwitcher}
-          accessibilityRole="button"
-          accessibilityLabel={t("kit.person.change", { name: person.name })}
-          style={({ pressed }) => [styles.person, pressed && styles.pressed]}
-          testID="usual-day-person"
-        >
-          <Avatar name={person.name} size={32} />
-          <AppText variant="personName" accessibilityRole="header" style={styles.personName} numberOfLines={2}>
-            {t("usualDay.title", { name: person.name })}
-          </AppText>
-          <Icon name="down" size={20} color={theme.colors.inkMuted} />
-        </Pressable>
+        <AppText variant="personName" accessibilityRole="header" testID="usual-day-title">
+          {t("usualDay.title")}
+        </AppText>
         <AppText variant="bodySmall" color="inkMuted" style={styles.note}>
           {t("usualDay.note")}
         </AppText>
@@ -436,12 +392,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
       </AppText>
       {rows.length === 0 ? (
         <Card padding="none">
-          <EmptyState
-            inline
-            symbol="bowl"
-            title={t("usualDay.empty", { name: person.name })}
-            testID="usual-day-empty"
-          />
+          <EmptyState inline symbol="bowl" title={t("usualDay.empty")} testID="usual-day-empty" />
         </Card>
       ) : (
         <Card padding="none" testID="usual-day-list">
@@ -478,7 +429,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
                     accessibilityLabel={t("usualDay.removeA11y", { food: name })}
                     variant="secondary"
                     size="sm"
-                    onPress={() => confirmRemove(person, row)}
+                    onPress={() => confirmRemove(row)}
                     testID={`usual-item-${row.item.id}-remove`}
                   />
                 </View>
@@ -528,7 +479,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
                 initialGrams={picked.portions[0]?.grams ?? null}
                 confirmLabel={t("usualDay.addConfirm")}
                 busy={busy}
-                onConfirm={(g) => void add(person, picked, g)}
+                onConfirm={(g) => void add(picked, g)}
                 onCancel={() => setPicked(null)}
                 testID="usual-add-editor"
               />

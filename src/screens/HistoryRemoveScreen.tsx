@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
 import searchHistoryService from "../services/searchHistoryService";
 import { useLoad } from "../hooks/useLoad";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { bandOfStored } from "../utils/dishAnalysis";
 import { checkGrams, checkNames, checkSource, time24 } from "../utils/checkHistory";
 import { makeStyles } from "../theme/ThemeProvider";
@@ -43,7 +42,6 @@ export default function HistoryRemoveScreen({ navigation, route }: ScreenProps<"
   const gu = useIsGujarati();
   const metaWords = useCheckMetaWords();
   const { id } = route.params;
-  const { person } = useActivePerson();
   const { state, reload } = useLoad(
     async () => ({
       item: (await searchHistoryService.getSearchHistory()).find((i) => i.id === id) ?? null,
@@ -106,7 +104,7 @@ export default function HistoryRemoveScreen({ navigation, route }: ScreenProps<"
       {body}
       {canRemove ? (
         <AppText variant="bodyLarge" style={styles.text}>
-          {person ? t("history.remove.body", { person: person.name }) : t("history.remove.bodyNoPerson")}
+          {t("history.remove.body")}
         </AppText>
       ) : null}
       <View style={styles.actions}>

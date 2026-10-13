@@ -30,7 +30,6 @@ import {
   LoadingState,
   Notice,
   NutrientCard,
-  PersonChip,
   Screen,
   ScreenHeader,
   Segmented,
@@ -438,14 +437,7 @@ export default function KitGalleryScreen({ navigation }: ScreenProps<"KitGallery
         </Card>
       </View>
 
-      {/* ---------------------------------------------------------------- person, controls, header */}
-      <AppText variant="section" style={styles.section}>
-        {t("kitGallery.sections.person")}
-      </AppText>
-      <View style={styles.row}>
-        <PersonChip name={t("kitGallery.sample.person")} onPress={note(t("kitGallery.sample.person"))} />
-      </View>
-
+      {/* ---------------------------------------------------------------- controls, header */}
       <AppText variant="section" style={styles.section}>
         {t("kitGallery.sections.controls")}
       </AppText>
@@ -480,7 +472,7 @@ export default function KitGalleryScreen({ navigation }: ScreenProps<"KitGallery
           title={t("reminders.title")}
           subtitle={t("kitGallery.sample.screenSub")}
           onBack={note(t("common.back"))}
-          action={<PersonChip name={t("kitGallery.sample.person")} onPress={note(t("kitGallery.sample.person"))} />}
+          action={<LanguageToggle />}
         />
       </View>
 

@@ -4,7 +4,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import UsualDayScreen, { parseGrams } from "../UsualDayScreen";
 import type { Food } from "../../services/foodTableService";
-import type { Person, UsualDayItem } from "../../services/peopleService";
+import type { UsualDayItem } from "../../services/peopleService";
 import { CKD_DAILY_LIMITS } from "../../constants/ckdLimits";
 import type { DayAmounts } from "../../utils/verdict";
 
@@ -13,8 +13,6 @@ const mockFoods: Record<string, jest.Mock> = {};
 
 jest.mock("../../services/peopleService", () => {
   const names = [
-    "getActivePerson",
-    "getPerson",
     "listUsualDay",
     "getLimits",
     "usualDayTotals",
@@ -24,7 +22,7 @@ jest.mock("../../services/peopleService", () => {
   ];
   const service: Record<string, unknown> = {};
   for (const n of names) service[n] = (...args: unknown[]) => mockPeople[n](...args);
-  return { __esModule: true, PERSON_NAME_MAX_LENGTH: 60, default: service };
+  return { __esModule: true, default: service };
 });
 
 jest.mock("../../services/foodTableService", () => {
@@ -93,7 +91,6 @@ function makeFood(
   };
 }
 
-const mummy: Person = { id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00.000Z" };
 const dal = makeFood(
   "f-dal",
   "Toor dal",
@@ -123,10 +120,7 @@ const totals: DayAmounts = {
 const EMPTY: DayAmounts = { calories: null, potassium_mg: null, phosphorus_mg: null, sodium_mg: null, protein_g: null };
 const foods: Record<string, Food> = { "f-dal": dal, "f-rice": rice };
 
-function setUp(opts: { person?: Person | null; items?: UsualDayItem[]; totals?: DayAmounts } = {}) {
-  const person = opts.person === undefined ? mummy : opts.person;
-  mockPeople.getActivePerson = jest.fn(() => Promise.resolve(person));
-  mockPeople.getPerson = jest.fn((id: string) => Promise.resolve(id === mummy.id ? mummy : null));
+function setUp(opts: { items?: UsualDayItem[]; totals?: DayAmounts } = {}) {
   mockPeople.listUsualDay = jest.fn(() => Promise.resolve(opts.items ?? items));
   mockPeople.getLimits = jest.fn(() => Promise.resolve({ ...CKD_DAILY_LIMITS }));
   mockPeople.usualDayTotals = jest.fn(() => Promise.resolve(opts.totals ?? totals));
@@ -138,9 +132,9 @@ function setUp(opts: { person?: Person | null; items?: UsualDayItem[]; totals?: 
 }
 
 function makeNavigation() {
-  return { navigate: jest.fn(), goBack: jest.fn(), setParams: jest.fn() } as any;
+  return { navigate: jest.fn(), goBack: jest.fn() } as any;
 }
-const route = (params?: { personId?: string }) => ({ key: "u", name: "UsualDay", params }) as any;
+const route = () => ({ key: "u", name: "UsualDay", params: undefined }) as any;
 
 beforeEach(async () => {
   setUp();
@@ -166,7 +160,7 @@ describe("parseGrams", () => {
 
 describe("<UsualDayScreen />", () => {
   test("shows a skeleton with a way back while loading", async () => {
-    mockPeople.getActivePerson = jest.fn(() => new Promise(() => {}));
+    mockPeople.listUsualDay = jest.fn(() => new Promise(() => {}));
     const navigation = makeNavigation();
     const screen = await render(<UsualDayScreen navigation={navigation} route={route()} />);
     expect(screen.getByTestId("usual-day-loading")).toBeTruthy();
@@ -177,7 +171,12 @@ describe("<UsualDayScreen />", () => {
 
   test("lists the usual day with per-item K, P, Na and protein, the totals as gauges and the limits", async () => {
     const screen = await render(<UsualDayScreen navigation={makeNavigation()} route={route()} />);
-    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "Usual day" })).toBeTruthy();
+    // One person (D-059): the service is read without a person id, and there is no person control.
+    expect(mockPeople.listUsualDay).toHaveBeenCalledWith();
+    expect(mockPeople.getLimits).toHaveBeenCalledWith();
+    expect(mockPeople.usualDayTotals).toHaveBeenCalledWith();
+    expect(screen.queryByText(/person/i)).toBeNull();
     expect(screen.getByText("Toor dal")).toBeTruthy();
     expect(screen.getByText("115 g")).toBeTruthy();
     expect(screen.getByText("K 230 mg · P 115 mg · Na 345 mg · Protein 6.9 g")).toBeTruthy();
@@ -193,7 +192,6 @@ describe("<UsualDayScreen />", () => {
 
     expect(screen.getByText("From your nephrologist · ask before changing")).toBeTruthy();
     expect(screen.getByText("800 mg")).toBeTruthy();
-    expect(screen.getByLabelText("Change person. Now: Mummy")).toBeTruthy();
     expect(screen.getByLabelText("Remove Toor dal")).toBeTruthy();
     expect(screen.getByLabelText("Change how much Toor dal. Now 115 g")).toBeTruthy();
   });
@@ -201,9 +199,7 @@ describe("<UsualDayScreen />", () => {
   test("an empty usual day shows the empty state and unknown gauges, never zero", async () => {
     setUp({ items: [], totals: EMPTY });
     const screen = await render(<UsualDayScreen navigation={makeNavigation()} route={route()} />);
-    expect(
-      await screen.findByText("No meals yet. Add what Mummy eats on a normal day, one meal at a time.")
-    ).toBeTruthy();
+    expect(await screen.findByText("No meals yet. Add what you eat on a normal day, one meal at a time.")).toBeTruthy();
     for (const name of ["Potassium", "Phosphorus", "Sodium", "Protein"]) {
       expect(screen.getByLabelText(`${name}: Not set`)).toBeTruthy();
     }
@@ -246,7 +242,7 @@ describe("<UsualDayScreen />", () => {
     mockFoods.search = jest.fn(() => Promise.resolve([]));
     await fireEvent.press(screen.getByText("Add to the usual day"));
 
-    await waitFor(() => expect(mockPeople.addUsualDayItem).toHaveBeenCalledWith("p1", { foodId: "f-dal", grams: 115 }));
+    await waitFor(() => expect(mockPeople.addUsualDayItem).toHaveBeenCalledWith({ foodId: "f-dal", grams: 115 }));
     expect(await screen.findByText("Toor dal is on the usual day now.")).toBeTruthy();
     expect(screen.getByLabelText("Potassium 290 of 2,000 mg")).toBeTruthy();
   });
@@ -307,7 +303,7 @@ describe("<UsualDayScreen />", () => {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
     const screen = await render(<UsualDayScreen navigation={makeNavigation()} route={route()} />);
     await fireEvent.press(await screen.findByLabelText("Remove Toor dal"));
-    expect(alert).toHaveBeenCalledWith("Remove Toor dal?", "It comes off Mummy’s usual day.", expect.any(Array));
+    expect(alert).toHaveBeenCalledWith("Remove Toor dal?", "It comes off your usual day.", expect.any(Array));
     expect(mockPeople.removeUsualDayItem).not.toHaveBeenCalled();
     const buttons = alert.mock.calls[0][2] as { text: string; style?: string; onPress?: () => Promise<void> }[];
     const destructive = buttons.find((b) => b.style === "destructive")!;
@@ -319,37 +315,22 @@ describe("<UsualDayScreen />", () => {
   });
 
   test("a load failure shows the error with Try again and Back", async () => {
-    mockPeople.getActivePerson = jest.fn(() => Promise.reject(new Error("disk")));
+    mockPeople.listUsualDay = jest.fn(() => Promise.reject(new Error("disk")));
     const navigation = makeNavigation();
     const screen = await render(<UsualDayScreen navigation={navigation} route={route()} />);
     expect(await screen.findByText("Couldn’t load the usual day.")).toBeTruthy();
-    mockPeople.getActivePerson = jest.fn(() => Promise.resolve(mummy));
+    expect(screen.queryByText("Not set")).toBeNull();
+    mockPeople.listUsualDay = jest.fn(() => Promise.resolve(items));
     await fireEvent.press(screen.getByText("Try again"));
-    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
-  });
-
-  test("with nobody chosen it sends you to the person switcher", async () => {
-    setUp({ person: null });
-    const navigation = makeNavigation();
-    const screen = await render(<UsualDayScreen navigation={navigation} route={route()} />);
-    await fireEvent.press(await screen.findByText("Choose or add a person"));
-    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
-  });
-
-  test("opens the person named in the route and drops it when switching", async () => {
-    const navigation = makeNavigation();
-    const screen = await render(<UsualDayScreen navigation={navigation} route={route({ personId: "p1" })} />);
-    await fireEvent.press(await screen.findByLabelText("Change person. Now: Mummy"));
-    expect(mockPeople.getPerson).toHaveBeenCalledWith("p1");
-    expect(mockPeople.getActivePerson).not.toHaveBeenCalled();
-    expect(navigation.setParams).toHaveBeenCalledWith({ personId: undefined });
-    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+    expect(await screen.findByRole("header", { name: "Usual day" })).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Back"));
+    expect(navigation.goBack).toHaveBeenCalled();
   });
 
   test("Gujarati: food names, portions and headings in Gujarati", async () => {
     await i18n.changeLanguage("gu");
     const screen = await render(<UsualDayScreen navigation={makeNavigation()} route={route()} />);
-    expect(await screen.findByText("Mummyનો સામાન્ય દિવસ")).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "સામાન્ય દિવસ" })).toBeTruthy();
     expect(screen.getByText("તુવેર દાળ")).toBeTruthy();
     expect(screen.getByText("ભાત")).toBeTruthy();
     expect(screen.getByText("સામાન્ય ભોજન")).toBeTruthy();

@@ -1,8 +1,12 @@
 /**
- * People, their daily limits and their usual day (D-042), stored in user.db (src/services/userDb.ts).
- * Replaces the food log's role: "does this fit today" is the item on top of the person's standard day.
+ * The one person's daily limits and usual day (D-042), stored in user.db (src/services/userDb.ts).
+ * Replaces the food log's role: "does this fit today" is the item on top of the standard day.
  *
- * Services never confirm or alert: delete just deletes (the screen confirms first). Every read and
+ * The app is for exactly one person (D-059). user.db keeps its `people` table and the per-person
+ * columns (no schema deletion, no destructive data action on devices); `ensurePerson()` picks or
+ * creates the row everything else hangs off, so no public method takes a person id.
+ *
+ * Services never confirm or alert: remove just removes (the screen confirms first). Every read and
  * write throws on storage failure (D-037).
  */
 import { CKD_DAILY_LIMITS, type DailyLimitKey, type DailyLimits } from "../constants/ckdLimits";
@@ -28,7 +32,11 @@ export interface UsualDayItem {
   sort: number;
 }
 
-export const PERSON_NAME_MAX_LENGTH = 60;
+/**
+ * Name of the row ensurePerson() creates. The table requires a non-empty name; the app never shows
+ * it (D-059).
+ */
+const PLACEHOLDER_NAME = "Me";
 const ACTIVE_PERSON_KEY = "active_person";
 const LIMIT_KEYS = Object.keys(CKD_DAILY_LIMITS) as DailyLimitKey[];
 const DAY_FIELDS: (keyof DayAmounts)[] = ["calories", "potassium_mg", "phosphorus_mg", "sodium_mg", "protein_g"];
@@ -58,14 +66,6 @@ const toItem = (r: ItemRow): UsualDayItem => ({
   sort: r.sort,
 });
 
-function cleanName(name: string): string {
-  const trimmed = name.trim().replace(/\s+/g, " ");
-  if (!trimmed) throw new Error("A person needs a name");
-  if (trimmed.length > PERSON_NAME_MAX_LENGTH)
-    throw new Error(`Names are at most ${PERSON_NAME_MAX_LENGTH} characters`);
-  return trimmed;
-}
-
 function checkGrams(grams: number): number {
   if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0)
     throw new Error(`Grams must be > 0, got ${grams}`);
@@ -82,111 +82,73 @@ function newId(): string {
 }
 
 export class PeopleService {
+  /** In-flight ensurePerson(), so concurrent first calls share one result (never cached on failure). */
+  private ensuring: Promise<Person> | null = null;
+
   constructor(
     private readonly db: () => Promise<SqlDatabase>,
     private readonly foods: Pick<FoodTableService, "getById" | "scale">
   ) {}
 
   // ---------------------------------------------------------------------------------------------
-  // People
-
-  async listPeople(): Promise<Person[]> {
-    const db = await this.db();
-    const rows = await db.getAll<PersonRow>("SELECT id, name, created_at FROM people ORDER BY created_at, name");
-    return rows.map(toPerson);
-  }
-
-  async getPerson(id: string): Promise<Person | null> {
-    const db = await this.db();
-    const row = await db.getFirst<PersonRow>("SELECT id, name, created_at FROM people WHERE id = ?", [id]);
-    return row ? toPerson(row) : null;
-  }
-
-  /** Creates a person with the default daily limits (CKD_DAILY_LIMITS). The first person becomes active. */
-  async createPerson(name: string): Promise<Person> {
-    const person: Person = { id: newId(), name: cleanName(name), createdAt: new Date().toISOString() };
-    const db = await this.db();
-    await db.transaction(async (tx) => {
-      await tx.run("INSERT INTO people (id, name, created_at) VALUES (?, ?, ?)", [
-        person.id,
-        person.name,
-        person.createdAt,
-      ]);
-      for (const key of LIMIT_KEYS) {
-        await tx.run("INSERT INTO person_limits (person_id, nutrient, value) VALUES (?, ?, ?)", [
-          person.id,
-          key,
-          CKD_DAILY_LIMITS[key],
-        ]);
-      }
-      await tx.run("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", [ACTIVE_PERSON_KEY, person.id]);
-    });
-    return person;
-  }
-
-  async renamePerson(id: string, name: string): Promise<Person> {
-    const clean = cleanName(name);
-    const db = await this.db();
-    const r = await db.run("UPDATE people SET name = ? WHERE id = ?", [clean, id]);
-    if (r.changes === 0) throw new Error(`No person ${id}`);
-    return (await this.getPerson(id))!;
-  }
+  // The one person (D-059)
 
   /**
-   * Deletes the person, their limits and usual day. If they were the active person, the earliest
-   * remaining person (by created_at, then id) becomes active, so Home never falls back to first run
-   * while people exist; with nobody left the active person is cleared. No-op if absent.
+   * The person the app is for. Idempotent: the active person if one is set and exists; otherwise
+   * the earliest existing person (created_at, then id) becomes active, the others left untouched;
+   * otherwise one row is created with the default limits (CKD_DAILY_LIMITS) and made active.
    */
-  async deletePerson(id: string): Promise<void> {
-    const db = await this.db();
-    await db.transaction(async (tx) => {
-      await tx.run("DELETE FROM people WHERE id = ?", [id]);
-      const removed = await tx.run("DELETE FROM settings WHERE key = ? AND value = ?", [ACTIVE_PERSON_KEY, id]);
-      if (removed.changes === 0) return;
-      const next = await tx.getFirst<{ id: string }>("SELECT id FROM people ORDER BY created_at, id LIMIT 1");
-      if (next) {
-        await tx.run("INSERT INTO settings (key, value) VALUES (?, ?)", [ACTIVE_PERSON_KEY, next.id]);
-      }
-    });
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // Active person
-
-  /** The person the app is set to, or null (none chosen, or the stored id no longer exists). */
-  async getActivePerson(): Promise<Person | null> {
-    const db = await this.db();
-    const row = await db.getFirst<PersonRow>(
-      `SELECT p.id, p.name, p.created_at FROM settings s JOIN people p ON p.id = s.value WHERE s.key = ?`,
-      [ACTIVE_PERSON_KEY]
-    );
-    return row ? toPerson(row) : null;
-  }
-
-  /** Sets (or with null, clears) the active person. Throws for an unknown id. */
-  async setActivePerson(id: string | null): Promise<void> {
-    const db = await this.db();
-    if (id === null) {
-      await db.run("DELETE FROM settings WHERE key = ?", [ACTIVE_PERSON_KEY]);
-      return;
+  ensurePerson(): Promise<Person> {
+    if (!this.ensuring) {
+      const pending = this.resolvePerson();
+      this.ensuring = pending;
+      const clear = () => {
+        if (this.ensuring === pending) this.ensuring = null;
+      };
+      pending.then(clear, clear);
     }
-    if (!(await this.getPerson(id))) throw new Error(`No person ${id}`);
-    await db.run(
-      "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      [ACTIVE_PERSON_KEY, id]
-    );
+    return this.ensuring;
+  }
+
+  private async resolvePerson(): Promise<Person> {
+    const db = await this.db();
+    return db.transaction(async (tx) => {
+      const active = await tx.getFirst<PersonRow>(
+        "SELECT p.id, p.name, p.created_at FROM settings s JOIN people p ON p.id = s.value WHERE s.key = ?",
+        [ACTIVE_PERSON_KEY]
+      );
+      if (active) return toPerson(active);
+
+      let row = await tx.getFirst<PersonRow>("SELECT id, name, created_at FROM people ORDER BY created_at, id LIMIT 1");
+      if (!row) {
+        row = { id: newId(), name: PLACEHOLDER_NAME, created_at: new Date().toISOString() };
+        await tx.run("INSERT INTO people (id, name, created_at) VALUES (?, ?, ?)", [row.id, row.name, row.created_at]);
+        for (const key of LIMIT_KEYS) {
+          await tx.run("INSERT INTO person_limits (person_id, nutrient, value) VALUES (?, ?, ?)", [
+            row.id,
+            key,
+            CKD_DAILY_LIMITS[key],
+          ]);
+        }
+      }
+      await tx.run(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [ACTIVE_PERSON_KEY, row.id]
+      );
+      return toPerson(row);
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
   // Daily limits (set by a nephrologist or renal dietitian; defaults are CKD_DAILY_LIMITS)
 
-  /** The person's limits; a limit never stored falls back to CKD_DAILY_LIMITS. Throws for an unknown person. */
-  async getLimits(personId: string): Promise<DailyLimits> {
-    if (!(await this.getPerson(personId))) throw new Error(`No person ${personId}`);
+  /** The daily limits; a limit never stored falls back to CKD_DAILY_LIMITS. */
+  async getLimits(): Promise<DailyLimits> {
+    const person = await this.ensurePerson();
     const db = await this.db();
     const rows = await db.getAll<{ nutrient: DailyLimitKey; value: number }>(
       "SELECT nutrient, value FROM person_limits WHERE person_id = ?",
-      [personId]
+      [person.id]
     );
     const limits: DailyLimits = { ...CKD_DAILY_LIMITS };
     for (const r of rows) if (LIMIT_KEYS.includes(r.nutrient)) limits[r.nutrient] = r.value;
@@ -194,7 +156,7 @@ export class PeopleService {
   }
 
   /** Sets some or all limits (units: DAILY_LIMIT_UNITS). Every value must be a finite number > 0. */
-  async setLimits(personId: string, limits: Partial<DailyLimits>): Promise<DailyLimits> {
+  async setLimits(limits: Partial<DailyLimits>): Promise<DailyLimits> {
     const entries = Object.entries(limits) as [DailyLimitKey, number][];
     for (const [key, value] of entries) {
       if (!LIMIT_KEYS.includes(key)) throw new Error(`Unknown limit ${key}`);
@@ -202,49 +164,47 @@ export class PeopleService {
         throw new Error(`Limit ${key} must be > 0, got ${value}`);
       }
     }
-    if (!(await this.getPerson(personId))) throw new Error(`No person ${personId}`);
+    const person = await this.ensurePerson();
     const db = await this.db();
     await db.transaction(async (tx) => {
       for (const [key, value] of entries) {
         await tx.run(
           `INSERT INTO person_limits (person_id, nutrient, value) VALUES (?, ?, ?)
            ON CONFLICT(person_id, nutrient) DO UPDATE SET value = excluded.value`,
-          [personId, key, value]
+          [person.id, key, value]
         );
       }
     });
-    return this.getLimits(personId);
+    return this.getLimits();
   }
 
   // ---------------------------------------------------------------------------------------------
   // Usual day (the standard-day baseline, D-042)
 
-  async listUsualDay(personId: string): Promise<UsualDayItem[]> {
+  async listUsualDay(): Promise<UsualDayItem[]> {
+    const person = await this.ensurePerson();
     const db = await this.db();
     const rows = await db.getAll<ItemRow>(
       "SELECT id, person_id, food_id, grams, label, sort FROM usual_day_items WHERE person_id = ? ORDER BY sort, id",
-      [personId]
+      [person.id]
     );
     return rows.map(toItem);
   }
 
-  /** Appends a food to the person's usual day. The food must exist in the food table. */
-  async addUsualDayItem(
-    personId: string,
-    item: { foodId: string; grams: number; label?: string | null }
-  ): Promise<UsualDayItem> {
+  /** Appends a food to the usual day. The food must exist in the food table. */
+  async addUsualDayItem(item: { foodId: string; grams: number; label?: string | null }): Promise<UsualDayItem> {
     const grams = checkGrams(item.grams);
-    if (!(await this.getPerson(personId))) throw new Error(`No person ${personId}`);
     if (!(await this.foods.getById(item.foodId))) throw new Error(`No food ${item.foodId} in the food table`);
+    const person = await this.ensurePerson();
     const db = await this.db();
     return db.transaction(async (tx) => {
       const last = await tx.getFirst<{ sort: number | null }>(
         "SELECT MAX(sort) AS sort FROM usual_day_items WHERE person_id = ?",
-        [personId]
+        [person.id]
       );
       const row: ItemRow = {
         id: newId(),
-        person_id: personId,
+        person_id: person.id,
         food_id: item.foodId,
         grams,
         label: cleanLabel(item.label),
@@ -258,12 +218,13 @@ export class PeopleService {
     });
   }
 
-  /** Changes the grams and/or label of one item. Throws if it does not exist. */
+  /** Changes the grams and/or label of one item of the usual day. Throws if it does not exist. */
   async updateUsualDayItem(id: string, changes: { grams?: number; label?: string | null }): Promise<UsualDayItem> {
+    const person = await this.ensurePerson();
     const db = await this.db();
     const current = await db.getFirst<ItemRow>(
-      "SELECT id, person_id, food_id, grams, label, sort FROM usual_day_items WHERE id = ?",
-      [id]
+      "SELECT id, person_id, food_id, grams, label, sort FROM usual_day_items WHERE id = ? AND person_id = ?",
+      [id, person.id]
     );
     if (!current) throw new Error(`No usual-day item ${id}`);
     const grams = changes.grams === undefined ? current.grams : checkGrams(changes.grams);
@@ -272,20 +233,21 @@ export class PeopleService {
     return toItem({ ...current, grams, label });
   }
 
-  /** Removes one item. No-op if absent. */
+  /** Removes one item of the usual day. No-op if absent. */
   async removeUsualDayItem(id: string): Promise<void> {
+    const person = await this.ensurePerson();
     const db = await this.db();
-    await db.run("DELETE FROM usual_day_items WHERE id = ?", [id]);
+    await db.run("DELETE FROM usual_day_items WHERE id = ? AND person_id = ?", [id, person.id]);
   }
 
   /**
-   * The person's standard day as DayAmounts for verdict.ts `fitsUsualDay`. Unknown propagates per
-   * nutrient: if any item's value is unknown, or an item's food is missing from the table, the total
-   * for that nutrient is null. An empty usual day is unknown too (null everywhere), not zero: nobody
-   * eats nothing, and a zero baseline would make every portion look like it fits.
+   * The standard day as DayAmounts for verdict.ts `fitsUsualDay`. Unknown propagates per nutrient:
+   * if any item's value is unknown, or an item's food is missing from the table, the total for that
+   * nutrient is null. An empty usual day is unknown too (null everywhere), not zero: nobody eats
+   * nothing, and a zero baseline would make every portion look like it fits.
    */
-  async usualDayTotals(personId: string): Promise<DayAmounts> {
-    const items = await this.listUsualDay(personId);
+  async usualDayTotals(): Promise<DayAmounts> {
+    const items = await this.listUsualDay();
     const totals: Record<keyof DayAmounts, number | null> = {
       calories: null,
       potassium_mg: null,

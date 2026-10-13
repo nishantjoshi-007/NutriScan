@@ -13,6 +13,9 @@
  *   household_recipe_items(recipe_id, sort, food_id, grams)       weighed ingredients, per recipe
  *   settings(key, value)                             'active_person' → people.id
  * People own their limits and usual day (ON DELETE CASCADE; foreign keys are on per connection).
+ * The app is for one person (D-059): the per-person tables stay as they are, and
+ * `peopleService.ensurePerson()` picks (or creates) the one row that limits and the usual day use.
+ * Rows of other people from earlier builds are kept untouched, never deleted.
  */
 import { openUserDatabase } from "./db/expoSqlite";
 import type { SqlDatabase } from "./db/types";

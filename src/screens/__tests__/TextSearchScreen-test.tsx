@@ -19,10 +19,6 @@ jest.mock("../../services/searchHistoryService", () => ({
     formatTimestamp: () => "12:40",
   },
 }));
-jest.mock("../../services/peopleService", () => ({
-  __esModule: true,
-  default: { getActivePerson: jest.fn(() => Promise.resolve(null)) },
-}));
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),

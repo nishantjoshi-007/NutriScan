@@ -5,24 +5,17 @@
     "loadFailed": "Couldn’t load your recent checks.",
     "loadingUsual": "Loading the usual day",
     "usualFailed": "Couldn’t load the usual day.",
-    "whoTitle": "Who is NutriScan for?",
-    "whoNote": "Add the person whose meals you check. Each person has their own usual day and limits.",
-    "nameLabel": "Name",
-    "namePlaceholder": "For example, Mummy",
-    "addPerson": "Add person",
-    "nameRequired": "Enter a name.",
-    "createFailed": "Couldn’t add the person. Try again.",
-    "usualDay": "{{name}}’s usual day",
+    "usualDay": "Your usual day",
     "edit": "Edit",
     "usualNote": "What a normal day adds up to, before anything extra.",
-    "unsetNote": "Not set yet. Add what {{name}} eats on a normal day, so every check can show the room left.",
+    "unsetNote": "Not set yet. Add what you eat on a normal day, so every check can show the room left.",
     "setUp": "Set up usual day",
     "recent": "Recent checks",
     "noChecks": "No checks yet. Take a photo, type a dish or scan a barcode with the buttons below.",
     "recipes": "Kidney-friendly recipes",
     "remindersSub": "Medicines, fluids, visits",
     "settings": "Settings",
-    "settingsSub": "Language, theme, people",
+    "settingsSub": "Language, theme, limits",
     "dock": "Check a food",
     "photo": "Take a photo",
     "type": "Type a dish",
@@ -34,10 +27,8 @@
   },
   "history": {
     "title": "History",
-    "sub": "{{person}} · {{checks}}, kept on this phone",
-    "subNoPerson": "{{checks}}, kept on this phone",
-    "subEmpty": "{{person}} · nothing checked yet",
-    "subEmptyNoPerson": "Nothing checked yet",
+    "sub": "{{checks}}, kept on this phone",
+    "subEmpty": "Nothing checked yet",
     "checks_one": "{{count}} check",
     "checks_other": "{{count}} checks",
     "edit": "Edit",
@@ -93,8 +84,7 @@
     "monthsShort": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
     "remove": {
       "title": "Remove this check?",
-      "body": "It comes off {{person}}’s history on this phone. You can undo it straight after.",
-      "bodyNoPerson": "It comes off the history on this phone. You can undo it straight after.",
+      "body": "It comes off the history on this phone. You can undo it straight after.",
       "keep": "Keep",
       "confirm": "Remove",
       "loadFailed": "This check couldn’t be read. Nothing was removed.",
@@ -154,9 +144,6 @@
     "mEq": "mEq",
     "room": "Room left today",
     "roomSub": "The usual day plus this portion, against each daily limit.",
-    "personFailed": "Couldn’t load who this check is for.",
-    "noPerson": "Choose who this check is for to see the room left today.",
-    "choosePerson": "Choose a person",
     "dayFailed": "Couldn’t load the usual day.",
     "setUpDay": "Set up usual day",
     "additiveWhy": "The body absorbs added phosphate more easily than the phosphorus in fresh food.",
@@ -405,9 +392,6 @@
     }
   },
   "kit": {
-    "person": {
-      "change": "Change person. Now: {{name}}"
-    },
     "gauge": {
       "of": "of {{limit}} {{unit}}",
       "left": "{{amount}} left",
@@ -476,7 +460,6 @@
       "nutrients": "Nutrient cards",
       "verdict": "Verdict",
       "gauges": "Gauges",
-      "person": "Person",
       "controls": "Switches and theme",
       "header": "Screen header",
       "dock": "Dock",
@@ -519,7 +502,6 @@
       "grams": "Grams",
       "katori": "Katori size",
       "ml": "ml",
-      "person": "Mummy",
       "save": "Save",
       "notThis": "Not this dish?",
       "edit": "Edit",
@@ -593,10 +575,10 @@
     "mountError": "The camera didn’t start; close other apps that are using it and try again."
   },
   "usualDay": {
-    "title": "{{name}}’s usual day",
+    "title": "Usual day",
     "note": "The tubes add up the meals below.",
     "meals": "Usual meals",
-    "empty": "No meals yet. Add what {{name}} eats on a normal day, one meal at a time.",
+    "empty": "No meals yet. Add what you eat on a normal day, one meal at a time.",
     "add": "Add a meal",
     "addConfirm": "Add to the usual day",
     "added": "{{food}} is on the usual day now.",
@@ -606,7 +588,7 @@
     "remove": "Remove",
     "removeA11y": "Remove {{food}}",
     "removeTitle": "Remove {{food}}?",
-    "removeBody": "It comes off {{name}}’s usual day.",
+    "removeBody": "It comes off your usual day.",
     "removeFailed": "Couldn’t remove {{food}}. Try again.",
     "changeGrams": "Change how much {{food}}. Now {{amount}}",
     "itemNutrients": "K {{k}} · P {{p}} · Na {{na}} · Protein {{protein}}",
@@ -622,8 +604,6 @@
     "disclaimer": "Information only. Follow your nephrologist’s advice.",
     "loading": "Loading the usual day",
     "loadError": "Couldn’t load the usual day.",
-    "noPerson": "Nobody is chosen yet. Add a person, then add what they usually eat.",
-    "noPersonAction": "Choose or add a person",
     "search": {
       "label": "Find a food",
       "placeholder": "Type a dish, such as dal or rotli",
@@ -641,39 +621,15 @@
       "invalid": "Enter grams from 1 to {{max}}."
     }
   },
-  "people": {
-    "title": "Whose usual day?",
-    "active": "Now showing",
-    "add": "Add person",
-    "addAction": "Add",
-    "nameLabel": "Name",
-    "namePlaceholder": "For example, Mummy",
-    "nameRequired": "Write a name.",
-    "nameTooLong": "A name can be at most {{max}} letters.",
-    "edit": "Change {{name}}",
-    "rename": "Save name",
-    "delete": "Delete",
-    "deleteTitle": "Delete {{name}}?",
-    "deleteBody": "Their usual day and daily limits are deleted too. This can’t be undone.",
-    "empty": "No people yet. Add the person whose food you check.",
-    "loading": "Loading people",
-    "loadError": "Couldn’t load the people on this phone.",
-    "saveFailed": "Couldn’t save. Try again.",
-    "deleteFailed": "Couldn’t delete {{name}}. Try again.",
-    "switchFailed": "Couldn’t switch to {{name}}. Try again."
-  },
   "settings": {
     "title": "Settings",
     "language": "Language",
     "theme": "Theme",
-    "people": "People",
-    "loadingPeople": "Loading people",
-    "peopleError": "Couldn’t load the people on this phone.",
     "limits": {
-      "title": "Daily limits for {{name}}",
-      "titleNone": "Daily limits",
+      "title": "Daily limits",
       "note": "From your nephrologist · ask before changing",
-      "noPerson": "Add a person to set their daily limits.",
+      "loading": "Loading the daily limits",
+      "loadError": "Couldn’t load the daily limits.",
       "names": {
         "potassium": "Potassium",
         "phosphorus": "Phosphorus",
@@ -690,8 +646,7 @@
     },
     "usualDay": {
       "title": "Usual day",
-      "open": "{{name}}’s usual day",
-      "openNone": "Usual day",
+      "open": "Your usual day",
       "sub": "The meals on a normal day, added up"
     },
     "sources": {
@@ -719,7 +674,7 @@
     "about": {
       "title": "About",
       "version": "NutriScan {{version}}",
-      "body": "A private app for our family. People, usual days and limits stay on this phone. A check sends only its photo or typed name to Google Gemini; the numbers come from the food table on the phone."
+      "body": "A private app for our family. The usual day and limits stay on this phone. A check sends only its photo or typed name to Google Gemini; the numbers come from the food table on the phone."
     }
   },
   "confirm": {

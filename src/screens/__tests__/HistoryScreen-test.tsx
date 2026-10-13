@@ -12,7 +12,6 @@ const mockHistory = {
   removeItem: jest.fn(),
   restoreItem: jest.fn(),
 };
-const mockGetActivePerson = jest.fn();
 
 jest.mock("../../services/searchHistoryService", () => ({
   __esModule: true,
@@ -21,10 +20,6 @@ jest.mock("../../services/searchHistoryService", () => ({
     removeItem: (...a: unknown[]) => mockHistory.removeItem(...a),
     restoreItem: (...a: unknown[]) => mockHistory.restoreItem(...a),
   },
-}));
-jest.mock("../../services/peopleService", () => ({
-  __esModule: true,
-  default: { getActivePerson: (...a: unknown[]) => mockGetActivePerson(...a) },
 }));
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
@@ -110,7 +105,6 @@ beforeEach(async () => {
   mockHistory.getSearchHistory.mockReset().mockResolvedValue([...ALL]);
   mockHistory.removeItem.mockReset().mockImplementation(async (id: string) => ALL.find((i) => i.id === id) ?? null);
   mockHistory.restoreItem.mockReset().mockResolvedValue(undefined);
-  mockGetActivePerson.mockReset().mockResolvedValue({ id: "p1", name: "Mummy", createdAt: "" });
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
@@ -121,9 +115,9 @@ afterEach(() => {
 });
 
 describe("<HistoryScreen /> by day", () => {
-  test("title, person and count, week and month headings, sticky day headings with counts", async () => {
+  test("title and count, week and month headings, sticky day headings with counts", async () => {
     const { screen } = await show();
-    expect(await screen.findByText("Mummy · 9 checks, kept on this phone")).toBeTruthy();
+    expect(await screen.findByText("9 checks, kept on this phone")).toBeTruthy();
     expect(screen.getByRole("header", { name: "History" })).toBeTruthy();
     expect(screen.getByText("This week")).toBeTruthy();
     expect(screen.getByText("Last week")).toBeTruthy();
@@ -334,13 +328,13 @@ describe("<HistoryScreen /> removing a check", () => {
     expect(mockHistory.removeItem).toHaveBeenCalledWith("1");
     expect(navigation.setParams).toHaveBeenCalledWith({ removeId: undefined });
     expect(screen.queryByTestId("history-row-1")).toBeNull();
-    expect(screen.getByText("Mummy · 8 checks, kept on this phone")).toBeTruthy();
+    expect(screen.getByText("8 checks, kept on this phone")).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Undo" }));
     expect(mockHistory.restoreItem).toHaveBeenCalledWith(rotli);
     expect(await screen.findByTestId("history-row-1")).toBeTruthy();
     expect(screen.queryByText("Rotli removed from history.")).toBeNull();
-    expect(screen.getByText("Mummy · 9 checks, kept on this phone")).toBeTruthy();
+    expect(screen.getByText("9 checks, kept on this phone")).toBeTruthy();
   });
 
   test("the Undo notice goes after about six seconds", async () => {
@@ -473,16 +467,10 @@ describe("<HistoryScreen /> states", () => {
     mockHistory.getSearchHistory.mockResolvedValue([]);
     const { screen, navigation } = await show();
     expect(await screen.findByText("No checks yet. Every dish you check is kept here, newest first.")).toBeTruthy();
-    expect(screen.getByText("Mummy · nothing checked yet")).toBeTruthy();
+    expect(screen.getByText("Nothing checked yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Take a photo" }));
     expect(navigation.navigate).toHaveBeenCalledWith("Camera");
-  });
-
-  test("no active person: the line leaves the name out", async () => {
-    mockGetActivePerson.mockResolvedValue(null);
-    const { screen } = await show();
-    expect(await screen.findByText("9 checks, kept on this phone")).toBeTruthy();
   });
 
   test("offline: the neutral banner shows and the list still works", async () => {
@@ -508,7 +496,7 @@ describe("<HistoryScreen /> Gujarati", () => {
     const { screen } = await show();
     expect(await screen.findByLabelText("રોટલી, Rotli, ફોટો, 80 ગ્રા, સાવધાન, 12:40")).toBeTruthy();
     expect(screen.getByRole("header", { name: "ઇતિહાસ" })).toBeTruthy();
-    expect(screen.getByText("Mummy · 9 તપાસ, આ ફોન પર સચવાયેલી")).toBeTruthy();
+    expect(screen.getByText("9 તપાસ, આ ફોન પર સચવાયેલી")).toBeTruthy();
     expect(screen.getByText("આ અઠવાડિયે")).toBeTruthy();
     expect(within(screen.getByTestId("history-day-2026-10-13")).getByText("આજે · મંગળ 13 ઑક્ટો")).toBeTruthy();
     expect(screen.getByText("સપ્ટેમ્બર")).toBeTruthy();

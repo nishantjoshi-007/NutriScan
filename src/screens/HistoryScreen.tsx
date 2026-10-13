@@ -7,7 +7,6 @@ import type { ScreenProps } from "../types/navigation";
 import type { SearchHistoryItem } from "../types/searchHistory";
 import searchHistoryService from "../services/searchHistoryService";
 import { useFocusLoad } from "../hooks/useLoad";
-import { useActivePerson } from "../hooks/useActivePerson";
 import { useIsOnline } from "../network/NetworkProvider";
 import { historyResultsParams } from "../navigation/historyResults";
 import { bandOfStored } from "../utils/dishAnalysis";
@@ -136,7 +135,6 @@ export default function HistoryScreen({ navigation, route }: ScreenProps<"Histor
   const online = useIsOnline();
   const gu = useIsGujarati();
   const metaWords = useCheckMetaWords();
-  const { person } = useActivePerson();
 
   const { state, setState, reload } = useFocusLoad(readHistory, [], { failure: "History did not load" });
   const [query, setQuery] = useState("");
@@ -322,7 +320,7 @@ export default function HistoryScreen({ navigation, route }: ScreenProps<"Histor
         <Screen testID="history">
           <ScreenHeader onBack={back} title={t("history.title")} style={styles.header} />
           <AppText variant="bodySmall" color="inkMuted" style={styles.sub}>
-            {person ? t("history.subEmpty", { person: person.name }) : t("history.subEmptyNoPerson")}
+            {t("history.subEmpty")}
           </AppText>
           <EmptyState
             symbol="history"
@@ -493,9 +491,7 @@ export default function HistoryScreen({ navigation, route }: ScreenProps<"Histor
         style={styles.header}
       />
       <AppText variant="bodySmall" color="inkMuted" style={styles.sub}>
-        {person
-          ? t("history.sub", { person: person.name, checks: checksText(all.length) })
-          : t("history.subNoPerson", { checks: checksText(all.length) })}
+        {t("history.sub", { checks: checksText(all.length) })}
       </AppText>
       <Input
         variant="search"

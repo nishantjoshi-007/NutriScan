@@ -30,7 +30,6 @@ import {
   Notice,
   NutrientCard,
   OfflineBanner,
-  PersonChip,
   ScreenHeader,
   Segmented,
   SourceLine,
@@ -585,16 +584,6 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     expect(screen.queryByText("0")).toBeNull();
     const legend = await show(<GaugeLegend estimate />);
     expect(legend.toJSON()).toBeTruthy();
-  });
-
-  test("PersonChip: avatar only, spoken 'Change person. Now: …'", async () => {
-    const onPress = jest.fn();
-    const name = t("kitGallery.sample.person");
-    const screen = await show(<PersonChip name={name} onPress={onPress} />);
-    const chip = screen.getByLabelText(t("kit.person.change", { name }));
-    expect(flat(chip.props.style).width).toBe(44);
-    await fireEvent.press(chip);
-    expect(onPress).toHaveBeenCalled();
   });
 
   test("ScreenHeader: Back control with the word, display title, right symbol button", async () => {

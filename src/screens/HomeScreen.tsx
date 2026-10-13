@@ -1,20 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import type { SearchHistoryItem } from "../types/searchHistory";
 import type { DailyLimits } from "../constants/ckdLimits";
-import peopleService, { type Person } from "../services/peopleService";
+import peopleService from "../services/peopleService";
 import searchHistoryService from "../services/searchHistoryService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useFocusLoad } from "../hooks/useLoad";
 import { historyResultsParams } from "../navigation/historyResults";
 import { bandOfStored, dayAtDisplayPrecision } from "../utils/dishAnalysis";
 import { fitsUsualDay, type DayAmounts } from "../utils/verdict";
-import { logger } from "../utils/logger";
-import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import { makeStyles } from "../theme/ThemeProvider";
 import {
-  Avatar,
   AppText,
   BandTag,
   BrandMark,
@@ -26,8 +23,6 @@ import {
   EmptyState,
   ErrorState,
   Gauge,
-  Icon,
-  Input,
   LanguageToggle,
   ListRow,
   LoadingState,
@@ -36,7 +31,6 @@ import {
   formatNumber,
   useIsGujarati,
 } from "../components/ui";
-import { usePressFeedback } from "../components/ui/press";
 
 const RECENT_COUNT = 5;
 const ZERO_PORTION: DayAmounts = { calories: 0, potassium_mg: 0, phosphorus_mg: 0, sodium_mg: 0, protein_g: 0 };
@@ -47,22 +41,20 @@ const GAUGES = [
   { key: "protein", unit: "g", labelKey: "results.protein" },
 ] as const;
 
-/**
- * The usual-day card's data: no active person (first run when nobody exists yet; otherwise an older
- * state where people exist but none is chosen), or the active person's day.
- */
-type Usual =
-  { person: null; hasPeople: boolean } | { person: Person; totals: DayAmounts; limits: DailyLimits; empty: boolean };
+/** The usual-day card's data (one person, D-059). */
+interface Usual {
+  totals: DayAmounts;
+  limits: DailyLimits;
+  empty: boolean;
+}
 
 async function readUsual(): Promise<Usual> {
-  const person = await peopleService.getActivePerson();
-  if (!person) return { person: null, hasPeople: (await peopleService.listPeople()).length > 0 };
   const [totals, limits, items] = await Promise.all([
-    peopleService.usualDayTotals(person.id),
-    peopleService.getLimits(person.id),
-    peopleService.listUsualDay(person.id),
+    peopleService.usualDayTotals(),
+    peopleService.getLimits(),
+    peopleService.listUsualDay(),
   ]);
-  return { person, totals, limits, empty: items.length === 0 };
+  return { totals, limits, empty: items.length === 0 };
 }
 
 const useStyles = makeStyles((t) => ({
@@ -77,36 +69,23 @@ const useStyles = makeStyles((t) => ({
     ...t.shadows.card,
   },
   usualHead: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginBottom: 4 },
-  person: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: t.spacing.sm,
-    minHeight: 44,
-    flex: 1,
-    minWidth: 0,
-    borderRadius: t.radii.pill,
-    paddingRight: 6,
-  },
-  personName: { flexShrink: 1 },
+  usualTitle: { flex: 1, minWidth: 0 },
   note: { marginTop: 2, marginBottom: 14 },
   tubes: { flexDirection: "row", gap: 6 },
   setUp: { marginTop: t.spacing.lg },
-  create: { gap: t.spacing.md, marginTop: t.spacing.sm },
   section: { marginTop: 26, marginBottom: 10, marginHorizontal: 2 },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: t.spacing.md },
   disclaimer: { marginTop: 20, marginHorizontal: t.spacing.sm },
 }));
 
 /**
- * Home (results.html "Home", home-states.html): the active person's usual day as gauges, recent
- * checks, tiles, and the dock with the shutter. First run creates a person inline; an empty usual
- * day shows unknown gauges ("Not set") and a set-up action, never zeros.
+ * Home (results.html "Home", home-states.html): the usual day as gauges, recent checks, tiles, and
+ * the dock with the shutter. One person (D-059): no first-run form and no person control. An empty
+ * usual day shows unknown gauges ("Not set") and a set-up action, never zeros.
  */
 export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
   const { t } = useTranslation();
-  const theme = useAppTheme();
   const styles = useStyles();
-  const press = usePressFeedback();
   const online = useIsOnline();
   const gu = useIsGujarati();
 
@@ -115,38 +94,6 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
   const { state: history, reload: reloadHistory } = useFocusLoad(() => searchHistoryService.getSearchHistory(), [], {
     failure: "History did not load",
   });
-  const [newName, setNewName] = useState("");
-  // People exist but none is active (an older state): open the switcher once, not on every focus,
-  // so closing it without a choice does not reopen it in a loop. The card below offers it again.
-  const needsChoice = usual.status === "ready" && !usual.data.person && usual.data.hasPeople;
-  const openedSwitcher = useRef(false);
-  useEffect(() => {
-    if (!needsChoice || openedSwitcher.current) return;
-    openedSwitcher.current = true;
-    navigation.navigate("PersonSwitcher");
-  }, [needsChoice, navigation]);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-
-  const createPerson = async () => {
-    const name = newName.trim();
-    if (!name) {
-      setCreateError(t("home.nameRequired"));
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      await peopleService.createPerson(name);
-      setNewName("");
-      reloadUsual();
-    } catch (error) {
-      logger.warn("Could not create a person", error instanceof Error ? error.message : "unknown");
-      setCreateError(t("home.createFailed"));
-    } finally {
-      setCreating(false);
-    }
-  };
 
   const openItem = (item: SearchHistoryItem) => navigation.navigate("Results", historyResultsParams(item));
 
@@ -160,83 +107,32 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
         </View>
       );
     }
-    if (!usual.data.person && usual.data.hasPeople) {
-      return (
-        <View style={styles.usual} testID="home-choose-person">
-          <EmptyState
-            inline
-            symbol="unknown"
-            title={t("home.whoTitle")}
-            action={{ label: t("results.choosePerson"), onPress: () => navigation.navigate("PersonSwitcher") }}
-          />
-        </View>
-      );
-    }
-    if (!usual.data.person) {
-      return (
-        <View style={styles.usual} testID="home-first-run">
-          <AppText variant="personName" accessibilityRole="header">
-            {t("home.whoTitle")}
-          </AppText>
-          <AppText variant="bodySmall" color="inkMuted" style={styles.note}>
-            {t("home.whoNote")}
-          </AppText>
-          <View style={styles.create}>
-            <Input
-              label={t("home.nameLabel")}
-              value={newName}
-              onChangeText={(v) => {
-                setNewName(v);
-                if (createError) setCreateError(null);
-              }}
-              placeholder={t("home.namePlaceholder")}
-              error={createError}
-              maxLength={60}
-              returnKeyType="done"
-              onSubmitEditing={() => void createPerson()}
-              testID="home-name"
-            />
-            <Button
-              label={t("home.addPerson")}
-              onPress={() => void createPerson()}
-              loading={creating}
-              fullWidth
-              testID="home-add-person"
-            />
-          </View>
-        </View>
-      );
-    }
-    const { person, totals, limits, empty } = usual.data;
+    const { totals, limits, empty } = usual.data;
     const fit = fitsUsualDay({ usual: dayAtDisplayPrecision(totals), portion: ZERO_PORTION }, limits);
     return (
       <View style={styles.usual} testID="home-usual">
         <View style={styles.usualHead}>
-          <Pressable
-            onPress={() => navigation.navigate("PersonSwitcher")}
-            accessibilityRole="button"
-            accessibilityLabel={t("kit.person.change", { name: person.name })}
-            style={({ pressed }) => [styles.person, press(pressed)]}
-            testID="home-person"
+          <AppText
+            variant="personName"
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={styles.usualTitle}
+            testID="home-usual-title"
           >
-            <Avatar name={person.name} size={32} />
-            <AppText variant="personName" numberOfLines={1} style={styles.personName}>
-              {t("home.usualDay", { name: person.name })}
-            </AppText>
-            <Icon name="down" size={20} color={theme.colors.inkMuted} />
-          </Pressable>
+            {t("home.usualDay")}
+          </AppText>
           {!empty ? (
             <Button
               label={t("home.edit")}
               variant="secondary"
               size="sm"
-              onPress={() => navigation.navigate("UsualDay", { personId: person.id })}
+              onPress={() => navigation.navigate("UsualDay")}
               testID="home-edit-usual"
             />
           ) : null}
         </View>
         <AppText variant="bodySmall" color="inkMuted" style={styles.note}>
-          {empty ? t("home.unsetNote", { name: person.name }) : t("home.usualNote")}
+          {empty ? t("home.unsetNote") : t("home.usualNote")}
         </AppText>
         <View style={styles.tubes}>
           {GAUGES.map((g) => (
@@ -254,7 +150,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
         {empty ? (
           <Button
             label={t("home.setUp")}
-            onPress={() => navigation.navigate("UsualDay", { personId: person.id })}
+            onPress={() => navigation.navigate("UsualDay")}
             fullWidth
             style={styles.setUp}
             testID="home-set-up"
