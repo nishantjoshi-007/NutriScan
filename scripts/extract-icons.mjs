@@ -39,8 +39,10 @@ function symbolsIn(html) {
   return out;
 }
 
+// Rejected bake-off entries are not a source of icons (they would win tie-breaks by file name).
+const EXCLUDED_PAGES = new Set(["history-a.html", "history-c.html", "history.html"]);
 const files = readdirSync(protoDir)
-  .filter((f) => f.endsWith(".html"))
+  .filter((f) => f.endsWith(".html") && !EXCLUDED_PAGES.has(f))
   .sort();
 const found = new Map(); // id -> [{file, def, key}]
 let sprite = null;

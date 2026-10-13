@@ -38,6 +38,7 @@ import {
   ThemeModePicker,
   Thumb,
   ThemeToggle,
+  Tile,
   BackButton,
   Toggle,
   VerdictBlock,
@@ -349,6 +350,69 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     });
     await fireEvent.press(screen.getByRole("button", { name: "Dal" }));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("Card flat: white with a line ring and no shadow (a list card in a sheet)", async () => {
+    const screen = await show(
+      <Card testID="flat" variant="flat">
+        <AppText>a</AppText>
+      </Card>
+    );
+    const style = flat(screen.getByTestId("flat").props.style);
+    expect(style.backgroundColor).toBe(theme.colors.surface);
+    expect(style.borderColor).toBe(theme.colors.border);
+    expect(style.boxShadow).toBeUndefined();
+  });
+
+  test("Notice done: sage strip, check icon, the one action at the end", async () => {
+    const onUndo = jest.fn();
+    const screen = await show(
+      <Notice variant="done" message="Rotli removed" actions={[{ label: "Undo", onPress: onUndo }]} testID="n" />
+    );
+    const box = screen.getByTestId("n");
+    expect(flat(box.props.style).backgroundColor).toBe(theme.colors.surfaceAlt);
+    expect(svgCount(box)).toBe(1);
+    screen.getByText("Rotli removed");
+    await fireEvent.press(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+  });
+
+  test("Tile wide: full row with a chevron, spoken as title and line", async () => {
+    const onPress = jest.fn();
+    const screen = await show(
+      <Tile wide symbol="history" title="History" subtitle="All 3 checks." onPress={onPress} testID="w" />
+    );
+    const tile = screen.getByRole("button", { name: "History. All 3 checks." });
+    expect(flat(tile.props.style).flexBasis).toBe("100%");
+    expect(svgCount(screen.getByTestId("w"))).toBe(2);
+    await fireEvent.press(tile);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("ListRow: second name, highlight, expanded state, a separate accessory, static rows are text", async () => {
+    const onPress = jest.fn();
+    const onBin = jest.fn();
+    const screen = await show(
+      <Card padding="none">
+        <ListRow
+          title="Toor dal"
+          titleAlt="તુવેર દાળ"
+          highlight="dal"
+          expanded={false}
+          onPress={onPress}
+          accessory={<IconButton symbol="trash" accessibilityLabel="Remove Toor dal" onPress={onBin} />}
+          testID="a"
+        />
+        <ListRow title="Static" testID="s" />
+      </Card>
+    );
+    const row = screen.getByRole("button", { name: "Toor dal, તુવેર દાળ" });
+    expect(row.props.accessibilityState).toMatchObject({ expanded: false });
+    expect(screen.getByText("dal")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Remove Toor dal" }));
+    expect(onBin).toHaveBeenCalledTimes(1);
+    expect(onPress).not.toHaveBeenCalled();
+    expect(screen.getByTestId("s").props.accessibilityRole).toBe("text");
   });
 
   test("Thumb: the picture, a skeleton while one may come, else the fallback symbol", async () => {

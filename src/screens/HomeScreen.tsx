@@ -8,6 +8,7 @@ import peopleService, { type Person } from "../services/peopleService";
 import searchHistoryService from "../services/searchHistoryService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useFocusLoad } from "../hooks/useLoad";
+import { historyResultsParams } from "../navigation/historyResults";
 import { bandOfStored, dayAtDisplayPrecision } from "../utils/dishAnalysis";
 import { fitsUsualDay, type DayAmounts } from "../utils/verdict";
 import { logger } from "../utils/logger";
@@ -147,31 +148,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     }
   };
 
-  const openItem = (item: SearchHistoryItem) => {
-    const a = item.analysis;
-    if (a) {
-      navigation.navigate("Results", {
-        source: a.source,
-        weight: a.grams,
-        grams: a.grams,
-        foodId: a.foodId,
-        modelEstimate: a.modelEstimate,
-        barcode: a.barcode,
-        photoUri: item.imageUri || undefined,
-        foodName: item.foodName,
-        historyId: item.id,
-      });
-      return;
-    }
-    // Older items carry the whole analysis; Results maps it through the same verdict functions.
-    navigation.navigate("Results", {
-      source: "history",
-      weight: item.weight,
-      nutritionData: { ...item.nutritionData, food: item.foodName, calories: item.calories, weight: item.weight },
-      foodName: item.foodName,
-      historyId: item.id,
-    });
-  };
+  const openItem = (item: SearchHistoryItem) => navigation.navigate("Results", historyResultsParams(item));
 
   // ---- Usual-day card ----
   const renderUsual = () => {
@@ -360,6 +337,16 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
         {renderRecent()}
 
         <View style={styles.tiles}>
+          {history.status === "ready" && history.data.length > 0 ? (
+            <Tile
+              wide
+              symbol="history"
+              title={t("home.historyTile")}
+              subtitle={t("home.historyTileSub", { count: history.data.length })}
+              onPress={() => navigation.navigate("History")}
+              testID="tile-history"
+            />
+          ) : null}
           <Tile
             symbol="bowl"
             title={t("home.recipes")}

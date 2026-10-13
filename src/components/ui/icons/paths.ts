@@ -52,6 +52,7 @@ export type IconName =
   | "gallery"
   | "gear"
   | "help"
+  | "history"
   | "lock"
   | "moon"
   | "next"
@@ -66,6 +67,7 @@ export type IconName =
   | "sun"
   | "test"
   | "torch"
+  | "trash"
   | "type"
   | "unknown"
   | "up"
@@ -426,6 +428,29 @@ export const ICON_PATHS: Record<IconName, IconDef> = deepFreeze<Record<IconName,
       },
     ],
   },
+  history: {
+    viewBox: "0 0 24 24",
+    elements: [
+      {
+        tag: "path",
+        attrs: {
+          d: "M3.8 12.5A8.5 8.5 0 1 0 6.2 6",
+        },
+      },
+      {
+        tag: "path",
+        attrs: {
+          d: "M3.5 3.8v3.9h3.9",
+        },
+      },
+      {
+        tag: "path",
+        attrs: {
+          d: "M12 7.5V12l3.2 2",
+        },
+      },
+    ],
+  },
   lock: {
     viewBox: "0 0 24 24",
     elements: [
@@ -679,6 +704,29 @@ export const ICON_PATHS: Record<IconName, IconDef> = deepFreeze<Record<IconName,
         tag: "path",
         attrs: {
           d: "M7.5 6.5h9M12 13.5v2",
+        },
+      },
+    ],
+  },
+  trash: {
+    viewBox: "0 0 24 24",
+    elements: [
+      {
+        tag: "path",
+        attrs: {
+          d: "M4.5 7h15M9.5 7V4.5h5V7",
+        },
+      },
+      {
+        tag: "path",
+        attrs: {
+          d: "M6.5 7l.9 12.6a1 1 0 0 0 1 .9h7.2a1 1 0 0 0 1-.9L17.5 7",
+        },
+      },
+      {
+        tag: "path",
+        attrs: {
+          d: "M10 11v5.5M14 11v5.5",
         },
       },
     ],

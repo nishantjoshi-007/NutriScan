@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
-import searchHistoryService from "../searchHistoryService";
+import searchHistoryService, { MAX_HISTORY_ITEMS } from "../searchHistoryService";
 import { SearchHistoryItem } from "../../types/searchHistory";
 
 const SEARCH_HISTORY_KEY = "@NutriScan:SearchHistory";
@@ -55,13 +55,86 @@ describe("searchHistoryService", () => {
     expect(history[0].timestamp).toBeGreaterThan(history[1].timestamp);
   });
 
-  it("saveSearch caps the history at 50 items", async () => {
+  it("saveSearch caps the history at 500 items, pruning the oldest (D-057)", async () => {
+    const stored = Array.from({ length: MAX_HISTORY_ITEMS }, (_, i) => ({
+      ...makeItem(`Food ${i}`),
+      id: `id-${i}`,
+      timestamp: 1_000 + i,
+    }));
+    await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify({ schemaVersion: 3, items: stored }));
+
+    expect(MAX_HISTORY_ITEMS).toBe(500);
+    await searchHistoryService.saveSearch(makeItem("Newest"));
+    const history = await searchHistoryService.getSearchHistory();
+    expect(history).toHaveLength(500);
+    expect(history[0].foodName).toBe("Newest");
+    expect(history.some((item) => item.id === "id-0")).toBe(false);
+    expect(history.some((item) => item.id === "id-1")).toBe(true);
+  });
+
+  it("keeps more than the old cap of 50", async () => {
     for (let i = 0; i < 55; i++) {
       await searchHistoryService.saveSearch(makeItem(`Food ${i}`));
     }
-    const history = await searchHistoryService.getSearchHistory();
-    expect(history).toHaveLength(50);
-    expect(history.some((item) => item.foodName === "Food 54")).toBe(true);
+    expect(await searchHistoryService.getSearchHistory()).toHaveLength(55);
+  });
+
+  describe("removeItem and restoreItem (History, Undo)", () => {
+    async function seed() {
+      const items = ["Apple", "Banana", "Cherry"].map((name, i) => ({
+        ...makeItem(name),
+        id: name.toLowerCase(),
+        timestamp: 100 + i,
+      }));
+      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify({ schemaVersion: 3, items }));
+    }
+
+    it("removeItem takes one item out and returns it", async () => {
+      await seed();
+      const removed = await searchHistoryService.removeItem("banana");
+      expect(removed).toMatchObject({ id: "banana", foodName: "Banana", timestamp: 101 });
+      const ids = (await searchHistoryService.getSearchHistory()).map((item) => item.id);
+      expect(ids).toEqual(["cherry", "apple"]);
+    });
+
+    it("removeItem returns null and writes nothing for an unknown id", async () => {
+      await seed();
+      const setItem = jest.spyOn(AsyncStorage, "setItem");
+      setItem.mockClear();
+      expect(await searchHistoryService.removeItem("nope")).toBeNull();
+      expect(setItem).not.toHaveBeenCalled();
+      expect(await searchHistoryService.getSearchHistory()).toHaveLength(3);
+    });
+
+    it("restoreItem puts the item back in its original place, with its id and timestamp", async () => {
+      await seed();
+      const removed = await searchHistoryService.removeItem("banana");
+      await searchHistoryService.restoreItem(removed as SearchHistoryItem);
+      const history = await searchHistoryService.getSearchHistory();
+      expect(history.map((item) => item.id)).toEqual(["cherry", "banana", "apple"]);
+      expect(history[1]).toEqual(removed);
+    });
+
+    it("restoreItem does not duplicate an item that is already there", async () => {
+      await seed();
+      const [cherry] = await searchHistoryService.getSearchHistory();
+      await searchHistoryService.restoreItem(cherry);
+      expect(await searchHistoryService.getSearchHistory()).toHaveLength(3);
+    });
+
+    it("both throw on storage failure (a failed read never becomes a write)", async () => {
+      await seed();
+      const setItem = jest.spyOn(AsyncStorage, "setItem");
+      setItem.mockClear();
+      jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
+      await expect(searchHistoryService.removeItem("banana")).rejects.toThrow("disk");
+      jest.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(new Error("disk"));
+      await expect(
+        searchHistoryService.restoreItem({ ...makeItem("X"), id: "x", timestamp: 1 } as SearchHistoryItem)
+      ).rejects.toThrow("disk");
+      expect(setItem).not.toHaveBeenCalled();
+      expect(await searchHistoryService.getSearchHistory()).toHaveLength(3);
+    });
   });
 
   it("saveSearch resolves null when storage fails, without alerting", async () => {

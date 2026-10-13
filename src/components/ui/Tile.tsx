@@ -9,6 +9,8 @@ export interface TileProps {
   symbol: IconName;
   title: string;
   subtitle?: string;
+  /** Full-width row (`.tile-wide`): icon well, title and line, a chevron. Home's History tile. */
+  wide?: boolean;
   onPress: () => void;
   testID?: string;
 }
@@ -23,6 +25,8 @@ const useStyles = makeStyles((t) => ({
     backgroundColor: t.colors.surfaceAlt,
     minHeight: 118,
   },
+  wide: { flexBasis: "100%", flexDirection: "row", alignItems: "center", gap: 14, minHeight: 84 },
+  wideText: { flex: 1, minWidth: 0 },
   well: {
     width: HIT_TARGET,
     height: HIT_TARGET,
@@ -33,8 +37,11 @@ const useStyles = makeStyles((t) => ({
   },
 }));
 
-/** Home tile (`.tile`): sage, white round icon well, title and an optional line. Lay out in a wrapping row. */
-export default function Tile({ symbol, title, subtitle, onPress, testID }: TileProps) {
+/**
+ * Home tile (`.tile`): sage, white round icon well, title and an optional line. Lay out in a wrapping
+ * row; `wide` takes the whole row with a chevron at the end.
+ */
+export default function Tile({ symbol, title, subtitle, wide, onPress, testID }: TileProps) {
   const theme = useAppTheme();
   const styles = useStyles();
   const press = usePressFeedback();
@@ -44,12 +51,12 @@ export default function Tile({ symbol, title, subtitle, onPress, testID }: TileP
       accessibilityRole="button"
       accessibilityLabel={[title, subtitle].filter(Boolean).join(". ")}
       testID={testID}
-      style={({ pressed }) => [styles.tile, press(pressed)]}
+      style={({ pressed }) => [styles.tile, wide && styles.wide, press(pressed)]}
     >
       <View style={styles.well}>
         <Icon name={symbol} size={24} color={theme.colors.accentInk} />
       </View>
-      <View>
+      <View style={wide ? styles.wideText : undefined}>
         <AppText variant="tileTitle">{title}</AppText>
         {subtitle ? (
           <AppText variant="caption" color="inkMuted">
@@ -57,6 +64,7 @@ export default function Tile({ symbol, title, subtitle, onPress, testID }: TileP
           </AppText>
         ) : null}
       </View>
+      {wide ? <Icon name="next" size={24} color={theme.colors.inkMuted} /> : null}
     </Pressable>
   );
 }

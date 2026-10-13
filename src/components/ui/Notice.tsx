@@ -23,6 +23,11 @@ export interface NoticeProps {
   symbol?: IconName;
   /** Small inline actions (retry, switch to manual, open settings). First one is emphasised. */
   actions?: { label: string; onPress: () => void }[];
+  /**
+   * done = the in-place success strip (`.notice.done`): sage, a check in the accent ink, the one
+   * action (Undo) at the end of the line instead of under it. Not a safety state, so no state colour.
+   */
+  variant?: "default" | "done";
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -39,6 +44,13 @@ const useStyles = makeStyles((t) => ({
   icon: { marginTop: 1 },
   body: { flex: 1, gap: 2 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm, marginTop: 10 },
+  done: {
+    alignItems: "center",
+    backgroundColor: t.colors.surfaceAlt,
+    paddingVertical: t.spacing.sm,
+    paddingRight: t.spacing.sm,
+  },
+  doneIcon: { marginTop: 0 },
 }));
 
 /**
@@ -46,9 +58,30 @@ const useStyles = makeStyles((t) => ({
  * A one-line warning / danger / success notice carries the tone colour on the message itself
  * (`.notice.warn`). Replaces `Alert.alert` for non-blocking problems.
  */
-export default function Notice({ message, title, tone = "info", symbol, actions, style, testID }: NoticeProps) {
+export default function Notice({
+  message,
+  title,
+  tone = "info",
+  symbol,
+  actions,
+  variant = "default",
+  style,
+  testID,
+}: NoticeProps) {
   const theme = useAppTheme();
   const styles = useStyles();
+  if (variant === "done") {
+    const action = actions?.[0];
+    return (
+      <View style={[styles.box, styles.done, style]} testID={testID}>
+        <Icon name={symbol ?? "check"} size={22} color={theme.colors.accentInk} style={styles.doneIcon} />
+        <View style={styles.body} accessible accessibilityRole="text" accessibilityLiveRegion="polite">
+          <AppText variant="bodySmall">{message}</AppText>
+        </View>
+        {action ? <Button label={action.label} onPress={action.onPress} size="sm" variant="secondary" /> : null}
+      </View>
+    );
+  }
   const colors = toneColors(theme, tone);
   const isAlert = tone === "danger" || tone === "warning";
   const stateTone = tone === "warning" || tone === "danger" || tone === "success";

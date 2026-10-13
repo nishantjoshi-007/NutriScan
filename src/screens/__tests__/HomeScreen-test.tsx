@@ -330,6 +330,52 @@ describe("<HomeScreen /> dock and tiles", () => {
   });
 });
 
+describe("<HomeScreen /> History tile", () => {
+  test("a wide History tile under Recent checks with the count opens History", async () => {
+    const navigation = makeNavigation();
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+    await screen.findByText("Chapati");
+    const tile = screen.getByTestId("tile-history");
+    expect(tile.props.accessibilityLabel).toBe("History. All 2 checks. Search, or look by day or by dish.");
+    await fireEvent.press(tile);
+    expect(navigation.navigate).toHaveBeenCalledWith("History");
+  });
+
+  test("one check reads in the singular", async () => {
+    mockHistory.mockResolvedValue([newItem]);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("1 check. Search, or look by day or by dish.")).toBeTruthy();
+  });
+
+  test("no checks: no tile (the empty state already says so)", async () => {
+    mockHistory.mockResolvedValue([]);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    await screen.findByText(/No checks yet/);
+    expect(screen.queryByTestId("tile-history")).toBeNull();
+  });
+
+  test("a failed read: no tile", async () => {
+    mockHistory.mockRejectedValueOnce(new Error("storage"));
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    await screen.findByText("Couldn’t load your recent checks.");
+    expect(screen.queryByTestId("tile-history")).toBeNull();
+  });
+
+  test("still loading: no tile", async () => {
+    mockHistory.mockReturnValue(new Promise(() => {}));
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    await screen.findByText("Mummy’s usual day");
+    expect(screen.queryByTestId("tile-history")).toBeNull();
+  });
+
+  test("Gujarati tile", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("ઇતિહાસ")).toBeTruthy();
+    expect(screen.getByText("બધી 2 તપાસ. શોધો, કે દિવસ કે વાનગી પ્રમાણે જુઓ.")).toBeTruthy();
+  });
+});
+
 describe("<HomeScreen /> Gujarati", () => {
   test("Gujarati labels and the table's Gujarati dish name", async () => {
     await i18n.changeLanguage("gu");

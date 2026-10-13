@@ -8,9 +8,10 @@ export interface CardProps {
   children: React.ReactNode;
   /**
    * raised = white card with the shadow scale (default); sunk = sage tile / details container;
-   * dashed = estimate treatment (transparent, dashed line-strong border, no shadow).
+   * dashed = estimate treatment (transparent, dashed line-strong border, no shadow); flat = white with
+   * a 1.5 px line ring and no shadow (`.recent.flat`, a list card inside a sheet).
    */
-  variant?: "raised" | "sunk" | "dashed";
+  variant?: "raised" | "sunk" | "dashed" | "flat";
   /** State tint (verdict-style callouts). Overrides the variant's background; no shadow. */
   tone?: Tone;
   padding?: "none" | "sm" | "md" | "lg";
@@ -27,6 +28,7 @@ const useStyles = makeStyles((t) => ({
   raised: { backgroundColor: t.colors.surface, ...t.shadows.card },
   sunk: { backgroundColor: t.colors.surfaceAlt },
   dashed: { backgroundColor: "transparent", borderWidth: 2, borderStyle: "dashed", borderColor: t.colors.borderStrong },
+  flat: { backgroundColor: t.colors.surface, borderWidth: 1.5, borderColor: t.colors.border },
   none: { padding: 0 },
   sm: { padding: t.spacing.md },
   md: { padding: 14 },

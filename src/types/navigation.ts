@@ -36,6 +36,13 @@ export type RootStackParamList = {
   /** Add or edit a reminder, presented as a form sheet. */
   AddReminder: { reminderId?: string } | undefined;
   Settings: undefined;
+  /**
+   * Every saved check (D-057). `removeId` comes back from the HistoryRemove sheet when the user
+   * confirms; History removes the item and offers Undo, then clears the param.
+   */
+  History: { removeId?: string } | undefined;
+  /** Confirm sheet for removing one check from History (Keep / Remove). */
+  HistoryRemove: { id: string };
   /** Development-only component gallery (registered in App.tsx when `__DEV__`). */
   KitGallery: undefined;
 };

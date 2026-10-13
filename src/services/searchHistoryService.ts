@@ -4,7 +4,7 @@ import { logger } from "../utils/logger";
 import { defineStore, readStore, writeStore } from "./storage";
 
 /**
- * Search history (last 50 analyses) in AsyncStorage. Never shows UI; callers own alerts.
+ * Search history (last 500 analyses, D-057) in AsyncStorage. Never shows UI; callers own alerts.
  * Reads throw on storage failure (D-037): a failed read must never look like an empty history, and
  * a write after a failed read would overwrite the store.
  *
@@ -20,7 +20,8 @@ import { defineStore, readStore, writeStore } from "./storage";
  *      the flag. Those and any summary-only item with K, P and Na all 0 get null minerals and
  *      vitamins and lose their stored flags (unknown, never "safe" or "low").
  */
-const MAX_ITEMS = 50;
+/** Newest kept; older ones are pruned on save (D-057: 500 items of stored JSON stay well under a megabyte). */
+export const MAX_HISTORY_ITEMS = 500;
 
 type LegacyItem = Partial<SearchHistoryItem> & {
   summary?: SearchHistoryItem["summary"];
@@ -159,7 +160,7 @@ class SearchHistoryService {
     try {
       const existing = await this.read();
       const newItem: SearchHistoryItem = { ...item, id: this.generateId(), timestamp: Date.now() };
-      await writeStore(HISTORY_STORE, [newItem, ...existing].slice(0, MAX_ITEMS));
+      await writeStore(HISTORY_STORE, [newItem, ...existing].slice(0, MAX_HISTORY_ITEMS));
       logger.debug("Search saved to history:", newItem.foodName);
       return newItem.id;
     } catch (error) {
@@ -171,6 +172,34 @@ class SearchHistoryService {
   /** Most recent first. Throws on storage failure so the screen can show an error, not "no scans". */
   async getSearchHistory(): Promise<SearchHistoryItem[]> {
     return this.read();
+  }
+
+  /**
+   * Remove one check (History, Edit → confirm). Returns the removed item so the screen can offer
+   * Undo, or null when no item has that id (already gone). Throws on storage failure.
+   */
+  async removeItem(id: string): Promise<SearchHistoryItem | null> {
+    const items = await this.read();
+    const removed = items.find((item) => item.id === id) ?? null;
+    if (!removed) return null;
+    await writeStore(
+      HISTORY_STORE,
+      items.filter((item) => item.id !== id)
+    );
+    logger.debug("Search item removed from history");
+    return removed;
+  }
+
+  /**
+   * Undo a removal: put the item back with its own id and timestamp, so it returns to the same place
+   * in the list. Nothing happens when an item with that id is already there. The cap still applies.
+   * Throws on storage failure.
+   */
+  async restoreItem(item: SearchHistoryItem): Promise<void> {
+    const items = await this.read();
+    if (items.some((existing) => existing.id === item.id)) return;
+    const next = [...items, item].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_HISTORY_ITEMS);
+    await writeStore(HISTORY_STORE, next);
   }
 
   formatTimestamp(timestamp: number): string {

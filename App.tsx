@@ -30,6 +30,8 @@ import { sheetScreenOptions } from "./src/navigation/sheets";
 import UsualDayScreen from "./src/screens/UsualDayScreen";
 import PersonSwitcherScreen from "./src/screens/PersonSwitcherScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
+import HistoryScreen from "./src/screens/HistoryScreen";
+import HistoryRemoveScreen from "./src/screens/HistoryRemoveScreen";
 import { RootStackParamList } from "./src/types/navigation";
 
 // Keep the native splash up until SplashGate hands over to its identical in-app layer. Global scope,
@@ -76,6 +78,8 @@ function RootNavigator() {
       <Stack.Screen name="UsualDay" component={UsualDayScreen} />
       <Stack.Screen name="PersonSwitcher" component={PersonSwitcherScreen} options={sheetScreenOptions(theme)} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="History" component={HistoryScreen} />
+      <Stack.Screen name="HistoryRemove" component={HistoryRemoveScreen} options={sheetScreenOptions(theme)} />
       {KitGalleryScreen ? <Stack.Screen name="KitGallery" component={KitGalleryScreen} /> : null}
     </Stack.Navigator>
   );
