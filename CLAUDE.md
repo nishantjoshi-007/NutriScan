@@ -160,7 +160,7 @@ screens and Phase 4 adds the validation layer.
 
 - Every user-facing string goes through `t("namespace.key")`; add the key to **both**
   `en.json` and `gu.json` in the same change. Namespaces: `common`, `home`, `camera`,
-  `weightInput`, `textSearch`, `results`, `recipeSearch`, `recipeDetails`, `foodLog`,
+  `weightInput`, `textSearch`, `results`, `recipeSearch`, `recipeDetails`, `foodLog`, `verdict`,
   `addFoodModal`, `reminders`, `searchHistory`, `language`, `ai`.
 - Services never call `Alert.alert`; they throw, screens decide what to show.
 - Error presentation (D-038): load failures render `ErrorState` (`inline` for one section) with

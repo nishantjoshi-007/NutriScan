@@ -6,19 +6,18 @@
  *   Sodium     (FDA):  low ≤ 140 mg · medium 141–459 · high ≥ 460   (≥ 20% DV)
  *
  * Non-integer values fall in the band whose bounds they sit between (250.5 mg K is medium).
- * The overall band is the worst of the three. These are eval rules only; the app's own verdict
- * moves to src/utils/safety in Phase 11 slice 1, and this file should then import from there.
+ * The overall band is the worst of the three. The thresholds are the app's own SERVING_BANDS
+ * (src/constants/ckdLimits.ts), so the eval ground truth and src/utils/verdict.ts cannot drift.
+ * Ground truth is always a known number, so these helpers have no "unknown" band.
  */
+import { type HeadlineNutrient, SERVING_BANDS } from "../src/constants/ckdLimits";
+
+export type { HeadlineNutrient };
 export type Band = "low" | "medium" | "high";
-export type HeadlineNutrient = "potassium" | "phosphorus" | "sodium";
 
 export const HEADLINE_NUTRIENTS: readonly HeadlineNutrient[] = ["potassium", "phosphorus", "sodium"];
 
-export const BAND_THRESHOLDS: Readonly<Record<HeadlineNutrient, { lowMax: number; highMin: number }>> = {
-  potassium: { lowMax: 150, highMin: 251 },
-  phosphorus: { lowMax: 100, highMin: 200 },
-  sodium: { lowMax: 140, highMin: 460 },
-};
+export const BAND_THRESHOLDS: Readonly<Record<HeadlineNutrient, { lowMax: number; highMin: number }>> = SERVING_BANDS;
 
 const RANK: Record<Band, number> = { low: 0, medium: 1, high: 2 };
 

@@ -479,5 +479,31 @@
       "tooLow": "Weight must be at least 1 g.",
       "tooHigh": "Weight seems too high (maximum 5000 g)."
     }
+  },
+  "verdict": {
+    "band": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "unknown": "Not available"
+    },
+    "notAvailable": "Not available",
+    "additive": {
+      "present": "Contains phosphate additive",
+      "absent": "No phosphate additive listed",
+      "unknown": "Ingredients not available"
+    },
+    "pral": {
+      "acid": "Acid-forming",
+      "alkaline": "Alkaline-forming",
+      "neutral": "Neutral",
+      "unknown": "Not available"
+    },
+    "day": {
+      "within": "Within the daily limit",
+      "over": "Over the daily limit",
+      "unknown": "Not available",
+      "overBy": "Over by {{amount}}"
+    }
   }
 }
