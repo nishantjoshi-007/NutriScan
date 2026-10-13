@@ -168,6 +168,37 @@ class ReminderService {
   }
 
   /**
+   * Current notification permission without prompting (the Reminders list reads it on focus to show
+   * the "notifications are off" notice). Throws if the OS call fails; the screen decides.
+   */
+  async getPermissionStatus(): Promise<NotificationPermissionResult> {
+    const existing = await Notifications.getPermissionsAsync();
+    return { granted: existing.status === "granted", canAskAgain: existing.canAskAgain };
+  }
+
+  /**
+   * Schedule enabled reminders that have no notification yet (saved while notifications were off,
+   * then allowed in Settings). Call only when permission is granted. Writes only when something was
+   * scheduled; returns how many were.
+   */
+  async scheduleMissingNotifications(): Promise<number> {
+    const reminders = await readStore(remindersStore);
+    const now = new Date();
+    let scheduled = 0;
+    for (let i = 0; i < reminders.length; i++) {
+      const reminder = reminders[i];
+      if (!reminder.enabled || reminder.notificationId) continue;
+      const armed = await this.arm(reminder, now);
+      if (armed.notificationId) {
+        reminders[i] = armed;
+        scheduled += 1;
+      }
+    }
+    if (scheduled > 0) await this.saveReminders(reminders);
+    return scheduled;
+  }
+
+  /**
    * Generate unique ID
    */
   private generateId(): string {

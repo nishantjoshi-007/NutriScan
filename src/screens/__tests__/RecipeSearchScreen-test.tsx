@@ -1,162 +1,328 @@
 import React from "react";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import "../../i18n/i18n";
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react-native";
+import i18n from "../../i18n/i18n";
+import type { RecipeSearchResult } from "../../types/nutrition";
 import type { ScreenProps } from "../../types/navigation";
-import RecipeSearchScreen from "../RecipeSearchScreen";
+import RecipeSearchScreen, { THUMBNAIL_STYLE, recipeListBand } from "../RecipeSearchScreen";
 
-const mockSearchRenalFriendlyRecipes = jest.fn();
+const mockSearch = jest.fn();
+const mockGenerate = jest.fn();
+const mockCached = jest.fn();
 let mockOnline = true;
 
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("../../services/geminiService", () => ({
   __esModule: true,
-  default: { searchRenalFriendlyRecipes: (...args: unknown[]) => mockSearchRenalFriendlyRecipes(...args) },
+  default: { searchRenalFriendlyRecipes: (...args: unknown[]) => mockSearch(...args) },
 }));
 jest.mock("../../services/imageGenerationService", () => ({
   __esModule: true,
-  generateFoodImage: jest.fn(() => Promise.resolve(null)),
-  getCachedImage: jest.fn(() => Promise.resolve(null)),
+  generateFoodImage: (...args: unknown[]) => mockGenerate(...args),
+  getCachedImage: (...args: unknown[]) => mockCached(...args),
 }));
+jest.mock("expo-image", () => {
+  const { View } = jest.requireActual<typeof import("react-native")>("react-native");
+  const ReactModule = jest.requireActual<typeof import("react")>("react");
+  return {
+    __esModule: true,
+    Image: (props: Record<string, unknown>) => ReactModule.createElement(View, props),
+  };
+});
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-const recipe = {
-  name: "Cabbage sabzi",
-  description: "Low potassium",
-  cookingTime: "20",
-  difficulty: "easy",
-  servings: 2,
-  cuisineType: "Gujarati",
-  renalFriendliness: "excellent",
-  keyBenefits: [],
-  mainIngredients: [],
-  estimatedNutrition: { calories: 120, potassium: "moderate", phosphorus: "low", sodium: "nonsense" },
-};
-
-async function renderScreen() {
-  const navigation = { navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) };
-  const route = { key: "RecipeSearch", name: "RecipeSearch", params: undefined };
-  const props = { navigation, route } as unknown as ScreenProps<"RecipeSearch">;
-  return { navigation, screen: await render(<RecipeSearchScreen {...props} />) };
+function recipe(name: string, levels: Partial<Record<"potassium" | "phosphorus" | "sodium", string>>, extra = {}) {
+  return {
+    name,
+    description: "",
+    cookingTime: "35 min",
+    difficulty: "easy",
+    servings: 4,
+    cuisineType: "Gujarati",
+    renalFriendliness: "excellent",
+    keyBenefits: [],
+    mainIngredients: ["Rice", "moong dal", "lauki"],
+    estimatedNutrition: { calories: 200, ...levels },
+    ...extra,
+  } as unknown as RecipeSearchResult;
 }
 
-describe("<RecipeSearchScreen /> nutrient levels", () => {
-  test("'moderate' renders as Moderate and an unrecognised level as Not assessed", async () => {
-    mockSearchRenalFriendlyRecipes.mockResolvedValue([recipe]);
-    const { screen } = await renderScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
-    await fireEvent.press(screen.getByText("Search Recipes"));
+const lauki = recipe("Lauki khichdi", { potassium: "low", phosphorus: "low", sodium: "low" });
+const masala = recipe("Vegetable masala khichdi", { potassium: "moderate", phosphorus: "low", sodium: "low" });
+const bajra = recipe("Bajra khichdi", { potassium: "low", phosphorus: "nonsense", sodium: "low" });
+const papad = recipe("Papad curry", { potassium: "high", sodium: undefined });
 
-    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledWith("cabbage"));
-    await screen.findByText("Cabbage sabzi");
-    expect(screen.getByText("Moderate")).toBeTruthy();
-    expect(screen.getByText("Low")).toBeTruthy();
-    expect(screen.getByText("Not assessed")).toBeTruthy();
-    expect(screen.queryByText("nonsense")).toBeNull();
-  });
+async function renderScreen() {
+  const navigation = { navigate: jest.fn(), goBack: jest.fn() };
+  const route = { key: "RecipeSearch", name: "RecipeSearch", params: undefined };
+  const props = { navigation, route } as unknown as ScreenProps<"RecipeSearch">;
+  const screen = await render(<RecipeSearchScreen {...props} />);
+  return { navigation, screen };
+}
 
-  test("renal friendliness 'excellent' renders its label and the quick chips send English queries", async () => {
-    mockSearchRenalFriendlyRecipes.mockClear();
-    mockSearchRenalFriendlyRecipes.mockResolvedValue([recipe]);
-    const { screen } = await renderScreen();
+async function searchFor(screen: Awaited<ReturnType<typeof renderScreen>>["screen"], text: string) {
+  await fireEvent.changeText(screen.getByLabelText("Search recipes"), text);
+  await fireEvent(screen.getByLabelText("Search recipes"), "submitEditing");
+}
 
-    await fireEvent.press(screen.getByText("Gujarati dishes"));
-    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledWith("Gujarati dishes"));
-    await screen.findByText("Cabbage sabzi");
-    expect(screen.getByText("Excellent Choice")).toBeTruthy();
-    expect(screen.getByTestId("friendliness-0").props.accessibilityLabel).toBe("Excellent Choice");
-  });
-});
-
-describe("<RecipeSearchScreen /> favourites", () => {
-  test("favourite button is labelled and searching again clears the favourite", async () => {
-    mockSearchRenalFriendlyRecipes.mockClear();
-    mockSearchRenalFriendlyRecipes.mockResolvedValue([recipe]);
-    const { screen } = await renderScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
-    await fireEvent.press(screen.getByText("Search Recipes"));
-    await screen.findByText("Cabbage sabzi");
-
-    expect(screen.getByTestId("favorite-0").props.accessibilityLabel).toBe("Save as favourite");
-    await fireEvent.press(screen.getByTestId("favorite-0"));
-    expect(screen.getByTestId("favorite-0").props.accessibilityLabel).toBe("Remove favourite");
-
-    await fireEvent.press(screen.getByText("Search Recipes"));
-    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledTimes(2));
-    await screen.findByText("Cabbage sabzi");
-    expect(screen.getByTestId("favorite-0").props.accessibilityLabel).toBe("Save as favourite");
-  });
-
-  test("opening a recipe passes its name and servings to RecipeDetails", async () => {
-    mockSearchRenalFriendlyRecipes.mockClear();
-    mockSearchRenalFriendlyRecipes.mockResolvedValue([recipe]);
-    const { screen, navigation } = await renderScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
-    await fireEvent.press(screen.getByText("Search Recipes"));
-    await screen.findByText("Cabbage sabzi");
-
-    await fireEvent.press(screen.getByTestId("recipe-card-0"));
-    expect(navigation.navigate).toHaveBeenCalledWith("RecipeDetails", {
-      recipeName: "Cabbage sabzi",
-      servings: 2,
-      imageUrl: undefined,
+/** Report rows as on screen, the way FlatList's viewability tracking does. */
+async function showRows(screen: Awaited<ReturnType<typeof renderScreen>>["screen"], items: RecipeSearchResult[]) {
+  const list = screen.getByTestId("recipe-search-list");
+  await act(async () => {
+    list.props.onViewableItemsChanged({
+      viewableItems: items.map((item, index) => ({ item, index, key: item.name, isViewable: true })),
+      changed: [],
     });
   });
+}
+
+beforeEach(async () => {
+  mockOnline = true;
+  mockSearch.mockReset();
+  mockGenerate.mockReset().mockResolvedValue(null);
+  mockCached.mockReset().mockResolvedValue(null);
+  await i18n.changeLanguage("en");
 });
 
-describe("<RecipeSearchScreen /> errors and offline", () => {
-  beforeEach(() => {
-    mockOnline = true;
-    mockSearchRenalFriendlyRecipes.mockReset();
+describe("recipeListBand", () => {
+  test("combines the model's levels with the verdict rule and never falls back to low", () => {
+    expect(recipeListBand({ calories: 1, potassium: "low", phosphorus: "low", sodium: "low" })).toBe("low");
+    expect(recipeListBand({ calories: 1, potassium: "moderate", phosphorus: "low", sodium: "low" })).toBe("medium");
+    expect(recipeListBand({ calories: 1, potassium: "high", phosphorus: "low", sodium: "low" })).toBe("high");
+    // A missing level makes it unknown, but a known high still wins.
+    expect(recipeListBand({ potassium: "low", phosphorus: "low" } as never)).toBe("unknown");
+    expect(recipeListBand({ potassium: "high" } as never)).toBe("high");
+    expect(recipeListBand({ potassium: "constructor", phosphorus: "low", sodium: "low" } as never)).toBe("unknown");
+    expect(recipeListBand(undefined)).toBe("unknown");
+  });
+});
+
+describe("<RecipeSearchScreen /> states", () => {
+  test("idle: title, labelled search field, one sentence, no model call", async () => {
+    const { screen } = await renderScreen();
+    expect(screen.getByText("Kidney-friendly recipes")).toBeTruthy();
+    expect(screen.getByLabelText("Search recipes").props.placeholder).toBe("Search a dish or ingredient");
+    expect(screen.getByTestId("recipe-search-idle")).toBeTruthy();
+    expect(screen.getByText(/Kidney-friendly here means one serving/)).toBeTruthy();
+    expect(mockSearch).not.toHaveBeenCalled();
   });
 
-  test("a rejected search shows an inline error whose Try again repeats the same search", async () => {
-    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
-    mockSearchRenalFriendlyRecipes.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce([recipe]);
+  test("an empty query does not search; the clear button empties the field", async () => {
     const { screen } = await renderScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
-    await fireEvent.press(screen.getByText("Search Recipes"));
+    await searchFor(screen, "   ");
+    expect(mockSearch).not.toHaveBeenCalled();
+    await fireEvent.changeText(screen.getByLabelText("Search recipes"), "lauki");
+    await fireEvent.press(screen.getByLabelText("Clear search"));
+    expect(screen.getByLabelText("Search recipes").props.value).toBe("");
+  });
 
-    await screen.findByTestId("recipe-search-error");
-    screen.getByText("Search failed");
-    screen.getByText("Something went wrong. Try again.");
-    expect(screen.queryByText("Discover Kidney-Friendly Recipes")).toBeNull();
+  test("loading shows skeleton cards under the heading, then the results with tags and meta", async () => {
+    let resolve: (value: RecipeSearchResult[]) => void = () => {};
+    mockSearch.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { screen } = await renderScreen();
+    await searchFor(screen, " khichdi ");
 
-    await fireEvent.press(screen.getByText("Try again"));
-    await waitFor(() => expect(mockSearchRenalFriendlyRecipes).toHaveBeenCalledTimes(2));
-    expect(mockSearchRenalFriendlyRecipes).toHaveBeenLastCalledWith("cabbage");
-    await screen.findByText("Cabbage sabzi");
-    expect(screen.queryByTestId("recipe-search-error")).toBeNull();
+    expect(mockSearch).toHaveBeenCalledWith("khichdi");
+    expect(screen.getByText("Recipes for “khichdi”")).toBeTruthy();
+    expect(screen.getByText("Finding recipes…")).toBeTruthy();
+    expect(screen.getByTestId("recipe-search-loading", { includeHiddenElements: true })).toBeTruthy();
+
+    await act(async () => resolve([lauki, masala, bajra, papad]));
+    expect(screen.queryByTestId("recipe-search-loading", { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByText("Lauki khichdi")).toBeTruthy();
+    expect(screen.getAllByText("Gujarati · 35 min · Serves 4")).toHaveLength(4);
+    expect(screen.getAllByText("Rice, moong dal, lauki")).toHaveLength(4);
+    expect(screen.getByTestId("recipe-tag-0-low")).toBeTruthy();
+    expect(screen.getByText("Kidney-friendly")).toBeTruthy();
+    expect(screen.getByTestId("recipe-tag-1-medium")).toBeTruthy();
+    expect(screen.getByText("Small portion")).toBeTruthy();
+    expect(screen.getByTestId("recipe-tag-2-unknown")).toBeTruthy();
+    expect(screen.getByText("Not checked")).toBeTruthy();
+    expect(screen.getByTestId("recipe-tag-3-high")).toBeTruthy();
+    expect(screen.getByText("Information only. Follow your nephrologist’s advice.")).toBeTruthy();
+  });
+
+  test("each card is one button named by dish, meta, tag and ingredients, and opens the details", async () => {
+    mockSearch.mockResolvedValue([lauki]);
+    const { screen, navigation } = await renderScreen();
+    await searchFor(screen, "khichdi");
+    const card = await screen.findByRole("button", {
+      name: "Lauki khichdi. Gujarati · 35 min · Serves 4. Kidney-friendly. Rice, moong dal, lauki",
+    });
+    await fireEvent.press(card);
+    expect(navigation.navigate).toHaveBeenCalledWith("RecipeDetails", { recipeName: "Lauki khichdi", servings: 4 });
+  });
+
+  test("nothing found: one sentence naming the query and Clear search back to idle", async () => {
+    mockSearch.mockResolvedValue([]);
+    const { screen } = await renderScreen();
+    await searchFor(screen, "paneer tikka");
+    expect(
+      await screen.findByText(
+        "Nothing kidney-friendly came up for “paneer tikka”; try one main ingredient, like “lauki”."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("Recipes for “paneer tikka”")).toBeNull();
+    // The field's clear button and the empty state's button do the same thing.
+    const empty = within(screen.getByTestId("recipe-search-empty"));
+    await fireEvent.press(empty.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByTestId("recipe-search-idle")).toBeTruthy();
+    expect(screen.getByLabelText("Search recipes").props.value).toBe("");
+  });
+
+  test("error: the sentence, the reason, Try again repeats the same search, Back leaves", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    mockSearch.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce([lauki]);
+    const { screen, navigation } = await renderScreen();
+    await searchFor(screen, "khichdi");
+    expect(await screen.findByText("The recipe search did not answer, so nothing came back this time.")).toBeTruthy();
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+
+    const error = within(screen.getByTestId("recipe-search-error"));
+    await fireEvent.press(error.getByRole("button", { name: "Back" }));
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(error.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Lauki khichdi");
+    expect(mockSearch).toHaveBeenNthCalledWith(2, "khichdi");
     consoleError.mockRestore();
   });
 
-  test("offline disables the search button and quick chips and shows the notice; no model call", async () => {
-    mockOnline = false;
+  test("a slower earlier response never replaces a newer one", async () => {
+    let resolveFirst: (value: RecipeSearchResult[]) => void = () => {};
+    mockSearch.mockReturnValueOnce(new Promise((r) => (resolveFirst = r))).mockResolvedValueOnce([masala]);
     const { screen } = await renderScreen();
+    await searchFor(screen, "first");
+    await searchFor(screen, "second");
+    await screen.findByText("Vegetable masala khichdi");
+    await act(async () => resolveFirst([lauki]));
+    expect(screen.queryByText("Lauki khichdi")).toBeNull();
+  });
+});
 
-    screen.getByTestId("recipe-search-offline");
-    screen.getByText("Connect to the internet to use this.");
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "cabbage");
-    expect(screen.getByTestId("recipe-search-button").props.accessibilityState.disabled).toBe(true);
-    const chip = screen.getByText("Gujarati dishes");
-    await fireEvent.press(chip);
-    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
-    // The keyboard's search key is blocked too.
-    await fireEvent(screen.getByPlaceholderText(/search/i), "submitEditing");
-    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
+describe("<RecipeSearchScreen /> lazy thumbnails (D-043)", () => {
+  test("nothing is generated until a row is on screen, then only that row, once, cache-first", async () => {
+    mockSearch.mockResolvedValue([lauki, masala, bajra]);
+    mockGenerate.mockResolvedValue("file:///cache/masala.jpg");
+    const { screen } = await renderScreen();
+    await searchFor(screen, "khichdi");
+    await screen.findByText("Lauki khichdi");
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(mockCached).not.toHaveBeenCalled();
+
+    await showRows(screen, [masala]);
+    await waitFor(() => expect(mockGenerate).toHaveBeenCalledTimes(1));
+    expect(mockGenerate).toHaveBeenCalledWith("Vegetable masala khichdi", THUMBNAIL_STYLE);
+
+    const image = await screen.findByTestId("recipe-thumb-image", { includeHiddenElements: true });
+    expect(image.props.source).toEqual({ uri: "file:///cache/masala.jpg" });
+    expect(image.props.cachePolicy).toBe("memory-disk");
+    expect(image.props.contentFit).toBe("cover");
+    expect(typeof image.props.transition).toBe("number");
+
+    // Scrolling the same row back into view does not ask again.
+    await showRows(screen, [lauki]);
+    await showRows(screen, [masala]);
+    await waitFor(() => expect(mockGenerate).toHaveBeenCalledTimes(2));
+    expect(mockGenerate.mock.calls.map((c) => c[0])).toEqual(["Vegetable masala khichdi", "Lauki khichdi"]);
   });
 
-  test("an empty query shows the inline input error, makes no model call, and clears on typing", async () => {
+  test("a failed picture leaves the bowl, not a spinner", async () => {
+    mockSearch.mockResolvedValue([lauki]);
+    mockGenerate.mockRejectedValue(new Error("quota"));
     const { screen } = await renderScreen();
+    await searchFor(screen, "khichdi");
+    await screen.findByText("Lauki khichdi");
+    await showRows(screen, [lauki]);
+    await waitFor(() => expect(mockGenerate).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("recipe-thumb-image", { includeHiddenElements: true })).toBeNull();
+  });
+});
 
-    await fireEvent(screen.getByPlaceholderText(/search/i), "submitEditing");
-    screen.getByText("Please enter a search query");
-    screen.getByRole("alert");
-    expect(mockSearchRenalFriendlyRecipes).not.toHaveBeenCalled();
+describe("<RecipeSearchScreen /> offline (D-036)", () => {
+  test("offline from the start: field disabled, a notice, no search, no idle prompt", async () => {
+    mockOnline = false;
+    const { screen } = await renderScreen();
+    const field = screen.getByLabelText("Search recipes");
+    expect(field.props.editable).toBe(false);
+    expect(screen.getByText("Recipe search needs a connection.")).toBeTruthy();
+    expect(screen.queryByTestId("recipe-search-idle")).toBeNull();
+    await fireEvent(field, "submitEditing");
+    expect(mockSearch).not.toHaveBeenCalled();
+  });
 
-    await fireEvent.changeText(screen.getByPlaceholderText(/search/i), "c");
-    expect(screen.queryByText("Please enter a search query")).toBeNull();
+  test("going offline keeps the results and shows cached pictures only", async () => {
+    mockSearch.mockResolvedValue([lauki, masala]);
+    mockCached.mockImplementation((name: string) =>
+      Promise.resolve(name === "Lauki khichdi" ? "file:///cache/lauki.jpg" : null)
+    );
+    const { screen } = await renderScreen();
+    await searchFor(screen, "khichdi");
+    await screen.findByText("Lauki khichdi");
+
+    mockOnline = false;
+    await screen.rerender(
+      <RecipeSearchScreen
+        {...({
+          navigation: { navigate: jest.fn(), goBack: jest.fn() },
+          route: {},
+        } as unknown as ScreenProps<"RecipeSearch">)}
+      />
+    );
+    expect(
+      screen.getByText(
+        "Recipe search needs a connection. The recipes found earlier are below; only pictures saved before are shown."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Lauki khichdi")).toBeTruthy();
+
+    await showRows(screen, [lauki, masala]);
+    await waitFor(() => expect(mockCached).toHaveBeenCalledTimes(2));
+    expect(mockCached).toHaveBeenCalledWith("Lauki khichdi", THUMBNAIL_STYLE);
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(await screen.findAllByTestId("recipe-thumb-image", { includeHiddenElements: true })).toHaveLength(1);
+  });
+});
+
+describe("<RecipeSearchScreen /> reconnect", () => {
+  test("a cache miss while offline is generated once the connection returns", async () => {
+    mockSearch.mockResolvedValue([lauki]);
+    const view = await renderScreen();
+    const { screen } = view;
+    await searchFor(screen, "khichdi");
+    await screen.findByText("Lauki khichdi");
+    const rerender = async () =>
+      screen.rerender(
+        <RecipeSearchScreen
+          {...({ navigation: view.navigation, route: {} } as unknown as ScreenProps<"RecipeSearch">)}
+        />
+      );
+
+    mockOnline = false;
+    await rerender();
+    await showRows(screen, [lauki]);
+    await waitFor(() => expect(mockCached).toHaveBeenCalledTimes(1));
+    expect(mockGenerate).not.toHaveBeenCalled();
+
+    mockOnline = true;
+    await rerender();
+    await waitFor(() => expect(mockGenerate).toHaveBeenCalledWith("Lauki khichdi", THUMBNAIL_STYLE));
+  });
+});
+
+describe("<RecipeSearchScreen /> Gujarati", () => {
+  test("title, field, heading, meta and tags read in Gujarati", async () => {
+    await i18n.changeLanguage("gu");
+    mockSearch.mockResolvedValue([lauki, bajra]);
+    const { screen } = await renderScreen();
+    expect(screen.getByText("કિડની માટે યોગ્ય વાનગીઓ")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("વાનગીઓ શોધો"), "khichdi");
+    await fireEvent(screen.getByLabelText("વાનગીઓ શોધો"), "submitEditing");
+    expect(await screen.findByText("“khichdi” માટે વાનગીઓ")).toBeTruthy();
+    expect(screen.getAllByText("Gujarati · 35 min · 4 જણ માટે")).toHaveLength(2);
+    expect(screen.getByText("કિડની માટે યોગ્ય")).toBeTruthy();
+    expect(screen.getByText("તપાસ્યું નથી")).toBeTruthy();
+    await i18n.changeLanguage("en");
   });
 });

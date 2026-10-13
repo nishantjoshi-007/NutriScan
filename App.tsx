@@ -21,11 +21,18 @@ import CameraScreen from "./src/screens/CameraScreen";
 import BarcodeScreen from "./src/screens/BarcodeScreen";
 import WeightInputScreen from "./src/screens/WeightInputScreen";
 import ResultsScreen from "./src/screens/ResultsScreen";
+import ConfirmScreen from "./src/screens/ConfirmScreen";
+import PortionScreen from "./src/screens/PortionScreen";
 import TextSearchScreen from "./src/screens/TextSearchScreen";
 import RecipeSearchScreen from "./src/screens/RecipeSearchScreen";
 import RecipeDetailsScreen from "./src/screens/RecipeDetailsScreen";
 import FoodLogScreen from "./src/screens/FoodLogScreen";
 import RemindersScreen from "./src/screens/RemindersScreen";
+import AddReminderScreen from "./src/screens/AddReminderScreen";
+import { sheetScreenOptions } from "./src/navigation/sheets";
+import UsualDayScreen from "./src/screens/UsualDayScreen";
+import PersonSwitcherScreen from "./src/screens/PersonSwitcherScreen";
+import SettingsScreen from "./src/screens/SettingsScreen";
 import { RootStackParamList } from "./src/types/navigation";
 
 // Keep the native splash up until SplashGate hands over to its identical in-app layer. Global scope,
@@ -76,7 +83,13 @@ function RootNavigator() {
       <Stack.Screen name="RecipeDetails" component={RecipeDetailsScreen} />
       <Stack.Screen name="FoodLog" component={FoodLogScreen} />
       <Stack.Screen name="Reminders" component={RemindersScreen} />
+      <Stack.Screen name="AddReminder" component={AddReminderScreen} options={sheetScreenOptions(theme)} />
       <Stack.Screen name="Results" component={ResultsScreen} />
+      <Stack.Screen name="Confirm" component={ConfirmScreen} />
+      <Stack.Screen name="Portion" component={PortionScreen} />
+      <Stack.Screen name="UsualDay" component={UsualDayScreen} />
+      <Stack.Screen name="PersonSwitcher" component={PersonSwitcherScreen} options={sheetScreenOptions(theme)} />
+      <Stack.Screen name="Settings" component={SettingsScreen} />
       {KitGalleryScreen ? <Stack.Screen name="KitGallery" component={KitGalleryScreen} /> : null}
     </Stack.Navigator>
   );
