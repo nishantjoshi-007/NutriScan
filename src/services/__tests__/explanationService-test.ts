@@ -1,0 +1,138 @@
+import { retryPolicy } from "../ai/geminiClient";
+import explanationService, {
+  buildExplanationPrompt,
+  buildFacts,
+  numbersIn,
+  rejectReason,
+  type ExplainInput,
+} from "../explanationService";
+import { fitsUsualDay, phosphateAdditiveFlag, pral, servingVerdict } from "../../utils/verdict";
+
+const nutrients = { kcal: 150.4, protein_g: 7.24, potassium_mg: 310.2, phosphorus_mg: 120, sodium_mg: 420 };
+
+function input(over: Partial<ExplainInput> = {}): ExplainInput {
+  return {
+    dishName: "Toor dal",
+    grams: 180,
+    nutrients,
+    verdict: servingVerdict(nutrients),
+    dayFit: fitsUsualDay({
+      usual: { calories: 1500, potassium_mg: 1990, phosphorus_mg: 500, sodium_mg: 1200, protein_g: 30 },
+      portion: { calories: 150.4, potassium_mg: 310.2, phosphorus_mg: 120, sodium_mg: 420, protein_g: 7.24 },
+    }),
+    pral: pral({ ...nutrients, magnesium_mg: 40, calcium_mg: 30 }),
+    additive: phosphateAdditiveFlag(["pigeon peas", "salt"]),
+    language: "en",
+    ...over,
+  };
+}
+
+function okText(text: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({ text }) }] } }],
+    }),
+  } as unknown as Response;
+}
+
+const fetchMock = jest.fn<Promise<Response>, [string, RequestInit]>();
+
+beforeAll(() => {
+  retryPolicy.baseDelayMs = 0;
+});
+beforeEach(() => {
+  fetchMock.mockReset();
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+});
+afterEach(() => jest.restoreAllMocks());
+
+describe("buildFacts / buildExplanationPrompt", () => {
+  test("states the computed verdict, rounded numbers and day fit; nothing the app did not compute", () => {
+    const facts = buildFacts(input());
+    expect(facts).toContain("Toor dal, 180 g");
+    expect(facts).toContain("potassium 310 mg (per-portion band: high)");
+    expect(facts).toContain("protein 7.2 g");
+    expect(facts).toContain("The app's rating for this portion: HIGH, set by potassium.");
+    expect(facts).toContain("potassium goes over the daily limit by 300 mg");
+    expect(facts).toContain("Phosphate additives: no phosphate additive is listed.");
+    expect(facts).not.toMatch(/2000|800|1500 mg|limit of/);
+  });
+
+  test("a partial acid PRAL says it may be overstated", () => {
+    const facts = buildFacts(input({ pral: pral(nutrients) }));
+    expect(facts).toContain("Acid load (PRAL): acid-forming (may be overstated");
+  });
+
+  test("an unknown verdict is stated as not rated, never as low", () => {
+    const partial = { ...nutrients, potassium_mg: null };
+    const facts = buildFacts(input({ nutrients: partial, verdict: servingVerdict(partial), dayFit: null }));
+    expect(facts).toContain("potassium not known");
+    expect(facts).toContain("NOT RATED, because potassium is not known");
+    expect(facts).not.toContain("usual day");
+  });
+
+  test("the prompt asks to explain, not judge, and flags an estimate", () => {
+    const prompt = buildExplanationPrompt(input({ isEstimate: true, language: "gu" }));
+    expect(prompt).toMatch(/you do not decide anything/);
+    expect(prompt).toMatch(/Never contradict the rating/);
+    expect(prompt).toMatch(/No medical advice/);
+    expect(prompt).toMatch(/unverified AI estimate/);
+    expect(prompt).toMatch(/Say that the numbers are an estimate/);
+    expect(prompt).toMatch(/Gujarati/);
+    expect(prompt).not.toMatch(/kidney|CKD|disease|patient/i);
+  });
+});
+
+describe("answer checks", () => {
+  test("numbersIn reads ASCII and Gujarati digits and thousands separators", () => {
+    expect(numbersIn("310 mg, ૧૮૦ ગ્રામ, 1,200 and 7.2 g")).toEqual([310, 180, 1200, 7.2]);
+  });
+
+  test("rejects invented numbers and safety words", () => {
+    const facts = buildFacts(input());
+    expect(rejectReason("Potassium is high at 310 mg in 180 g.", facts)).toBeNull();
+    expect(rejectReason("That is 15% of your 2000 mg limit.", facts)).toBe("unknown_number");
+    expect(rejectReason("It is safe in small amounts.", facts)).toBe("safety_word");
+    expect(rejectReason("આ ખોરાક સલામત છે.", facts)).toBe("safety_word");
+  });
+});
+
+describe("explainResult", () => {
+  test("returns the text, sent with thinking minimal and no temperature", async () => {
+    fetchMock.mockResolvedValueOnce(okText("Potassium sets the high rating: 310 mg in this portion."));
+    await expect(explanationService.explainResult(input())).resolves.toEqual({
+      text: "Potassium sets the high rating: 310 mg in this portion.",
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
+    expect(body.generationConfig).not.toHaveProperty("temperature");
+    expect(body.generationConfig.responseFormat.text.schema.required).toEqual(["text"]);
+  });
+
+  test.each([
+    ["a server error", () => ({ ok: false, status: 500, json: async () => ({}) }) as unknown as Response],
+    [
+      "a blocked answer",
+      () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ promptFeedback: { blockReason: "SAFETY" } }),
+        }) as unknown as Response,
+    ],
+    ["an answer that fails the schema", () => okText(42)],
+    ["an invented number", () => okText("That is 15% of the daily limit.")],
+    ["the word safe", () => okText("It is safe to eat.")],
+  ])("degrades to no text on %s", async (_label, make) => {
+    fetchMock.mockImplementation(async () => make());
+    await expect(explanationService.explainResult(input())).resolves.toEqual({ text: null });
+  });
+
+  test("degrades to no text when offline (network error)", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Network request failed"));
+    await expect(explanationService.explainResult(input())).resolves.toEqual({ text: null });
+  });
+});

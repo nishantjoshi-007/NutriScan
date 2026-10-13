@@ -18,9 +18,24 @@ export interface GenerateJsonOptions<T> {
   /** Optional JPEG/PNG for vision requests. */
   image?: { base64: string; mimeType?: string };
   model?: string;
-  temperature?: number;
+  /**
+   * Sampling temperature. Omitted (undefined) = the legacy `config.gemini.temperature`; `null` = do not
+   * send the field, so the model's own default applies (1.0 on Gemini 3, which Google recommends keeping:
+   * https://ai.google.dev/gemini-api/docs/gemini-3).
+   */
+  temperature?: number | null;
+  /**
+   * `generationConfig.thinkingConfig.thinkingLevel`. Omitted = not sent (model default; `minimal` on
+   * 3.5 Flash-Lite). Lowercase as in the REST example of
+   * https://ai.google.dev/gemini-api/docs/generate-content/thinking (the API reference lists the enum
+   * as MINIMAL / LOW / MEDIUM / HIGH: https://ai.google.dev/api/generate-content#ThinkingLevel).
+   */
+  thinkingLevel?: ThinkingLevel;
   timeoutMs?: number;
 }
+
+/** Thinking depth for Gemini 3 models. Flash-Lite cannot turn thinking fully off; `minimal` is the floor. */
+export type ThinkingLevel = "minimal" | "low" | "medium" | "high";
 
 interface GeminiPart {
   text?: string;
@@ -49,10 +64,12 @@ export function buildGenerateContentBody<T>(opts: GenerateJsonOptions<T>) {
   if (opts.image) {
     parts.push({ inlineData: { mimeType: opts.image.mimeType ?? "image/jpeg", data: opts.image.base64 } });
   }
+  const temperature = opts.temperature === undefined ? config.gemini.temperature : opts.temperature;
   return {
     contents: [{ parts }],
     generationConfig: {
-      temperature: opts.temperature ?? config.gemini.temperature,
+      ...(temperature === null ? {} : { temperature }),
+      ...(opts.thinkingLevel ? { thinkingConfig: { thinkingLevel: opts.thinkingLevel } } : {}),
       // Structured output. `responseFormat` is the current field (verified live on
       // gemini-3.5-flash-lite, 2026-10-11); `responseMimeType` + `responseSchema` is deprecated.
       responseFormat: { text: { mimeType: "APPLICATION_JSON", schema: toGeminiResponseSchema(opts.schema) } },

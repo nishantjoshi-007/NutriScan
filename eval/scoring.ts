@@ -22,7 +22,8 @@ import {
   HeadlineNutrient,
 } from "./bands";
 import type { Nutrients, ResolvedItem } from "./manifest";
-import { EvalRecord, EvalRun, Flow, NUTRITION_FLOWS } from "./types";
+import { EvalRecord, EvalRun, Flow, NUTRITION_FLOWS, RECOGNITION_FLOWS } from "./types";
+import type { DishCandidate } from "../src/types/analysis";
 
 export const NUTRIENT_KEYS = ["potassiumMg", "phosphorusMg", "sodiumMg", "proteinG", "kcal"] as const;
 export type NutrientKey = (typeof NUTRIENT_KEYS)[number];
@@ -45,7 +46,7 @@ export const PCT_MIN_TRUTH: Record<NutrientKey, number> = {
 };
 const WEIGHT_PCT_MIN_G = 1;
 
-export const ALL_FLOWS: readonly Flow[] = ["weight", "photo", "photo_estimated", "text"];
+export const ALL_FLOWS: readonly Flow[] = ["weight", "photo", "photo_estimated", "text", "recognize", "recognize_text"];
 const BANDS: readonly Band[] = ["low", "medium", "high"];
 
 // ---------------------------------------------------------------------------------------------
@@ -149,6 +150,44 @@ export function nameMatches(modelName: string, item: Pick<ResolvedItem, "name" |
     .some((want) => got.includes(want) || want.includes(got));
 }
 
+/** How many table candidates count for the "top 5" hit. */
+export const TOP_K = 5;
+
+/**
+ * Does a recognition candidate identify the item? By expected food-table id when the manifest lists
+ * `foodIds` (precise), otherwise by the loose name match (a "banana bread" row would count for banana).
+ */
+export function candidateMatches(
+  c: Pick<DishCandidate, "foodId" | "nameEn" | "nameGu">,
+  item: Pick<ResolvedItem, "name" | "synonyms" | "foodIds">
+): boolean {
+  if (item.foodIds?.length) return c.foodId !== null && item.foodIds.includes(c.foodId);
+  return nameMatches(c.nameEn, item) || (c.nameGu !== null && nameMatches(c.nameGu, item));
+}
+
+export interface RecognitionScore {
+  /** 1-based rank of the first matching food-table candidate (the model's own reading excluded), or null. */
+  rank: number | null;
+  top1: boolean;
+  top5: boolean;
+  /** True when the item has expected foodIds (hits are by id), false when by name. */
+  byId: boolean;
+  /** Food-table candidates offered (excluding the model's reading). */
+  tableCandidates: number;
+  /** id (or name) of the first table candidate, to spot changes between repeats. */
+  top1Key: string | null;
+  /** First three candidate labels for the per-item table. */
+  top: string[];
+  /** The model's own dish name matches the item's names (recognition top-1 in the research sense). */
+  modelNameMatch: boolean;
+  /** Portion guess against the weighed grams: photo flow only (a dish name carries no amount). */
+  portion: ErrorStat | null;
+  /** The model gave a portion guess at all. */
+  hasPortion: boolean;
+  /** The model gave a usable per-100 g estimate (the "unverified estimate" fallback). */
+  hasEstimate: boolean;
+}
+
 export interface ScoredRecord {
   itemId: string;
   flow: Flow;
@@ -176,6 +215,7 @@ export interface ScoredRecord {
   falseLow: Record<HeadlineNutrient, boolean>;
   nameMatch: boolean | null;
   weight: ErrorStat | null;
+  recognition: RecognitionScore | null;
 }
 
 const NO_FALSE_LOW: Record<HeadlineNutrient, boolean> = { potassium: false, phosphorus: false, sodium: false };
@@ -203,8 +243,41 @@ export function scoreRecord(record: EvalRecord, item: ResolvedItem): ScoredRecor
     falseLow: { ...NO_FALSE_LOW },
     nameMatch: null,
     weight: null,
+    recognition: null,
   };
   if (base.status !== "ok") return base;
+
+  if (RECOGNITION_FLOWS.includes(record.flow)) {
+    const r = record.recognition;
+    if (!r) return { ...base, status: "error", errorKind: "missing_output" };
+    const table = r.candidates.filter((c) => c.foodId !== null);
+    const index = table.findIndex((c) => candidateMatches(c, item));
+    const rank = index >= 0 ? index + 1 : null;
+    const model = r.candidates.find((c) => c.foodId === null);
+    const modelNameMatch = model
+      ? nameMatches(model.nameEn, item) || (!!model.nameGu && nameMatches(model.nameGu, item))
+      : false;
+    return {
+      ...base,
+      nameMatch: modelNameMatch,
+      recognition: {
+        rank,
+        top1: rank === 1,
+        top5: rank !== null && rank <= TOP_K,
+        byId: !!item.foodIds?.length,
+        tableCandidates: table.length,
+        top1Key: table[0] ? (table[0].foodId ?? table[0].nameEn) : null,
+        top: r.candidates.slice(0, 3).map((c) => (c.foodId ? `${c.nameEn} [${c.foodId}]` : `${c.nameEn} [model]`)),
+        modelNameMatch,
+        portion:
+          record.flow === "recognize" && r.portionGrams !== null
+            ? errorStat(item.weightG, r.portionGrams, WEIGHT_PCT_MIN_G)
+            : null,
+        hasPortion: r.portionGrams !== null,
+        hasEstimate: r.modelEstimate !== null,
+      },
+    };
+  }
 
   if (record.flow === "weight") {
     if (!record.weightEstimate) return { ...base, status: "error", errorKind: "missing_output" };
@@ -297,8 +370,20 @@ export interface FlowSummary {
   } | null;
   levels: Record<HeadlineNutrient, { n: number; agreement: number | null; falseLow: RateBound }> | null;
   nameMatch: { n: number; matched: number };
-  /** Groups (item, photo) with two or more ok runs, and how many of them changed verdict. */
+  /** Groups (item, photo) with two or more ok runs, and how many of them changed verdict (recognition: top-1). */
   repeatability: { groups: number; flipped: number };
+  recognition: {
+    n: number;
+    top1: number;
+    top5: number;
+    /** Records scored by expected foodIds (the rest by name). */
+    byId: number;
+    modelNameMatch: number;
+    noTableCandidate: number;
+    noPortion: number;
+    estimates: number;
+    portion: ErrorSummary;
+  } | null;
 }
 
 export function summarizeErrors(stats: { stat: ErrorStat; excludedFromBias: boolean }[]): ErrorSummary {
@@ -342,7 +427,10 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   const multi = [...groups.values()].filter((g) => g.length > 1);
-  const flipped = multi.filter((g) => (flow === "weight" ? false : new Set(g.map((r) => r.modelFlag)).size > 1)).length;
+  const isRecognition = RECOGNITION_FLOWS.includes(flow);
+  const flipped = multi.filter((g) =>
+    flow === "weight" ? false : new Set(g.map((r) => (isRecognition ? r.recognition?.top1Key : r.modelFlag))).size > 1
+  ).length;
 
   const summary: FlowSummary = {
     flow,
@@ -356,7 +444,26 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
     levels: null,
     nameMatch: { n: named.length, matched: named.filter((r) => r.nameMatch).length },
     repeatability: { groups: flow === "weight" ? 0 : multi.length, flipped },
+    recognition: null,
   };
+
+  if (isRecognition) {
+    const rec = ok.flatMap((r) => (r.recognition ? [r.recognition] : []));
+    return {
+      ...summary,
+      recognition: {
+        n: rec.length,
+        top1: rec.filter((r) => r.top1).length,
+        top5: rec.filter((r) => r.top5).length,
+        byId: rec.filter((r) => r.byId).length,
+        modelNameMatch: rec.filter((r) => r.modelNameMatch).length,
+        noTableCandidate: rec.filter((r) => r.tableCandidates === 0).length,
+        noPortion: rec.filter((r) => !r.hasPortion).length,
+        estimates: rec.filter((r) => r.hasEstimate).length,
+        portion: summarizeErrors(rec.flatMap((r) => (r.portion ? [{ stat: r.portion, excludedFromBias: false }] : []))),
+      },
+    };
+  }
 
   if (flow === "weight") {
     const stats = ok.filter((r) => r.weight).map((r) => ({ stat: r.weight as ErrorStat, excludedFromBias: false }));
@@ -468,7 +575,7 @@ function bandsShort(b: Bands): string {
 function itemRows(run: Pick<EvalRun, "items">, scored: ScoredRecord[]): string[][] {
   const rows: string[][] = [];
   for (const item of run.items) {
-    for (const flow of ALL_FLOWS) {
+    for (const flow of ALL_FLOWS.filter((f) => !RECOGNITION_FLOWS.includes(f))) {
       const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
       if (!recs.length) continue;
       const ok = recs.filter((r) => r.status === "ok");
@@ -542,7 +649,9 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
         [
           run.mode,
           run.model,
-          String(run.temperature),
+          run.thinkingLevel
+            ? `${run.temperature} (legacy flows); default, thinking ${run.thinkingLevel} (recognize)`
+            : String(run.temperature),
           run.lang,
           String(run.items.length),
           String(run.records.length),
@@ -676,6 +785,78 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     );
   }
 
+  const recognitionSummaries = summaries.filter((s) => s.recognition);
+  if (recognitionSummaries.length) {
+    out.push("## Recognition (v2: food-table candidates)", "");
+    out.push(
+      table(
+        [
+          "Flow",
+          "Scored",
+          "Top-1",
+          `Top-${TOP_K}`,
+          "Hits by",
+          "No table candidate",
+          "Model name match",
+          "Portion MAE (g)",
+          "Portion MAPE",
+          "Portion within ±20%",
+          "Portion median bias (g)",
+          "No portion",
+          "Estimate given",
+          "Top-1 changes",
+        ],
+        recognitionSummaries.map((s) => {
+          const r = s.recognition!;
+          const p = r.portion;
+          const of = (x: number) => (r.n ? `${x}/${r.n} (${pct(x / r.n)})` : DASH);
+          return [
+            s.flow,
+            `${s.ok}/${s.records}`,
+            of(r.top1),
+            of(r.top5),
+            r.n ? (r.byId === r.n ? "food id" : r.byId === 0 ? "name" : `id ${r.byId}, name ${r.n - r.byId}`) : DASH,
+            of(r.noTableCandidate),
+            of(r.modelNameMatch),
+            p.n ? num(p.mae) : DASH,
+            p.nPct ? `${num(p.mape)}%` : DASH,
+            pct(p.within20),
+            p.nBias ? signed(p.medianBias) : DASH,
+            of(r.noPortion),
+            of(r.estimates),
+            s.repeatability.groups ? `${s.repeatability.flipped}/${s.repeatability.groups}` : DASH,
+          ];
+        })
+      ),
+      ""
+    );
+    const recRows: string[][] = [];
+    for (const item of run.items) {
+      for (const flow of RECOGNITION_FLOWS) {
+        const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
+        if (!recs.length) continue;
+        const ok = recs.filter((r) => r.status === "ok" && r.recognition);
+        const ranks = ok.map((r) => (r.recognition!.rank === null ? DASH : String(r.recognition!.rank))).join(", ");
+        const portion = mean(ok.flatMap((r) => (r.recognition!.portion ? [r.recognition!.portion.model] : [])));
+        recRows.push([
+          cell(item.id),
+          flow,
+          cell(item.foodIds?.length ? item.foodIds.join(", ") : `name: ${item.name.en}`),
+          cell(ok[0]?.recognition?.top.join(" · ") ?? DASH),
+          ranks || DASH,
+          flow === "recognize" ? `${num(item.weightG)} → ${num(portion)}` : DASH,
+          `${ok.length}/${recs.length} ok`,
+        ]);
+      }
+    }
+    out.push(
+      "Per item: rank of the first matching table candidate per run (– = not offered); top three candidates of the first run.",
+      "",
+      table(["Item", "Flow", "Expected", "Top candidates (first run)", "Rank per run", "Portion g", "Status"], recRows),
+      ""
+    );
+  }
+
   const rows = itemRows(run, scored);
   if (rows.length) {
     out.push("## Per item", "", "Truth → mean model value (signed % error). Verdicts list every run.", "");
@@ -719,6 +900,9 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     "- Median bias = median of (model − truth), restaurant estimates excluded.",
     "- Failed calls are not counted as false-safe: the app shows them as an error, not a verdict.",
     "- Photos and repeats of one item are not independent; the upper bound assumes they are.",
+    `- Recognition: top-1 / top-${TOP_K} = the first matching food-table candidate is ranked 1 / within ${TOP_K}; the model's own ` +
+      "reading is not counted. Matching is by the item's `foodIds` when listed, else by the loose name match. " +
+      "Portion error is for the photo flow only (a typed dish name carries no amount).",
     ""
   );
   return out.join("\n");

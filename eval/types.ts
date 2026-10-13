@@ -1,6 +1,7 @@
 /** Shape of eval/results/<timestamp>.json, shared by run.ts (writer) and score.ts (reader). */
 import type { NutritionData } from "../src/types/nutrition";
 import type { WeightEstimate } from "../src/types/services";
+import type { Recognition } from "../src/services/recognitionService";
 import type { ResolvedItem } from "./manifest";
 
 /**
@@ -8,9 +9,12 @@ import type { ResolvedItem } from "./manifest";
  * photo:           analyzeFood(photo, true weighed grams) (user typed the scale weight)
  * photo_estimated: analyzeFood(photo, the model's own weight estimate) (user accepted the estimate)
  * text:            analyzeFoodFromText(dish name, true grams, "g") (TextSearch screen)
+ * recognize:       recognizeDish({ photoUri }) (v2: candidates from the food table + portion guess)
+ * recognize_text:  recognizeDish({ text: dish name }) (v2 typed dish)
  */
-export type Flow = "weight" | "photo" | "photo_estimated" | "text";
+export type Flow = "weight" | "photo" | "photo_estimated" | "text" | "recognize" | "recognize_text";
 export const NUTRITION_FLOWS: readonly Flow[] = ["photo", "photo_estimated", "text"];
+export const RECOGNITION_FLOWS: readonly Flow[] = ["recognize", "recognize_text"];
 
 /** One HTTP attempt as seen by the fetch wrapper. No prompt text, no image, no key. */
 export interface CallMeta {
@@ -39,6 +43,8 @@ export interface EvalRecord {
   calls: CallMeta[];
   nutrition: NutritionData | null;
   weightEstimate: WeightEstimate | null;
+  /** Recognition flows only (absent in results written before slice 5). */
+  recognition?: Recognition | null;
   error: RecordError | null;
   /** Set when the flow could not run (missing photo, failed weight estimate). */
   skipped: string | null;
@@ -51,9 +57,12 @@ export interface EvalRun {
   startedAt: string;
   finishedAt: string;
   model: string;
+  /** Legacy flows' temperature; the recognize flows send none (model default). */
   temperature: number;
+  /** thinkingLevel sent by the recognize flows (absent in results written before slice 5). */
+  thinkingLevel?: string;
   lang: "en" | "gu";
-  options: { limit: number | null; textOnly: boolean; runs: number; concurrency: number };
+  options: { limit: number | null; textOnly: boolean; recognizeOnly?: boolean; runs: number; concurrency: number };
   manifestSha256: string;
   /** Snapshot of the manifest items used, so a report can be re-scored after the manifest changes. */
   items: ResolvedItem[];

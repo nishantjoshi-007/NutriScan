@@ -1,7 +1,14 @@
 import { z } from "zod";
 import * as Network from "expo-network";
 import { AiError } from "../errors";
-import { extractJsonText, generateJson, parseJsonResponse, retryPolicy, textFromResponse } from "../geminiClient";
+import {
+  buildGenerateContentBody,
+  extractJsonText,
+  generateJson,
+  parseJsonResponse,
+  retryPolicy,
+  textFromResponse,
+} from "../geminiClient";
 
 const Schema = z.object({ a: z.number(), b: z.string().optional() });
 
@@ -41,6 +48,26 @@ describe("extractJsonText / parseJsonResponse", () => {
 
   test("unknown keys are stripped, not rejected", () => {
     expect(parseJsonResponse('{"a":1,"extra":true}', Schema)).toEqual({ a: 1 });
+  });
+});
+
+describe("buildGenerateContentBody", () => {
+  test("legacy calls keep the configured temperature and send no thinking config", () => {
+    const { generationConfig } = buildGenerateContentBody({ schema: Schema, prompt: "p" });
+    expect(generationConfig).toMatchObject({ temperature: 0.4 });
+    expect(generationConfig).not.toHaveProperty("thinkingConfig");
+  });
+
+  test("temperature null omits the field (model default); thinkingLevel goes in thinkingConfig", () => {
+    const { generationConfig } = buildGenerateContentBody({
+      schema: Schema,
+      prompt: "p",
+      temperature: null,
+      thinkingLevel: "minimal",
+    });
+    expect(generationConfig).not.toHaveProperty("temperature");
+    expect(generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
+    expect(generationConfig.responseFormat.text.mimeType).toBe("APPLICATION_JSON");
   });
 });
 

@@ -1,11 +1,9 @@
 import { File } from "expo-file-system";
 import { NutritionData, RecipeSearchResult, RecipeDetails } from "../types/nutrition";
-import { WeightEstimate, DailyNutritionContext } from "../types/services";
+import { WeightEstimate } from "../types/services";
 import { CKD_DAILY_LIMITS, DailyLimits } from "../constants/ckdLimits";
 import i18n from "../i18n/i18n";
-import foodLogService from "./foodLogService";
 import { logger } from "../utils/logger";
-import { toLocalDateString } from "../utils/date";
 import { generateJson } from "./ai/geminiClient";
 import {
   NutritionResponse,
@@ -21,8 +19,9 @@ import {
  * Gemini-backed analysis. Every call goes through `generateJson`, which constrains the model to a
  * zod-derived schema and validates the reply; failures surface as `AiError` (see ./ai/errors).
  *
- * Every analysis prompt is prefixed with today's food-log totals so the model can suggest a portion
- * that fits the remaining daily allowance (limits from ../constants/ckdLimits, overridable per user).
+ * Legacy flows (old screens and the eval baseline): the model still returns verdicts here. The v2
+ * boundary is recognitionService + explanationService (D-039); slice 9 removes what is unused.
+ * Prompts carry the daily limits (../constants/ckdLimits, overridable) but no intake totals.
  */
 export class GeminiService {
   private static instance: GeminiService;
@@ -49,72 +48,20 @@ export class GeminiService {
   }
 
   /**
-   * Today's intake and what is left of the daily limits, or null when the food log cannot be read.
-   * Never substitute zeros: "nothing eaten today" would let the model recommend a full portion to
-   * someone who may already be at their potassium limit (D-037).
+   * Portion context for the legacy prompts: the daily limits only. Today's intake is no longer sent
+   * (Phase 11 slice 5): the totals plus the limits described a renal patient to the API
+   * (docs/research/ai-model.md §7), the food log is being retired (D-042), and the v2 verdict and
+   * portion are arithmetic in src/utils/verdict.ts. The model is told the intake is not provided, so it
+   * never assumes an empty day.
    */
-  private async getTodayNutritionContext(): Promise<DailyNutritionContext | null> {
-    const limits = this.dailyLimits;
-    try {
-      const todayLog = await foodLogService.getFoodLogForDate(toLocalDateString());
-      const currentIntake = {
-        calories: todayLog.totalNutrients.calories,
-        potassium: todayLog.totalNutrients.potassium,
-        phosphorus: todayLog.totalNutrients.phosphorus,
-        sodium: todayLog.totalNutrients.sodium,
-      };
-      return {
-        currentIntake,
-        recommendedLimits: limits,
-        remaining: {
-          calories: Math.max(0, limits.calories - currentIntake.calories),
-          potassium: Math.max(0, limits.potassium - currentIntake.potassium),
-          phosphorus: Math.max(0, limits.phosphorus - currentIntake.phosphorus),
-          sodium: Math.max(0, limits.sodium - currentIntake.sodium),
-        },
-      };
-    } catch (error) {
-      logger.error("Error getting nutrition context:", error);
-      return null;
-    }
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // Prompt fragments
-
-  private async getPersonalizedPortionInstructions(): Promise<string> {
-    const c = await this.getTodayNutritionContext();
-    if (!c) {
-      const l = this.dailyLimits;
-      return `
+  private getPersonalizedPortionInstructions(): string {
+    const l = this.dailyLimits;
+    return `
 PORTION RECOMMENDATION CONTEXT:
-Today's intake is UNAVAILABLE (the food log could not be read). Do NOT assume nothing has been eaten today.
+Today's intake is NOT PROVIDED. Do NOT assume nothing has been eaten today.
 Daily limits: calories ${l.calories} kcal, potassium ${l.potassium} mg, phosphorus ${l.phosphorus} mg, sodium ${l.sodium} mg.
 For recommendedPortionGrams give a conservative single-meal portion that keeps this food within roughly one third
 of each daily limit, prioritising the most restrictive nutrient; use null when no safe portion exists.
-`;
-    }
-    return `
-PERSONALIZED PORTION RECOMMENDATION CONTEXT:
-Today's Current Intake:
-- Calories: ${c.currentIntake.calories}/${c.recommendedLimits.calories} kcal
-- Potassium: ${c.currentIntake.potassium}/${c.recommendedLimits.potassium} mg
-- Phosphorus: ${c.currentIntake.phosphorus}/${c.recommendedLimits.phosphorus} mg
-- Sodium: ${c.currentIntake.sodium}/${c.recommendedLimits.sodium} mg
-
-Remaining Daily Allowance:
-- Calories: ${c.remaining.calories} kcal
-- Potassium: ${c.remaining.potassium} mg
-- Phosphorus: ${c.remaining.phosphorus} mg
-- Sodium: ${c.remaining.sodium} mg
-
-INSTRUCTIONS FOR recommendedPortionGrams:
-1. Calculate the portion size from the user's REMAINING daily allowance.
-2. Prioritise the MOST RESTRICTIVE nutrient (least remaining allowance).
-3. Leave room for other meals today.
-4. Guidance: >50% remaining → standard portion; 25–50% → moderate; 10–25% → small; <10% → very small or null (avoid).
-Example: potassium remaining 800 mg and the food has 200 mg K per 100 g → up to 400 g; but if sodium remaining is 300 mg
-and the food has 150 mg Na per 100 g → limit to 200 g. Use the smaller.
 `;
   }
 
@@ -176,7 +123,7 @@ Return only the JSON object described by the response schema.
 Analyze this food image and provide detailed nutrition information for ${weight} grams of this food.
 Be as accurate as possible from the visual appearance and the specified weight; use standard food composition data.
 ${this.getLanguageInstructions()}
-${await this.getPersonalizedPortionInstructions()}
+${this.getPersonalizedPortionInstructions()}
 ${this.kidneyGuidelines()}
 `;
     const result = await generateJson({ schema: NutritionResponseSchema, prompt, image: { base64: imageBase64 } });
@@ -193,7 +140,7 @@ Analyze the food "${foodDescription}" and provide detailed nutrition information
 ${unitNote} For liquids, consider density and typical nutritional content per ml. Use standard nutritional databases
 and food composition data. Set "food" to a short, clean name for the food (not the user's raw text).
 ${this.getLanguageInstructions()}
-${await this.getPersonalizedPortionInstructions()}
+${this.getPersonalizedPortionInstructions()}
 ${this.kidneyGuidelines()}
 `;
     const result = await generateJson({ schema: NutritionResponseSchema, prompt });
@@ -228,7 +175,7 @@ Return only the JSON object described by the response schema.
     const prompt = `
 Search for kidney-friendly recipes based on this query: "${searchQuery}"
 ${this.getLanguageInstructions()}
-${await this.getPersonalizedPortionInstructions()}
+${this.getPersonalizedPortionInstructions()}
 
 Only provide recipes that are SPECIFICALLY BENEFICIAL and SAFE for people with Chronic Kidney Disease (CKD):
 - LOW potassium (under 200 mg per serving), LOW phosphorus (under 150 mg per serving), LOW sodium (under 300 mg per serving)
@@ -252,7 +199,7 @@ The recipe must be optimised for people with Chronic Kidney Disease (CKD): every
 kidney health and be safe for CKD patients. Set "servings" to ${servings}, and set nutritionPerServing.weight to the
 weight in grams of one serving.
 ${this.getLanguageInstructions()}
-${await this.getPersonalizedPortionInstructions()}
+${this.getPersonalizedPortionInstructions()}
 ${this.kidneyGuidelines()}
 kidneyFriendlyScore: 10 = extremely kidney-friendly (very low K/P/Na, appropriate protein, protective ingredients);
 7–9 = very good; 5–6 = acceptable with portion control; 3–4 = use with caution; 1–2 = not recommended for CKD.

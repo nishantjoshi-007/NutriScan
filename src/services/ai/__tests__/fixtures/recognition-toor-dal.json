@@ -1,0 +1,19 @@
+{
+  "dishNameEn": "Toor dal",
+  "dishNameGu": "તુવેર દાળ",
+  "alternativeNames": ["arhar dal", "tuver dal", "pigeon pea dal", "dal"],
+  "ingredients": ["pigeon peas", "water", "salt", "ghee", "cumin", "asafoetida"],
+  "portionReasoning": "One standard steel katori, about three quarters full.",
+  "portionGrams": 180,
+  "per100g": {
+    "kcal": 85,
+    "protein_g": 4.8,
+    "carbs_g": 12,
+    "fat_g": 2.1,
+    "potassium_mg": null,
+    "phosphorus_mg": 70,
+    "sodium_mg": 230,
+    "calcium_mg": null,
+    "magnesium_mg": 25
+  }
+}

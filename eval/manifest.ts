@@ -34,6 +34,12 @@ export const ItemSchema = z.object({
   name: z.object({ en: z.string().min(1), gu: z.string().min(1) }),
   /** Extra names that count as a correct identification (matched case-insensitively). */
   synonyms: z.array(z.string().min(1)).default([]),
+  /**
+   * Food-table ids (`fndds:…`, `indb:…`, `household:…`) that count as a correct recognition candidate.
+   * When present, the recognize flows score candidates by id only; without it they fall back to the
+   * loose name match.
+   */
+  foodIds: z.array(z.string().regex(/^(fndds|indb|household):\S+$/, "a food-table id")).optional(),
   /** Weighed portion in grams: what is on the plate in the photos. */
   weightG: z.number().positive(),
   /** True values, either for the whole portion or per 100 g (scaled by weightG). */

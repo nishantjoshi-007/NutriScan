@@ -4,8 +4,9 @@ Scores the app's **current** Gemini prompts against weighed, ground-truth meals,
 prompt or model change can be compared with a baseline (plan: Phase 11 "slice 0.5"; protocol:
 `docs/research/ai-model.md` §10 and `docs/research/sources/D-evidence-eval.md` §C).
 
-It calls the real app code (`src/services/geminiService.ts`: same prompts, zod schemas and
-`geminiClient`), not a copy. It runs under plain Node 24 with no extra dependency.
+It calls the real app code (`src/services/geminiService.ts` for the legacy flows,
+`src/services/recognitionService.ts` for the v2 recognize flows: same prompts, zod schemas, `geminiClient`
+and the bundled food table), not a copy. It runs under plain Node 24 with no extra dependency.
 
 ## Files
 
@@ -39,6 +40,7 @@ schema checks every field when the harness starts.
   "id": "toor-dal-katori",
   "name": { "en": "Toor dal", "gu": "તુવેર દાળ" },
   "synonyms": ["arhar dal", "pigeon pea dal", "dal"],
+  "foodIds": ["fndds:2707427"],
   "weightG": 180,
   "truth": { "per": "portion", "potassiumMg": 310, "phosphorusMg": 120, "sodiumMg": 420, "proteinG": 7.2, "kcal": 150 },
   "source": "Household recipe 2026-10-18: ingredients weighed, IFCT 2017 per-100 g, USDA R6 retention (legumes boiled 75% K), cooked pot 1450 g",
@@ -58,6 +60,7 @@ schema checks every field when the harness starts.
 | `id`           | lowercase, digits, dashes; unique                                                                                     |
 | `name.en/gu`   | dish name; `name.en` (or `name.gu` with `--lang gu`) is the text query for the text flow                              |
 | `synonyms`     | other names that count as a correct identification                                                                    |
+| `foodIds`      | optional food-table ids that count as a correct recognition candidate; without it the recognize flows match by name   |
 | `weightG`      | weighed portion in grams, what is in the photos                                                                       |
 | `truth`        | K, P, Na in mg, protein in g, energy in kcal. `per: "portion"` (whole portion) or `per: "100g"` (scaled by `weightG`) |
 | `source`       | how the truth was derived, specific enough to redo it (database ids, label, recipe date)                              |
@@ -85,8 +88,9 @@ delete the item once real ones exist.
 ```bash
 npm run eval:run -- --dry-run            # whole pipeline with a fake Gemini; no network, no key
 npm run eval:run -- --limit 3            # live: first 3 items
-npm run eval:run                         # live: everything (costs money: ~4 calls per photo, 1 per item for text)
-npm run eval:run -- --text-only          # live: only the TextSearch flow
+npm run eval:run                         # live: everything (costs money: ~5 calls per photo, 2 per item for text)
+npm run eval:run -- --text-only          # live: only the text flows (TextSearch and recognize_text)
+npm run eval:run -- --recognize-only     # live: only the v2 recognize flows (photo and dish name)
 npm run eval:run -- --runs 3 --lang gu   # 3 repeats each, prompts as if the app were in Gujarati
 npm run eval:score                       # re-score the newest results file
 npm run eval:score -- eval/results/2026-10-18T09-12-00Z.json
@@ -103,17 +107,29 @@ Per photo the runner does what the app does:
 | `photo_estimated` | `analyzeFood(photo, estimated g)`           | user accepted the estimate            |
 | `photo`           | `analyzeFood(photo, weighed g)`             | user typed the scale weight           |
 | `text`            | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo) |
+| `recognize`       | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion |
+| `recognize_text`  | `recognizeDish({ text: name })`             | v2: typed dish → candidates           |
 
-Every prompt carries an empty food log ("nothing eaten today"), the same for every run, so results
-are comparable. A missing photo is recorded as skipped, not as an error.
+No prompt carries the person's intake any more (Phase 11 slice 5): the legacy prompts carry the daily
+limits only, the v2 recognition prompt carries neither. A missing photo is recorded as skipped, not as
+an error.
+
+The recognize flows are scored on **top-1 / top-5**: whether the first food-table candidate that
+matches the item (by `foodIds`, or by name when the item has none) is ranked first / within five; the
+model's own reading, always last, is not counted. **Portion error** compares the model's gram guess with
+the weighed grams (photo flow only). They send `thinkingLevel: "minimal"` and no temperature (model
+default), unlike the legacy flows (temperature 0.4); the report header says so.
 
 ### How it runs under Node
 
 `node --import ./eval/node/register.mjs` installs module hooks that transpile `.ts` with the repo's
-own `typescript`, resolve the extensionless imports used in `src/`, and swap four modules that only
+own `typescript`, resolve the extensionless imports used in `src/`, and swap the modules that only
 exist in React Native for small stubs in `node/stubs/`: `expo-file-system` (`File.base64()` reads the
-file), `expo-network` (always online), AsyncStorage (empty, in memory) and `src/i18n/i18n.ts`
-(`language` from `--lang`). Nothing in `src/` was changed for this.
+file, `delete()` removes it), `expo-network` (always online), AsyncStorage (empty, in memory),
+`src/i18n/i18n.ts` (`language` from `--lang`), `src/services/db/expoSqlite.ts` (the bundled food table
+opened read-only with `node:sqlite`) and `expo-image-manipulator` (no decoder in Node: the photo is
+sent as stored, not resized to 1536 px as on the phone, so resize eval photos as described above).
+Nothing in `src/` was changed for this.
 
 ## Read the report
 

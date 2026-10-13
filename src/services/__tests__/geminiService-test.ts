@@ -16,16 +16,6 @@ jest.mock("expo-file-system", () => ({
     }
   },
 }));
-jest.mock("../foodLogService", () => ({
-  __esModule: true,
-  default: {
-    getFoodLogForDate: jest.fn().mockResolvedValue({
-      date: "2026-10-11",
-      entries: [],
-      totalNutrients: { weight: 0, calories: 500, potassium: 800, phosphorus: 200, sodium: 600 },
-    }),
-  },
-}));
 
 const minimalNutrition = {
   food: "Rice",
@@ -107,7 +97,7 @@ describe("daily limits", () => {
 });
 
 describe("analyzeFoodFromText", () => {
-  test("sends a schema-constrained request with the remaining-allowance context and returns typed data", async () => {
+  test("sends a schema-constrained request with the daily limits (no intake totals) and returns typed data", async () => {
     fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
 
     const data = await geminiService.analyzeFoodFromText("rice", 100);
@@ -118,8 +108,8 @@ describe("analyzeFoodFromText", () => {
     expect(url).not.toContain("key=");
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
     const body = JSON.parse(init.body as string);
-    expect(body.contents[0].parts[0].text).toContain("Potassium: 800/2000 mg");
-    expect(body.contents[0].parts[0].text).toContain("Sodium: 600/2000 mg");
+    expect(body.contents[0].parts[0].text).toContain("potassium 2000 mg");
+    expect(body.contents[0].parts[0].text).not.toMatch(/Current Intake|Remaining Daily Allowance/i);
     const fmt = body.generationConfig.responseFormat.text;
     expect(fmt.mimeType).toBe("APPLICATION_JSON");
     expect(fmt.schema.type).toBe("object");
@@ -131,16 +121,13 @@ describe("analyzeFoodFromText", () => {
     expect(data.renalDiet.recommendedPortionGrams).toBeUndefined();
   });
 
-  test("an unreadable food log is stated as unavailable in the prompt, never as zero intake", async () => {
-    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
-    const foodLogService = jest.requireMock("../foodLogService").default;
-    foodLogService.getFoodLogForDate.mockRejectedValueOnce(new Error("disk"));
+  test("never sends today's intake, and says it is not provided rather than zero", async () => {
     fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
 
     await geminiService.analyzeFoodFromText("rice", 100);
 
     const prompt = JSON.parse(fetchMock.mock.calls[0][1].body as string).contents[0].parts[0].text as string;
-    expect(prompt).toContain("Today's intake is UNAVAILABLE");
+    expect(prompt).toContain("Today's intake is NOT PROVIDED");
     expect(prompt).not.toContain("Potassium: 0/");
     expect(prompt).not.toContain("Current Intake");
   });

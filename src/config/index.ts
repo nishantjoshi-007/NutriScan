@@ -18,8 +18,22 @@ export const config = {
     /** Image generation model for food / recipe thumbnails. */
     imageModel: "gemini-3.1-flash-lite-image",
 
-    /** Lower = more consistent numbers. */
+    /**
+     * Legacy calls only (analyzeFood, analyzeFoodFromText, estimateWeightFromImage, recipes): kept so
+     * the Phase 8 baseline stays comparable. The v2 calls (recognitionService, explanationService) send
+     * no temperature at all, i.e. the Gemini 3 default of 1.0 that Google recommends keeping (lower
+     * values "may lead to unexpected behavior, such as looping"; D-039,
+     * https://ai.google.dev/gemini-api/docs/gemini-3).
+     */
     temperature: 0.4,
+    /**
+     * Thinking depth for the v2 calls, sent explicitly (D-039). `minimal` is already the default on
+     * 3.5 Flash-Lite and the cheapest level; thinking cannot be fully disabled on Flash-Lite and its
+     * tokens bill as output (https://ai.google.dev/gemini-api/docs/generate-content/thinking).
+     */
+    thinkingLevel: "minimal" as const,
+    /** Shorter timeout for the optional explanation text: it is never worth a long wait. */
+    explanationTimeoutMs: 20_000,
     /** Per-request timeouts. Image requests are slower. */
     timeoutMs: 45_000,
     imageTimeoutMs: 60_000,
@@ -36,6 +50,14 @@ export const config = {
     imageQuality: 0.8,
     // Maximum weight allowed (in grams)
     maxWeight: 5000,
+    /**
+     * Photos sent to the model are downscaled to this long edge and re-encoded as JPEG
+     * (src/services/photoPipeline.ts). Gemini 3 bills a fixed 1,120 tokens per image at the default
+     * media resolution whatever its pixel size, so this saves upload bandwidth and time, not tokens
+     * (docs/research/ai-model.md §1).
+     */
+    photoMaxEdge: 1536,
+    photoCompress: 0.7,
   },
 
   // Legacy colour set; superseded by the Phase 6 token file. Do not add to it.

@@ -3,11 +3,12 @@
  * Eval runner: calls the app's real Gemini flows (src/services/geminiService.ts, unchanged prompts,
  * schemas and client) for every manifest item and writes eval/results/<timestamp>.json, then scores it.
  *
- *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--runs N] [--lang en|gu]
+ *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--recognize-only] [--runs N] [--lang en|gu]
  *
  * --dry-run   replaces global fetch with a fake that returns one fixed answer; no network, no key.
  * --limit N   first N manifest items only.
- * --text-only skip the photo flows (weight estimate, analyzeFood).
+ * --text-only skip the photo flows (weight estimate, analyzeFood, photo recognition).
+ * --recognize-only  only the v2 flows (recognizeDish from the photo and from the dish name).
  * --runs N    repeats per photo / text query (default 1; the protocol uses 3 for repeatability).
  * --lang      prompt language, as if the app were set to English or Gujarati (default en).
  * --manifest  another manifest file (default eval/manifest.json), e.g. an empty one for a smoke test.
@@ -124,6 +125,27 @@ const DRY_RUN_NUTRITION = {
   confidence: 0.5,
 };
 
+/** Valid against RecognitionResponseSchema; "Banana" so the dry run exercises the real food-table search. */
+const DRY_RUN_RECOGNITION = {
+  dishNameEn: "Banana",
+  dishNameGu: "કેળું",
+  alternativeNames: ["Kela", "Ripe banana"],
+  ingredients: ["banana"],
+  portionReasoning: "Dry-run fixture.",
+  portionGrams: 120,
+  per100g: {
+    kcal: 89,
+    protein_g: 1.1,
+    carbs_g: 23,
+    fat_g: 0.3,
+    potassium_mg: null,
+    phosphorus_mg: 22,
+    sodium_mg: 1,
+    calcium_mg: null,
+    magnesium_mg: 27,
+  },
+};
+
 const DRY_RUN_WEIGHT = {
   weight: 140,
   foodType: "Dry-run fixture",
@@ -137,7 +159,8 @@ const fakeFetch: typeof fetch = async (_input, init) => {
     generationConfig?: { responseFormat?: { text?: { schema?: { properties?: Record<string, unknown> } } } };
   };
   const props = body.generationConfig?.responseFormat?.text?.schema?.properties ?? {};
-  const payload = "foodType" in props ? DRY_RUN_WEIGHT : DRY_RUN_NUTRITION;
+  const payload =
+    "foodType" in props ? DRY_RUN_WEIGHT : "dishNameEn" in props ? DRY_RUN_RECOGNITION : DRY_RUN_NUTRITION;
   const response = { candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: "STOP" }] };
   return new Response(JSON.stringify(response), { status: 200, headers: { "Content-Type": "application/json" } });
 };
@@ -149,6 +172,7 @@ interface Args {
   dryRun: boolean;
   limit: number | null;
   textOnly: boolean;
+  recognizeOnly: boolean;
   runs: number;
   lang: "en" | "gu";
   manifest: string;
@@ -161,6 +185,7 @@ function parseCli(argv: string[]): Args {
       "dry-run": { type: "boolean", default: false },
       limit: { type: "string" },
       "text-only": { type: "boolean", default: false },
+      "recognize-only": { type: "boolean", default: false },
       runs: { type: "string", default: "1" },
       lang: { type: "string", default: "en" },
       manifest: { type: "string", default: join(EVAL_DIR, "manifest.json") },
@@ -178,6 +203,7 @@ function parseCli(argv: string[]): Args {
     dryRun: values["dry-run"] ?? false,
     limit: positiveInt("limit", values.limit),
     textOnly: values["text-only"] ?? false,
+    recognizeOnly: values["recognize-only"] ?? false,
     runs: positiveInt("runs", values.runs) ?? 1,
     lang,
     manifest: values.manifest ?? join(EVAL_DIR, "manifest.json"),
@@ -253,6 +279,9 @@ async function main(): Promise<void> {
   // Imported only now: config reads the key and the i18n stub reads EVAL_LANG at module load.
   const { default: gemini } = await import("../src/services/geminiService");
   const { config } = await import("../src/config");
+  // The real recognition service: production prompt, schema, client and the bundled food table
+  // (node:sqlite through the expoSqlite stub; the photo is not resized under Node, see README).
+  const { default: recognition } = await import("../src/services/recognitionService");
 
   const scratch = args.dryRun ? mkdtempSync(join(tmpdir(), "nutriscan-eval-")) : null;
   const placeholderPhoto = (): string => {
@@ -264,18 +293,27 @@ async function main(): Promise<void> {
 
   const timed = async (
     base: Pick<EvalRecord, "itemId" | "flow" | "photo" | "photoSha256" | "run" | "requestedWeightG">,
-    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate">>
+    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate" | "recognition">>
   ): Promise<EvalRecord> => {
     const calls: CallMeta[] = [];
     const started = Date.now();
     try {
       const out = await callStore.run(calls, fn);
-      return { ...base, ...out, durationMs: Date.now() - started, calls, error: null, skipped: null };
+      return {
+        recognition: null,
+        ...base,
+        ...out,
+        durationMs: Date.now() - started,
+        calls,
+        error: null,
+        skipped: null,
+      };
     } catch (error) {
       return {
         ...base,
         nutrition: null,
         weightEstimate: null,
+        recognition: null,
         durationMs: Date.now() - started,
         calls,
         error: toRecordError(error),
@@ -301,21 +339,31 @@ async function main(): Promise<void> {
     calls: [],
     nutrition: null,
     weightEstimate: null,
+    recognition: null,
     error: null,
     skipped: reason,
   });
 
   const textTask = (item: ResolvedItem, run: number) => async (): Promise<EvalRecord[]> => {
     const query = args.lang === "gu" ? item.name.gu : item.name.en;
-    return [
-      await timed(
-        { itemId: item.id, flow: "text", photo: null, photoSha256: null, run, requestedWeightG: item.weightG },
-        async () => ({
+    const base = { itemId: item.id, photo: null, photoSha256: null, run };
+    const out: EvalRecord[] = [];
+    if (!args.recognizeOnly) {
+      out.push(
+        await timed({ ...base, flow: "text", requestedWeightG: item.weightG }, async () => ({
           nutrition: await gemini.analyzeFoodFromText(query, item.weightG, "g"),
           weightEstimate: null,
-        })
-      ),
-    ];
+        }))
+      );
+    }
+    out.push(
+      await timed({ ...base, flow: "recognize_text", requestedWeightG: null }, async () => ({
+        nutrition: null,
+        weightEstimate: null,
+        recognition: await recognition.recognizeDish({ text: query, language: args.lang }),
+      }))
+    );
+    return out;
   };
 
   const photoTask =
@@ -324,9 +372,10 @@ async function main(): Promise<void> {
       if (!existsSync(path)) {
         if (!scratch) {
           const reason = `photo not found: ${relative(ROOT, path)}`;
-          return (["weight", "photo_estimated", "photo"] as Flow[]).map((f) =>
-            skippedRecord(item, f, photo.file, run, reason)
-          );
+          const flows: Flow[] = args.recognizeOnly
+            ? ["recognize"]
+            : ["weight", "photo_estimated", "photo", "recognize"];
+          return flows.map((f) => skippedRecord(item, f, photo.file, run, reason));
         }
         path = placeholderPhoto();
       }
@@ -338,6 +387,13 @@ async function main(): Promise<void> {
       if (statSync(path).size > PHOTO_WARN_BYTES) log(`warning: ${photo.file} is over 7 MB; resize it (README)`);
       const base64 = bytes.toString("base64");
       const common = { itemId: item.id, photo: photo.file, photoSha256, run };
+
+      const recognizeRec = await timed({ ...common, flow: "recognize", requestedWeightG: null }, async () => ({
+        nutrition: null,
+        weightEstimate: null,
+        recognition: await recognition.recognizeDish({ photoUri: path, language: args.lang }),
+      }));
+      if (args.recognizeOnly) return [recognizeRec];
 
       const weightRec = await timed({ ...common, flow: "weight", requestedWeightG: null }, async () => ({
         nutrition: null,
@@ -361,7 +417,7 @@ async function main(): Promise<void> {
         nutrition: await gemini.analyzeFood(base64, item.weightG),
         weightEstimate: null,
       }));
-      return [weightRec, estRec, photoRec];
+      return [weightRec, estRec, photoRec, recognizeRec];
     };
 
   const tasks: { label: string; fn: () => Promise<EvalRecord[]> }[] = [];
@@ -395,8 +451,15 @@ async function main(): Promise<void> {
     finishedAt: new Date().toISOString(),
     model: config.gemini.model,
     temperature: config.gemini.temperature,
+    thinkingLevel: config.gemini.thinkingLevel,
     lang: args.lang,
-    options: { limit: args.limit, textOnly: args.textOnly, runs: args.runs, concurrency: CONCURRENCY },
+    options: {
+      limit: args.limit,
+      textOnly: args.textOnly,
+      recognizeOnly: args.recognizeOnly,
+      runs: args.runs,
+      concurrency: CONCURRENCY,
+    },
     manifestSha256: sha256(manifestText),
     items,
     records: nested.flat(),

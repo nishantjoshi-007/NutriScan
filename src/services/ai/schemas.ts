@@ -176,6 +176,78 @@ export const RecipeDetailsResponseSchema = z.object({
 });
 export type RecipeDetailsResponse = z.infer<typeof RecipeDetailsResponseSchema>;
 
+// -------------------------------------------------------------------------------------------------
+// AI boundary v2 (D-039, Phase 11 slice 5). The model recognises and explains; it never returns a
+// verdict, a level, a score or a confidence. Numbers it gives are an unverified per-100 g estimate,
+// used only when the food table has no match, and every one of them may be null ("not sure").
+
+/**
+ * Per-100 g estimate value: null when the model is unsure. The upper bounds are physical limits per
+ * 100 g (energy of pure fat, 100 g of anything, 100 g = 100,000 mg of a mineral), not plausibility
+ * checks: a value above them is a broken answer, and the whole response is rejected.
+ */
+const per100 = (unit: string, max: number) =>
+  z
+    .number()
+    .min(0)
+    .max(max)
+    .nullable()
+    .describe(`${unit} per 100 g of the food as eaten, or null when you are not sure`);
+
+/** Keys and units match `ModelEstimatePer100g` in src/types/analysis.ts and the food table columns. */
+export const ModelEstimatePer100gSchema = z.object({
+  kcal: per100("kilocalories (kcal)", 900),
+  protein_g: per100("grams (g) of protein", 100),
+  carbs_g: per100("grams (g) of carbohydrate", 100),
+  fat_g: per100("grams (g) of fat", 100),
+  potassium_mg: per100("milligrams (mg) of potassium", 100_000),
+  phosphorus_mg: per100("milligrams (mg) of phosphorus", 100_000),
+  sodium_mg: per100("milligrams (mg) of sodium", 100_000),
+  calcium_mg: per100("milligrams (mg) of calcium", 100_000),
+  magnesium_mg: per100("milligrams (mg) of magnesium", 100_000),
+});
+
+/** What the model sees in a photo or reads in a description. Field order puts the reasoning before the numbers. */
+export const RecognitionResponseSchema = z.object({
+  dishNameEn: z.string().trim().min(1).max(80).describe("Most likely dish, as a short common English name"),
+  dishNameGu: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .nullable()
+    .describe("The same dish name in Gujarati script, or null when not asked for"),
+  alternativeNames: z
+    .array(z.string().trim().min(1).max(80))
+    .max(5)
+    .describe(
+      "Up to 5 other names for this dish or close alternatives it could be: English names and Gujarati or Hindi names written in Latin letters; most likely first"
+    ),
+  ingredients: z
+    .array(z.string().trim().min(1).max(60))
+    .max(20)
+    .describe("Main ingredients, visible or usual for this dish, in English, most prominent first"),
+  portionReasoning: z.string().trim().max(300).describe("One sentence on how the amount was judged"),
+  portionGrams: z
+    .number()
+    .min(0)
+    .nullable()
+    .describe("Weight in grams (g) of the whole amount shown or described, as eaten; null when you cannot tell"),
+  per100g: ModelEstimatePer100gSchema,
+});
+export type RecognitionResponse = z.infer<typeof RecognitionResponseSchema>;
+
+/** Optional plain-language explanation of a verdict the app already computed. */
+export const ExplanationResponseSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(800)
+    .describe("Two or three short sentences of plain-language explanation; no new numbers, no advice"),
+});
+export type ExplanationResponse = z.infer<typeof ExplanationResponseSchema>;
+
 /**
  * JSON schema in the OpenAPI-3.0 subset that Gemini's `responseSchema` accepts
  * (type, format, description, nullable, enum, properties, required, items, min/max).
