@@ -48,6 +48,11 @@ module.exports = defineConfig([
     rules: { "no-console": "off" },
   },
   {
+    // eval/ is a Node CLI harness outside the app bundle (eval/README.md): it prints its report.
+    files: ["eval/**"],
+    rules: { "no-console": "off" },
+  },
+  {
     files: ["jest.setup.js", "**/__tests__/**"],
     languageOptions: { globals: { jest: "readonly" } },
   },

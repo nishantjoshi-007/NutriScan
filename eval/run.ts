@@ -1,0 +1,416 @@
+/// <reference types="node" />
+/**
+ * Eval runner: calls the app's real Gemini flows (src/services/geminiService.ts, unchanged prompts,
+ * schemas and client) for every manifest item and writes eval/results/<timestamp>.json, then scores it.
+ *
+ *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--runs N] [--lang en|gu]
+ *
+ * --dry-run   replaces global fetch with a fake that returns one fixed answer; no network, no key.
+ * --limit N   first N manifest items only.
+ * --text-only skip the photo flows (weight estimate, analyzeFood).
+ * --runs N    repeats per photo / text query (default 1; the protocol uses 3 for repeatability).
+ * --lang      prompt language, as if the app were set to English or Gujarati (default en).
+ * --manifest  another manifest file (default eval/manifest.json), e.g. an empty one for a smoke test.
+ *
+ * Privacy: the API key is read from the environment or .env and never printed; prompts are stored
+ * only as SHA-256 hashes; image bytes never leave memory except in the request itself.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { isAiError } from "../src/services/ai/errors";
+import { parseDotEnv } from "./env";
+import { parseManifest, ResolvedItem } from "./manifest";
+import { scoreResultsFile } from "./score";
+import type { CallMeta, EvalRecord, EvalRun, Flow, RecordError } from "./types";
+
+const EVAL_DIR = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(EVAL_DIR, "..");
+const PHOTOS_DIR = join(EVAL_DIR, "photos");
+const RESULTS_DIR = join(EVAL_DIR, "results");
+const CONCURRENCY = 2;
+const GEMINI_HOST = "generativelanguage.googleapis.com";
+/** Gemini's inline-data request limit is 20 MB; base64 adds a third. */
+const PHOTO_WARN_BYTES = 7 * 1024 * 1024;
+
+const log = (msg: string) => process.stderr.write(`${msg}\n`);
+
+// ---------------------------------------------------------------------------------------------
+// fetch instrumentation: per-task call metadata through AsyncLocalStorage (concurrency-safe)
+
+const callStore = new AsyncLocalStorage<CallMeta[]>();
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+function promptSha256(body: unknown): string | null {
+  if (typeof body !== "string") return null;
+  try {
+    const parsed = JSON.parse(body) as { contents?: { parts?: { text?: unknown }[] }[] };
+    const text = parsed.contents?.[0]?.parts?.find((p) => typeof p.text === "string")?.text;
+    return typeof text === "string" ? createHash("sha256").update(text).digest("hex") : null;
+  } catch {
+    return null;
+  }
+}
+
+function instrument(inner: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const url = requestUrl(input);
+    if (new URL(url).host !== GEMINI_HOST) throw new Error(`eval: refusing request to unexpected host`);
+    const meta: CallMeta = {
+      model: url.match(/\/models\/([^:/]+):/)?.[1] ?? null,
+      promptSha256: promptSha256(init?.body),
+      httpStatus: null,
+    };
+    callStore.getStore()?.push(meta);
+    const res = await inner(input, init);
+    meta.httpStatus = res.status;
+    return res;
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dry run: one fixed answer per schema, valid against the production zod schemas
+
+const DRY_RUN_NUTRITION = {
+  food: "Dry-run fixture",
+  calories: 150,
+  macros: { protein: 4, carbs: 30, fat: 2, fiber: 2, sugar: 10 },
+  vitamins: {
+    vitaminA: 50,
+    vitaminC: 5,
+    vitaminD: 0,
+    vitaminE: 0.5,
+    vitaminK: 1,
+    vitaminB1: 0.05,
+    vitaminB2: 0.05,
+    vitaminB3: 0.5,
+    vitaminB6: 0.2,
+    vitaminB12: 0,
+    folate: 20,
+  },
+  minerals: {
+    calcium: 10,
+    iron: 0.5,
+    magnesium: 20,
+    phosphorus: 90,
+    potassium: 180,
+    sodium: 120,
+    zinc: 0.3,
+    selenium: 1,
+  },
+  renalDiet: {
+    suitableForKidneyDisease: true,
+    overallSafetyFlag: "safe",
+    primaryConcerns: [],
+    potassiumLevel: "moderate",
+    phosphorusLevel: "low",
+    sodiumLevel: "low",
+    proteinLevel: "low",
+    recommendation: "Dry-run fixture.",
+    warnings: [],
+    modifications: "Dry-run fixture.",
+    recommendedPortionGrams: 150,
+  },
+  weight: 150,
+  confidence: 0.5,
+};
+
+const DRY_RUN_WEIGHT = {
+  weight: 140,
+  foodType: "Dry-run fixture",
+  confidence: 50,
+  reasoning: "Dry-run fixture.",
+  volume: null,
+};
+
+const fakeFetch: typeof fetch = async (_input, init) => {
+  const body = JSON.parse(String(init?.body ?? "{}")) as {
+    generationConfig?: { responseFormat?: { text?: { schema?: { properties?: Record<string, unknown> } } } };
+  };
+  const props = body.generationConfig?.responseFormat?.text?.schema?.properties ?? {};
+  const payload = "foodType" in props ? DRY_RUN_WEIGHT : DRY_RUN_NUTRITION;
+  const response = { candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: "STOP" }] };
+  return new Response(JSON.stringify(response), { status: 200, headers: { "Content-Type": "application/json" } });
+};
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+
+interface Args {
+  dryRun: boolean;
+  limit: number | null;
+  textOnly: boolean;
+  runs: number;
+  lang: "en" | "gu";
+  manifest: string;
+}
+
+function parseCli(argv: string[]): Args {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      "dry-run": { type: "boolean", default: false },
+      limit: { type: "string" },
+      "text-only": { type: "boolean", default: false },
+      runs: { type: "string", default: "1" },
+      lang: { type: "string", default: "en" },
+      manifest: { type: "string", default: join(EVAL_DIR, "manifest.json") },
+    },
+  });
+  const positiveInt = (name: string, v: string | undefined): number | null => {
+    if (v === undefined) return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} must be a positive integer`);
+    return n;
+  };
+  const lang = values.lang;
+  if (lang !== "en" && lang !== "gu") throw new Error("--lang must be en or gu");
+  return {
+    dryRun: values["dry-run"] ?? false,
+    limit: positiveInt("limit", values.limit),
+    textOnly: values["text-only"] ?? false,
+    runs: positiveInt("runs", values.runs) ?? 1,
+    lang,
+    manifest: values.manifest ?? join(EVAL_DIR, "manifest.json"),
+  };
+}
+
+function sha256(buf: Buffer | string): string {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+/** File-name-safe UTC timestamp, e.g. 2026-10-12T14-03-27Z. */
+function stamp(d: Date): string {
+  return d
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z")
+    .replace(/:/g, "-");
+}
+
+function toRecordError(error: unknown): RecordError {
+  if (isAiError(error)) return { kind: error.kind, detail: error.detail ?? null, status: error.status ?? null };
+  const e = error as { name?: string; message?: string } | null;
+  return {
+    kind: "exception",
+    detail: `${e?.name ?? "Error"}: ${String(e?.message ?? error).slice(0, 200)}`,
+    status: null,
+  };
+}
+
+async function pool<T>(tasks: (() => Promise<T>)[], concurrency: number, onDone: (done: number) => void): Promise<T[]> {
+  const results: T[] = new Array(tasks.length);
+  let next = 0;
+  let done = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      results[i] = await tasks[i]();
+      onDone(++done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker));
+  return results;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main
+
+async function main(): Promise<void> {
+  const args = parseCli(process.argv.slice(2));
+
+  if (args.dryRun) {
+    // Never a real key: the fake fetch is the only transport in a dry run.
+    process.env.EXPO_PUBLIC_GEMINI_API = "dry-run-not-a-key";
+    globalThis.fetch = instrument(fakeFetch);
+  } else {
+    if (!process.env.EXPO_PUBLIC_GEMINI_API) {
+      const envPath = join(ROOT, ".env");
+      const fromFile = existsSync(envPath) ? parseDotEnv(readFileSync(envPath, "utf8")).EXPO_PUBLIC_GEMINI_API : "";
+      if (fromFile) process.env.EXPO_PUBLIC_GEMINI_API = fromFile;
+    }
+    if (!process.env.EXPO_PUBLIC_GEMINI_API) {
+      log("EXPO_PUBLIC_GEMINI_API is not set (environment or .env). Use --dry-run to test without a key.");
+      process.exitCode = 1;
+      return;
+    }
+    globalThis.fetch = instrument(globalThis.fetch.bind(globalThis));
+  }
+  process.env.EVAL_LANG = args.lang;
+
+  const manifestText = readFileSync(args.manifest, "utf8");
+  const allItems = parseManifest(JSON.parse(manifestText));
+  const items = args.limit ? allItems.slice(0, args.limit) : allItems;
+
+  // Imported only now: config reads the key and the i18n stub reads EVAL_LANG at module load.
+  const { default: gemini } = await import("../src/services/geminiService");
+  const { config } = await import("../src/config");
+
+  const scratch = args.dryRun ? mkdtempSync(join(tmpdir(), "nutriscan-eval-")) : null;
+  const placeholderPhoto = (): string => {
+    const p = join(scratch as string, "placeholder.jpg");
+    // SOI + EOI markers: enough bytes to base64; the fake fetch never looks at them.
+    if (!existsSync(p)) writeFileSync(p, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    return p;
+  };
+
+  const timed = async (
+    base: Pick<EvalRecord, "itemId" | "flow" | "photo" | "photoSha256" | "run" | "requestedWeightG">,
+    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate">>
+  ): Promise<EvalRecord> => {
+    const calls: CallMeta[] = [];
+    const started = Date.now();
+    try {
+      const out = await callStore.run(calls, fn);
+      return { ...base, ...out, durationMs: Date.now() - started, calls, error: null, skipped: null };
+    } catch (error) {
+      return {
+        ...base,
+        nutrition: null,
+        weightEstimate: null,
+        durationMs: Date.now() - started,
+        calls,
+        error: toRecordError(error),
+        skipped: null,
+      };
+    }
+  };
+
+  const skippedRecord = (
+    item: ResolvedItem,
+    flow: Flow,
+    photo: string | null,
+    run: number,
+    reason: string
+  ): EvalRecord => ({
+    itemId: item.id,
+    flow,
+    photo,
+    photoSha256: null,
+    run,
+    requestedWeightG: null,
+    durationMs: 0,
+    calls: [],
+    nutrition: null,
+    weightEstimate: null,
+    error: null,
+    skipped: reason,
+  });
+
+  const textTask = (item: ResolvedItem, run: number) => async (): Promise<EvalRecord[]> => {
+    const query = args.lang === "gu" ? item.name.gu : item.name.en;
+    return [
+      await timed(
+        { itemId: item.id, flow: "text", photo: null, photoSha256: null, run, requestedWeightG: item.weightG },
+        async () => ({
+          nutrition: await gemini.analyzeFoodFromText(query, item.weightG, "g"),
+          weightEstimate: null,
+        })
+      ),
+    ];
+  };
+
+  const photoTask =
+    (item: ResolvedItem, photo: ResolvedItem["photos"][number], run: number) => async (): Promise<EvalRecord[]> => {
+      let path = join(PHOTOS_DIR, photo.file);
+      if (!existsSync(path)) {
+        if (!scratch) {
+          const reason = `photo not found: ${relative(ROOT, path)}`;
+          return (["weight", "photo_estimated", "photo"] as Flow[]).map((f) =>
+            skippedRecord(item, f, photo.file, run, reason)
+          );
+        }
+        path = placeholderPhoto();
+      }
+      const bytes = readFileSync(path);
+      const photoSha256 = sha256(bytes);
+      if (photo.sha256 && photo.sha256 !== photoSha256 && path.startsWith(PHOTOS_DIR)) {
+        log(`warning: ${photo.file} does not match its manifest sha256`);
+      }
+      if (statSync(path).size > PHOTO_WARN_BYTES) log(`warning: ${photo.file} is over 7 MB; resize it (README)`);
+      const base64 = bytes.toString("base64");
+      const common = { itemId: item.id, photo: photo.file, photoSha256, run };
+
+      const weightRec = await timed({ ...common, flow: "weight", requestedWeightG: null }, async () => ({
+        nutrition: null,
+        weightEstimate: await gemini.estimateWeightFromImage(path),
+      }));
+      const estimated = weightRec.weightEstimate?.weight ?? 0;
+      const estRec =
+        estimated > 0
+          ? await timed({ ...common, flow: "photo_estimated", requestedWeightG: estimated }, async () => ({
+              nutrition: await gemini.analyzeFood(base64, estimated),
+              weightEstimate: null,
+            }))
+          : skippedRecord(
+              item,
+              "photo_estimated",
+              photo.file,
+              run,
+              weightRec.error ? "weight estimate failed" : "weight estimate was 0 g"
+            );
+      const photoRec = await timed({ ...common, flow: "photo", requestedWeightG: item.weightG }, async () => ({
+        nutrition: await gemini.analyzeFood(base64, item.weightG),
+        weightEstimate: null,
+      }));
+      return [weightRec, estRec, photoRec];
+    };
+
+  const tasks: { label: string; fn: () => Promise<EvalRecord[]> }[] = [];
+  for (const item of items) {
+    for (let run = 1; run <= args.runs; run++) {
+      if (!args.textOnly) {
+        for (const photo of item.photos)
+          tasks.push({ label: `${item.id} ${photo.file} #${run}`, fn: photoTask(item, photo, run) });
+      }
+      tasks.push({ label: `${item.id} text #${run}`, fn: textTask(item, run) });
+    }
+  }
+
+  const startedAt = new Date();
+  log(
+    `${args.dryRun ? "DRY RUN" : "LIVE"}: ${items.length} item(s), ${tasks.length} task(s), model ${config.gemini.model}, ` +
+      `concurrency ${CONCURRENCY}, lang ${args.lang}`
+  );
+  const nested = await pool(
+    tasks.map((t) => t.fn),
+    CONCURRENCY,
+    (done) => log(`  ${done}/${tasks.length}`)
+  );
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+
+  const run: EvalRun = {
+    formatVersion: 1,
+    runId: `${stamp(startedAt)}${args.dryRun ? "-dry-run" : ""}`,
+    mode: args.dryRun ? "dry-run" : "live",
+    startedAt: startedAt.toISOString(),
+    finishedAt: new Date().toISOString(),
+    model: config.gemini.model,
+    temperature: config.gemini.temperature,
+    lang: args.lang,
+    options: { limit: args.limit, textOnly: args.textOnly, runs: args.runs, concurrency: CONCURRENCY },
+    manifestSha256: sha256(manifestText),
+    items,
+    records: nested.flat(),
+  };
+
+  mkdirSync(RESULTS_DIR, { recursive: true });
+  const resultsPath = join(RESULTS_DIR, `${run.runId}.json`);
+  writeFileSync(resultsPath, `${JSON.stringify(run, null, 2)}\n`);
+  const { markdown, reportPath } = scoreResultsFile(resultsPath);
+  process.stdout.write(`${markdown}\n`);
+  log(`Results: ${relative(ROOT, resultsPath)}\nReport:  ${relative(ROOT, reportPath)}`);
+}
+
+main().catch((error: unknown) => {
+  log(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

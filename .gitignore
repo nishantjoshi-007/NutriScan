@@ -45,3 +45,7 @@ decisions.md
 
 # test output
 coverage/
+
+# eval harness: family meal photos and run outputs stay local (eval/README.md)
+eval/photos/
+eval/results/

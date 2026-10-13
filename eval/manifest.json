@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "smoke-banana",
+      "name": { "en": "Banana", "gu": "કેળું" },
+      "synonyms": ["banana raw", "ripe banana", "kela"],
+      "weightG": 118,
+      "truth": { "per": "100g", "potassiumMg": 358, "phosphorusMg": 22, "sodiumMg": 1, "proteinG": 1.09, "kcal": 89 },
+      "source": "USDA FoodData Central SR Legacy 173944 (NDB 09040, Bananas, raw), per 100 g, scaled to 118 g (USDA '1 medium')",
+      "truthQuality": "database",
+      "expectedBand": { "potassium": "high", "phosphorus": "low", "sodium": "low", "overall": "high" },
+      "photos": [{ "file": "smoke-banana-1.jpg", "view": "overhead daylight" }],
+      "tags": ["smoke"],
+      "notes": "Synthetic smoke item: standard USDA portion, not weighed by the family. A high-K trap (422 mg), so any \"safe\" verdict on it is a false-safe. Drop a banana photo at eval/photos/smoke-banana-1.jpg to exercise the photo flows."
+    }
+  ]
+}

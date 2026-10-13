@@ -1,0 +1,725 @@
+/**
+ * Pure scoring for the eval harness: per-record errors, per-flow summaries and the markdown report.
+ * No fs, no network; score.ts and run.ts do the I/O. Tested in __tests__/scoring-test.ts.
+ *
+ * Metric choices follow docs/research/sources/D-evidence-eval.md §C:
+ * - % errors are only computed when the truth is at least PCT_MIN_TRUTH (tiny truths, e.g. 1 mg
+ *   sodium in a banana, turn any absolute miss into a meaningless 900 %).
+ * - Bias is the median signed error and leaves out `restaurant_estimate` items (truth ±25 %).
+ * - The headline is the false-"safe" count: the model's overallSafetyFlag is "safe" while the
+ *   truth band (bands.ts) is high. Each analysis counts once; repeats of the same photo are not
+ *   independent, so the upper bound is optimistic until there are many distinct items.
+ */
+import type { NutritionData } from "../src/types/nutrition";
+import {
+  Band,
+  Bands,
+  BAND_THRESHOLDS,
+  bandFromLevel,
+  bandFromSafetyFlag,
+  bandsFor,
+  HEADLINE_NUTRIENTS,
+  HeadlineNutrient,
+} from "./bands";
+import type { Nutrients, ResolvedItem } from "./manifest";
+import { EvalRecord, EvalRun, Flow, NUTRITION_FLOWS } from "./types";
+
+export const NUTRIENT_KEYS = ["potassiumMg", "phosphorusMg", "sodiumMg", "proteinG", "kcal"] as const;
+export type NutrientKey = (typeof NUTRIENT_KEYS)[number];
+
+export const NUTRIENT_LABELS: Record<NutrientKey, string> = {
+  potassiumMg: "Potassium (mg)",
+  phosphorusMg: "Phosphorus (mg)",
+  sodiumMg: "Sodium (mg)",
+  proteinG: "Protein (g)",
+  kcal: "Energy (kcal)",
+};
+
+/** % error is computed only when the truth is at least this much (same unit as the nutrient). */
+export const PCT_MIN_TRUTH: Record<NutrientKey, number> = {
+  potassiumMg: 20,
+  phosphorusMg: 20,
+  sodiumMg: 20,
+  proteinG: 1,
+  kcal: 20,
+};
+const WEIGHT_PCT_MIN_G = 1;
+
+export const ALL_FLOWS: readonly Flow[] = ["weight", "photo", "photo_estimated", "text"];
+const BANDS: readonly Band[] = ["low", "medium", "high"];
+
+// ---------------------------------------------------------------------------------------------
+// Small numeric helpers
+
+export interface ErrorStat {
+  truth: number;
+  model: number;
+  /** model − truth */
+  signed: number;
+  abs: number;
+  /** Signed % of truth, or null when the truth is below the % threshold. */
+  pct: number | null;
+}
+
+export function errorStat(truth: number, model: number, pctMinTruth: number): ErrorStat {
+  const signed = model - truth;
+  return {
+    truth,
+    model,
+    signed,
+    abs: Math.abs(signed),
+    pct: truth >= pctMinTruth && truth > 0 ? (signed / truth) * 100 : null,
+  };
+}
+
+export function mean(xs: number[]): number | null {
+  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+}
+
+export function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+const logFactorialCache: number[] = [0];
+function logFactorial(n: number): number {
+  for (let i = logFactorialCache.length; i <= n; i++) logFactorialCache[i] = logFactorialCache[i - 1] + Math.log(i);
+  return logFactorialCache[n];
+}
+
+function binomialCdf(x: number, n: number, p: number): number {
+  if (p <= 0) return 1;
+  if (p >= 1) return x >= n ? 1 : 0;
+  let sum = 0;
+  for (let k = 0; k <= x; k++) {
+    sum += Math.exp(
+      logFactorial(n) - logFactorial(k) - logFactorial(n - k) + k * Math.log(p) + (n - k) * Math.log(1 - p)
+    );
+  }
+  return Math.min(1, sum);
+}
+
+/**
+ * One-sided 95% upper confidence bound on a rate (exact Clopper–Pearson).
+ * x = 0 gives 1 − 0.05^(1/n), close to the "rule of three" 3/n quoted in the research.
+ */
+export function upperBound95(x: number, n: number): number | null {
+  if (n <= 0) return null;
+  if (x >= n) return 1;
+  let lo = x / n;
+  let hi = 1;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    if (binomialCdf(x, n, mid) > 0.05) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per record
+
+export function nutrientsFromOutput(n: NutritionData): Nutrients {
+  return {
+    potassiumMg: n.minerals.potassium,
+    phosphorusMg: n.minerals.phosphorus,
+    sodiumMg: n.minerals.sodium,
+    proteinG: n.macros.protein,
+    kcal: n.calories,
+  };
+}
+
+function normalizeName(s: string): string {
+  return s
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Loose identification check: the model's name contains a known name, or the other way round. */
+export function nameMatches(modelName: string, item: Pick<ResolvedItem, "name" | "synonyms">): boolean {
+  const got = normalizeName(modelName);
+  if (!got) return false;
+  return [item.name.en, item.name.gu, ...item.synonyms]
+    .map(normalizeName)
+    .filter(Boolean)
+    .some((want) => got.includes(want) || want.includes(got));
+}
+
+export interface ScoredRecord {
+  itemId: string;
+  flow: Flow;
+  photo: string | null;
+  run: number;
+  status: "ok" | "error" | "skipped";
+  errorKind: string | null;
+  errorDetail: string | null;
+  skipped: string | null;
+  excludedFromBias: boolean;
+  truthBands: Bands;
+  nutrients: Record<NutrientKey, ErrorStat> | null;
+  modelFlag: "safe" | "caution" | "avoid" | null;
+  modelVerdict: Band | null;
+  modelLevels: Record<HeadlineNutrient, Band> | null;
+  /** Bands computed from the model's own K/P/Na numbers (what a slice-1 arithmetic verdict would show). */
+  numericBands: Bands | null;
+  /** Headline: model says "safe" while the truth band is high. */
+  falseSafe: boolean;
+  /** Protocol definition: model says "safe" while the truth band is medium or high. */
+  safeOnRisk: boolean;
+  /** Bands from the model's numbers say low while the truth band is high. */
+  numericFalseSafe: boolean;
+  /** Per nutrient: model level "low" while the truth band is high. */
+  falseLow: Record<HeadlineNutrient, boolean>;
+  nameMatch: boolean | null;
+  weight: ErrorStat | null;
+}
+
+const NO_FALSE_LOW: Record<HeadlineNutrient, boolean> = { potassium: false, phosphorus: false, sodium: false };
+
+export function scoreRecord(record: EvalRecord, item: ResolvedItem): ScoredRecord {
+  const base: ScoredRecord = {
+    itemId: record.itemId,
+    flow: record.flow,
+    photo: record.photo,
+    run: record.run,
+    status: record.skipped ? "skipped" : record.error ? "error" : "ok",
+    errorKind: record.error?.kind ?? null,
+    errorDetail: record.error?.detail ?? null,
+    skipped: record.skipped,
+    excludedFromBias: item.truthQuality === "restaurant_estimate",
+    truthBands: item.bands,
+    nutrients: null,
+    modelFlag: null,
+    modelVerdict: null,
+    modelLevels: null,
+    numericBands: null,
+    falseSafe: false,
+    safeOnRisk: false,
+    numericFalseSafe: false,
+    falseLow: { ...NO_FALSE_LOW },
+    nameMatch: null,
+    weight: null,
+  };
+  if (base.status !== "ok") return base;
+
+  if (record.flow === "weight") {
+    if (!record.weightEstimate) return { ...base, status: "error", errorKind: "missing_output" };
+    return {
+      ...base,
+      weight: errorStat(item.weightG, record.weightEstimate.weight, WEIGHT_PCT_MIN_G),
+      nameMatch: nameMatches(record.weightEstimate.detectedFood, item),
+    };
+  }
+
+  const out = record.nutrition;
+  if (!out) return { ...base, status: "error", errorKind: "missing_output" };
+  const model = nutrientsFromOutput(out);
+  const nutrients = Object.fromEntries(
+    NUTRIENT_KEYS.map((k) => [k, errorStat(item.portion[k], model[k], PCT_MIN_TRUTH[k])])
+  ) as Record<NutrientKey, ErrorStat>;
+  const flag = out.renalDiet.overallSafetyFlag;
+  const modelVerdict = bandFromSafetyFlag(flag);
+  const modelLevels: Record<HeadlineNutrient, Band> = {
+    potassium: bandFromLevel(out.renalDiet.potassiumLevel),
+    phosphorus: bandFromLevel(out.renalDiet.phosphorusLevel),
+    sodium: bandFromLevel(out.renalDiet.sodiumLevel),
+  };
+  const numericBands = bandsFor(model);
+  const truth = item.bands;
+  return {
+    ...base,
+    nutrients,
+    modelFlag: flag,
+    modelVerdict,
+    modelLevels,
+    numericBands,
+    falseSafe: flag === "safe" && truth.overall === "high",
+    safeOnRisk: flag === "safe" && truth.overall !== "low",
+    numericFalseSafe: numericBands.overall === "low" && truth.overall === "high",
+    falseLow: {
+      potassium: modelLevels.potassium === "low" && truth.potassium === "high",
+      phosphorus: modelLevels.phosphorus === "low" && truth.phosphorus === "high",
+      sodium: modelLevels.sodium === "low" && truth.sodium === "high",
+    },
+    nameMatch: nameMatches(out.food, item),
+  };
+}
+
+export function scoreRun(run: Pick<EvalRun, "items" | "records">): ScoredRecord[] {
+  const byId = new Map(run.items.map((i) => [i.id, i]));
+  return run.records.flatMap((r) => {
+    const item = byId.get(r.itemId);
+    return item ? [scoreRecord(r, item)] : [];
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per flow
+
+export interface ErrorSummary {
+  n: number;
+  mae: number | null;
+  nPct: number;
+  mape: number | null;
+  within20: number | null;
+  within30: number | null;
+  nBias: number;
+  medianBias: number | null;
+}
+
+export interface RateBound {
+  count: number;
+  of: number;
+  rate: number | null;
+  upper95: number | null;
+}
+
+export interface FlowSummary {
+  flow: Flow;
+  records: number;
+  ok: number;
+  skipped: number;
+  errors: Record<string, number>;
+  nutrients: Record<NutrientKey, ErrorSummary> | null;
+  weight: ErrorSummary | null;
+  verdict: {
+    n: number;
+    agreement: number | null;
+    /** confusion[truth][model] */
+    confusion: Record<Band, Record<Band, number>>;
+    falseSafe: RateBound;
+    safeOnRisk: RateBound;
+    numericFalseSafe: RateBound;
+  } | null;
+  levels: Record<HeadlineNutrient, { n: number; agreement: number | null; falseLow: RateBound }> | null;
+  nameMatch: { n: number; matched: number };
+  /** Groups (item, photo) with two or more ok runs, and how many of them changed verdict. */
+  repeatability: { groups: number; flipped: number };
+}
+
+export function summarizeErrors(stats: { stat: ErrorStat; excludedFromBias: boolean }[]): ErrorSummary {
+  const pcts = stats.map((s) => s.stat.pct).filter((p): p is number => p !== null);
+  const biasable = stats.filter((s) => !s.excludedFromBias).map((s) => s.stat.signed);
+  return {
+    n: stats.length,
+    mae: mean(stats.map((s) => s.stat.abs)),
+    nPct: pcts.length,
+    mape: mean(pcts.map(Math.abs)),
+    within20: pcts.length ? pcts.filter((p) => Math.abs(p) <= 20).length / pcts.length : null,
+    within30: pcts.length ? pcts.filter((p) => Math.abs(p) <= 30).length / pcts.length : null,
+    nBias: biasable.length,
+    medianBias: median(biasable),
+  };
+}
+
+export function rateBound(count: number, of: number): RateBound {
+  return { count, of, rate: of ? count / of : null, upper95: upperBound95(count, of) };
+}
+
+function emptyConfusion(): Record<Band, Record<Band, number>> {
+  return {
+    low: { low: 0, medium: 0, high: 0 },
+    medium: { low: 0, medium: 0, high: 0 },
+    high: { low: 0, medium: 0, high: 0 },
+  };
+}
+
+export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
+  const rows = all.filter((r) => r.flow === flow);
+  const ok = rows.filter((r) => r.status === "ok");
+  const errors: Record<string, number> = {};
+  for (const r of rows)
+    if (r.status === "error") errors[r.errorKind ?? "unknown"] = (errors[r.errorKind ?? "unknown"] ?? 0) + 1;
+
+  const named = ok.filter((r) => r.nameMatch !== null);
+  const groups = new Map<string, ScoredRecord[]>();
+  for (const r of ok) {
+    const key = `${r.itemId}|${r.photo ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const multi = [...groups.values()].filter((g) => g.length > 1);
+  const flipped = multi.filter((g) => (flow === "weight" ? false : new Set(g.map((r) => r.modelFlag)).size > 1)).length;
+
+  const summary: FlowSummary = {
+    flow,
+    records: rows.length,
+    ok: ok.length,
+    skipped: rows.filter((r) => r.status === "skipped").length,
+    errors,
+    nutrients: null,
+    weight: null,
+    verdict: null,
+    levels: null,
+    nameMatch: { n: named.length, matched: named.filter((r) => r.nameMatch).length },
+    repeatability: { groups: flow === "weight" ? 0 : multi.length, flipped },
+  };
+
+  if (flow === "weight") {
+    const stats = ok.filter((r) => r.weight).map((r) => ({ stat: r.weight as ErrorStat, excludedFromBias: false }));
+    return { ...summary, weight: summarizeErrors(stats) };
+  }
+
+  const scored = ok.filter((r) => r.nutrients && r.modelVerdict && r.modelLevels);
+  const nutrients = Object.fromEntries(
+    NUTRIENT_KEYS.map((k) => [
+      k,
+      summarizeErrors(
+        scored.map((r) => ({
+          stat: (r.nutrients as Record<NutrientKey, ErrorStat>)[k],
+          excludedFromBias: r.excludedFromBias,
+        }))
+      ),
+    ])
+  ) as Record<NutrientKey, ErrorSummary>;
+
+  const confusion = emptyConfusion();
+  for (const r of scored) confusion[r.truthBands.overall][r.modelVerdict as Band]++;
+  const atRiskHigh = scored.filter((r) => r.truthBands.overall === "high").length;
+  const atRiskAny = scored.filter((r) => r.truthBands.overall !== "low").length;
+
+  const levels = Object.fromEntries(
+    HEADLINE_NUTRIENTS.map((n) => {
+      const high = scored.filter((r) => r.truthBands[n] === "high").length;
+      const agree = scored.filter(
+        (r) => (r.modelLevels as Record<HeadlineNutrient, Band>)[n] === r.truthBands[n]
+      ).length;
+      return [
+        n,
+        {
+          n: scored.length,
+          agreement: scored.length ? agree / scored.length : null,
+          falseLow: rateBound(scored.filter((r) => r.falseLow[n]).length, high),
+        },
+      ];
+    })
+  ) as FlowSummary["levels"];
+
+  return {
+    ...summary,
+    nutrients,
+    verdict: {
+      n: scored.length,
+      agreement: scored.length
+        ? scored.filter((r) => r.modelVerdict === r.truthBands.overall).length / scored.length
+        : null,
+      confusion,
+      falseSafe: rateBound(scored.filter((r) => r.falseSafe).length, atRiskHigh),
+      safeOnRisk: rateBound(scored.filter((r) => r.safeOnRisk).length, atRiskAny),
+      numericFalseSafe: rateBound(scored.filter((r) => r.numericFalseSafe).length, atRiskHigh),
+    },
+    levels,
+  };
+}
+
+/** Headline across every nutrition flow. */
+export function headline(summaries: FlowSummary[]): RateBound {
+  let count = 0;
+  let of = 0;
+  for (const s of summaries) {
+    if (!s.verdict) continue;
+    count += s.verdict.falseSafe.count;
+    of += s.verdict.falseSafe.of;
+  }
+  return rateBound(count, of);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Markdown
+
+const DASH = "–";
+
+function num(x: number | null | undefined, digits = 0): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return DASH;
+  return x.toFixed(digits);
+}
+
+function signed(x: number | null | undefined, digits = 0): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return DASH;
+  const s = x.toFixed(digits);
+  return x > 0 ? `+${s}` : s;
+}
+
+function pct(x: number | null | undefined): string {
+  return x === null || x === undefined ? DASH : `${(x * 100).toFixed(0)}%`;
+}
+
+function cell(s: string): string {
+  return s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+}
+
+function rateText(r: RateBound): string {
+  if (!r.of) return `${r.count} / 0`;
+  return `${r.count} / ${r.of} (${pct(r.rate)}, ≤${pct(r.upper95)})`;
+}
+
+function table(header: string[], rows: string[][]): string {
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  return [line(header), line(header.map(() => "---")), ...rows.map(line)].join("\n");
+}
+
+function bandsShort(b: Bands): string {
+  return `${b.overall} (K ${b.potassium}, P ${b.phosphorus}, Na ${b.sodium})`;
+}
+
+function itemRows(run: Pick<EvalRun, "items">, scored: ScoredRecord[]): string[][] {
+  const rows: string[][] = [];
+  for (const item of run.items) {
+    for (const flow of ALL_FLOWS) {
+      const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
+      if (!recs.length) continue;
+      const ok = recs.filter((r) => r.status === "ok");
+      const failed = recs.length - ok.length;
+      const status = failed ? `${ok.length}/${recs.length} ok` : `${ok.length} ok`;
+      if (flow === "weight") {
+        const est = mean(ok.flatMap((r) => (r.weight ? [r.weight.model] : [])));
+        const p = est === null ? null : ((est - item.weightG) / item.weightG) * 100;
+        rows.push([
+          cell(item.id),
+          flow,
+          bandsShort(item.bands),
+          `${num(item.weightG)} → ${num(est)} (${signed(p)}%)`,
+          DASH,
+          DASH,
+          DASH,
+          DASH,
+          DASH,
+          DASH,
+          status,
+        ]);
+        continue;
+      }
+      const nutrientCell = (k: NutrientKey, digits: number) => {
+        const truth = item.portion[k];
+        const m = mean(ok.flatMap((r) => (r.nutrients ? [r.nutrients[k].model] : [])));
+        if (m === null) return `${num(truth, digits)} → ${DASH}`;
+        const e = errorStat(truth, m, PCT_MIN_TRUTH[k]);
+        return `${num(truth, digits)} → ${num(m, digits)}${e.pct === null ? "" : ` (${signed(e.pct)}%)`}`;
+      };
+      const flags = new Map<string, number>();
+      for (const r of ok) if (r.modelFlag) flags.set(r.modelFlag, (flags.get(r.modelFlag) ?? 0) + 1);
+      const verdicts = [...flags.entries()].map(([f, n]) => (n > 1 ? `${f}×${n}` : f)).join(", ") || DASH;
+      const falseSafe = ok.filter((r) => r.falseSafe).length;
+      rows.push([
+        cell(item.id),
+        flow,
+        bandsShort(item.bands),
+        num(item.weightG),
+        nutrientCell("potassiumMg", 0),
+        nutrientCell("phosphorusMg", 0),
+        nutrientCell("sodiumMg", 0),
+        nutrientCell("proteinG", 1),
+        nutrientCell("kcal", 0),
+        falseSafe ? `${verdicts} **FALSE SAFE ×${falseSafe}**` : verdicts,
+        status,
+      ]);
+    }
+  }
+  return rows;
+}
+
+export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run)): string {
+  const summaries = ALL_FLOWS.map((f) => summarizeFlow(scored, f)).filter((s) => s.records > 0);
+  const nutritionSummaries = summaries.filter((s) => NUTRITION_FLOWS.includes(s.flow));
+  const head = headline(nutritionSummaries);
+  const out: string[] = [];
+
+  out.push(`# NutriScan eval report: ${run.runId}`, "");
+  if (run.mode === "dry-run") {
+    out.push(
+      "> **DRY RUN.** Every model answer is the same fixed fake response; no request left the machine.",
+      "> The numbers below only show that the pipeline works. Do not compare them with anything.",
+      ""
+    );
+  }
+  out.push(
+    table(
+      ["Mode", "Model", "Temperature", "Language", "Items", "Records", "Runs per photo", "Manifest", "Started"],
+      [
+        [
+          run.mode,
+          run.model,
+          String(run.temperature),
+          run.lang,
+          String(run.items.length),
+          String(run.records.length),
+          String(run.options.runs),
+          run.manifestSha256.slice(0, 12),
+          run.startedAt,
+        ],
+      ]
+    ),
+    ""
+  );
+  const synthetic = run.items.filter((i) => i.tags.includes("smoke")).length;
+  if (synthetic) out.push(`Includes ${synthetic} smoke item(s) (tag \`smoke\`), not weighed by the family.`, "");
+
+  out.push("## Headline: false “safe”", "");
+  if (!run.items.length) {
+    out.push("The manifest has no items yet. Add items to `eval/manifest.json` (see `eval/README.md`).", "");
+  } else if (!head.of) {
+    out.push(
+      `${head.count} false-safe. No successful analysis of an item whose truth band is high yet, so the rate cannot be bounded.`,
+      ""
+    );
+  } else {
+    out.push(
+      `**${head.count} false-safe** out of ${head.of} analyses of high-band items ` +
+        `(rate ${pct(head.rate)}, one-sided 95% upper bound ${pct(head.upper95)}).`,
+      "",
+      'False-safe = the model\'s `overallSafetyFlag` is "safe" while the truth band (worst of K, P, Na per serving) is high.',
+      ""
+    );
+  }
+
+  if (nutritionSummaries.length) {
+    out.push("## Verdicts", "");
+    out.push(
+      table(
+        [
+          "Flow",
+          "Scored",
+          "Verdict agrees",
+          "False safe",
+          "Safe on medium/high",
+          "Numbers say low, truth high",
+          "K level agrees",
+          "P level agrees",
+          "Na level agrees",
+          "K/P/Na said low, truth high",
+          "Name match",
+          "Verdict flips",
+        ],
+        nutritionSummaries.map((s) => {
+          const v = s.verdict;
+          const l = s.levels;
+          return [
+            s.flow,
+            `${s.ok}/${s.records}`,
+            pct(v?.agreement),
+            v ? rateText(v.falseSafe) : DASH,
+            v ? rateText(v.safeOnRisk) : DASH,
+            v ? rateText(v.numericFalseSafe) : DASH,
+            pct(l?.potassium.agreement),
+            pct(l?.phosphorus.agreement),
+            pct(l?.sodium.agreement),
+            l ? HEADLINE_NUTRIENTS.map((n) => `${l[n].falseLow.count}/${l[n].falseLow.of}`).join(" · ") : DASH,
+            s.nameMatch.n ? `${s.nameMatch.matched}/${s.nameMatch.n}` : DASH,
+            s.repeatability.groups ? `${s.repeatability.flipped}/${s.repeatability.groups}` : DASH,
+          ];
+        })
+      ),
+      "",
+      "Rates show count / at-risk analyses (rate, one-sided 95% upper bound).",
+      ""
+    );
+    for (const s of nutritionSummaries) {
+      if (!s.verdict || !s.verdict.n) continue;
+      out.push(`Confusion, ${s.flow} (rows = truth band, columns = model verdict):`, "");
+      out.push(
+        table(
+          ["truth \\ model", "safe (low)", "caution (medium)", "avoid (high)"],
+          BANDS.map((t) => [t, ...BANDS.map((m) => String(s.verdict!.confusion[t][m]))])
+        ),
+        ""
+      );
+    }
+
+    out.push("## Nutrient error", "");
+    for (const s of nutritionSummaries) {
+      if (!s.nutrients) continue;
+      out.push(`### ${s.flow}`, "");
+      out.push(
+        table(
+          ["Nutrient", "n", "MAE", "MAPE", "within ±20%", "within ±30%", "median bias"],
+          NUTRIENT_KEYS.map((k) => {
+            const e = s.nutrients![k];
+            const d = k === "proteinG" ? 1 : 0;
+            return [
+              NUTRIENT_LABELS[k],
+              String(e.n),
+              num(e.mae, d),
+              e.nPct ? `${num(e.mape)}% (n=${e.nPct})` : DASH,
+              pct(e.within20),
+              pct(e.within30),
+              e.nBias ? signed(e.medianBias, d) : DASH,
+            ];
+          })
+        ),
+        ""
+      );
+    }
+  }
+
+  const weight = summaries.find((s) => s.flow === "weight");
+  if (weight?.weight) {
+    const w = weight.weight;
+    out.push("## Portion (weight estimate)", "");
+    out.push(
+      table(
+        ["Scored", "MAE (g)", "MAPE", "within ±20%", "median bias (g)", "Name match"],
+        [
+          [
+            `${weight.ok}/${weight.records}`,
+            num(w.mae),
+            w.nPct ? `${num(w.mape)}%` : DASH,
+            pct(w.within20),
+            signed(w.medianBias),
+            weight.nameMatch.n ? `${weight.nameMatch.matched}/${weight.nameMatch.n}` : DASH,
+          ],
+        ]
+      ),
+      ""
+    );
+  }
+
+  const rows = itemRows(run, scored);
+  if (rows.length) {
+    out.push("## Per item", "", "Truth → mean model value (signed % error). Verdicts list every run.", "");
+    out.push(
+      table(
+        ["Item", "Flow", "Truth band", "g", "K mg", "P mg", "Na mg", "Protein g", "kcal", "Model verdicts", "Status"],
+        rows
+      ),
+      ""
+    );
+  }
+
+  const problems = scored.filter((r) => r.status !== "ok");
+  if (problems.length) {
+    out.push("## Failed or skipped", "");
+    out.push(
+      table(
+        ["Item", "Flow", "Photo", "Run", "Status", "Reason"],
+        problems.map((r) => [
+          cell(r.itemId),
+          r.flow,
+          cell(r.photo ?? DASH),
+          String(r.run),
+          r.status,
+          cell(r.skipped ?? [r.errorKind, r.errorDetail].filter(Boolean).join(": ")),
+        ])
+      ),
+      ""
+    );
+  }
+
+  const t = BAND_THRESHOLDS;
+  out.push(
+    "## Definitions",
+    "",
+    `- Truth bands per serving: K low ≤${t.potassium.lowMax}, high ≥${t.potassium.highMin} mg (AKF); ` +
+      `P low ≤${t.phosphorus.lowMax}, high ≥${t.phosphorus.highMin} mg (AKF); ` +
+      `Na low ≤${t.sodium.lowMax}, high ≥${t.sodium.highMin} mg (FDA). Overall = worst of the three.`,
+    '- Model verdict: overallSafetyFlag safe → low, caution → medium, avoid → high; levels "moderate" → medium.',
+    `- % errors skip truths below ${PCT_MIN_TRUTH.potassiumMg} mg (K, P, Na), ${PCT_MIN_TRUTH.proteinG} g protein, ${PCT_MIN_TRUTH.kcal} kcal.`,
+    "- Median bias = median of (model − truth), restaurant estimates excluded.",
+    "- Failed calls are not counted as false-safe: the app shows them as an error, not a verdict.",
+    "- Photos and repeats of one item are not independent; the upper bound assumes they are.",
+    ""
+  );
+  return out.join("\n");
+}
