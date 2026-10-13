@@ -120,7 +120,7 @@ src/
     barcodeService.ts       #   Open Food Facts lookup
     photoPipeline.ts        #   resize + JPEG before upload
     imageGenerationService.ts #  Gemini image model calls, disk cache + serial queue
-    searchHistoryService.ts #   AsyncStorage, last 50 checks
+    searchHistoryService.ts #   AsyncStorage, last 500 checks (v3 envelope)
     reminderService.ts      #   AsyncStorage + expo-notifications scheduling
     storage.ts              #   versioned AsyncStorage envelope + migrations (D-029)
   hooks/                    # useLoad / useFocusLoad (reads with loading / error), useFoodSearch
@@ -128,7 +128,7 @@ src/
   network/                  # NetworkProvider + useIsOnline (expo-network, D-036)
   splash/                   # SplashGate (native splash hand-off) + motion
   utils/                    # verdict (bands, day fit, portions, PRAL, additives), dishAnalysis,
-                            #   date, foodName, reminderDisplay, logger
+                            #   checkHistory, highlight, foodName, reminderDisplay, logger
   types/                    # nutrition.ts (legacy analysis shape), analysis.ts, navigation.ts
   i18n/                     # i18n.ts + locales/
   theme/                    # tokens (primitives), theme (semantic AppTheme), ThemeProvider, tones
