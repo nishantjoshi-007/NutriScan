@@ -48,7 +48,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   Hermes V1, TypeScript 6 strict, i18next 26 / react-i18next 17.
 - **Managed / CNG**: there are no `ios/` or `android/` folders. Never create or edit them;
   configure native behaviour in `app.json` and config plugins.
-- **Navigation is `@react-navigation/stack`, not Expo Router.** Screens are registered in
+- **Navigation is `@react-navigation/native-stack` (react-native-screens), not Expo Router.** Screens are registered in
   `App.tsx`; params are typed in `src/types/navigation.ts`. Do not migrate to Expo Router
   unless the plan says so.
 - UI: an in-house kit in `src/components/ui/` on a semantic theme (`src/theme/`): `useAppTheme()`
@@ -68,7 +68,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   expo-splash-screen (config plugin, not the old `splash` key), @react-native-community/datetimepicker,
   `@react-native-vector-icons/ionicons` + `/material-design-icons` with **static** fonts (import
   from `.../static`, config plugins in app.json; icon fonts ship in the native build, so adding an
-  icon set means a new build).
+  icon set means a new build), react-native-screens (native stack and form sheets).
 - **Expo Go for SDK 57 is not on the app stores.** Run the app with a development build
   (`npx eas-cli build --profile development`) or install Expo Go for SDK 57 from Expo CLI on
   Android. Android edge-to-edge is mandatory; all screens use `useSafeAreaInsets()`.

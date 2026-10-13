@@ -1,13 +1,12 @@
-import "react-native-gesture-handler";
 import React, { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Notifications from "expo-notifications";
 import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from "@react-navigation/native";
-import { createStackNavigator } from "@react-navigation/stack";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
-import { ThemeProvider, useAppTheme } from "./src/theme/ThemeProvider";
+import { ThemeProvider, useAppTheme, useReduceMotion } from "./src/theme/ThemeProvider";
 import { NetworkProvider } from "./src/network/NetworkProvider";
 import reminderService from "./src/services/reminderService";
 
@@ -25,7 +24,7 @@ import FoodLogScreen from "./src/screens/FoodLogScreen";
 import RemindersScreen from "./src/screens/RemindersScreen";
 import { RootStackParamList } from "./src/types/navigation";
 
-const Stack = createStackNavigator<RootStackParamList>();
+const Stack = createNativeStackNavigator<RootStackParamList>();
 
 // Development-only component gallery: required lazily so release bundles never include it.
 // Start Metro with EXPO_PUBLIC_START_SCREEN=KitGallery to open it first.
@@ -40,11 +39,14 @@ const INITIAL_ROUTE: keyof RootStackParamList =
 function RootNavigator() {
   const theme = useAppTheme();
   const { t } = useTranslation();
+  const reduceMotion = useReduceMotion();
   return (
     <Stack.Navigator
       initialRouteName={INITIAL_ROUTE}
       screenOptions={{
         headerShown: false,
+        contentStyle: { backgroundColor: theme.colors.canvas },
+        animation: reduceMotion ? "fade" : "default",
         headerStyle: { backgroundColor: theme.colors.accent },
         headerTintColor: theme.colors.onAccent,
         headerTitleStyle: { fontWeight: "bold" },

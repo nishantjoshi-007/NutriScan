@@ -1,4 +1,4 @@
-import type { StackScreenProps } from "@react-navigation/stack";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { NutritionData } from "./nutrition";
 
 /**
@@ -49,4 +49,4 @@ export interface ResultsParams {
 }
 
 /** Props for a screen registered in the stack. */
-export type ScreenProps<T extends keyof RootStackParamList> = StackScreenProps<RootStackParamList, T>;
+export type ScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, T>;
