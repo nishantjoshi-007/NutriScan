@@ -709,4 +709,43 @@ describe("theme and language controls (live provider)", () => {
     expect(screen.getByLabelText("ગુજરાતી").props.accessibilityState).toEqual({ selected: true });
     screen.getByText("ગુ");
   });
+
+  const show = (ui: React.ReactElement) => render(<ThemeProvider>{ui}</ThemeProvider>);
+
+  test("Notice: onDismiss adds a Dismiss control to both variants", async () => {
+    const onDismiss = jest.fn();
+    const screen = await show(
+      <>
+        <Notice variant="done" message="Removed" onDismiss={onDismiss} testID="d" />
+        <Notice
+          tone="danger"
+          message="Failed"
+          actions={[{ label: "Retry", onPress: jest.fn() }]}
+          onDismiss={onDismiss}
+          testID="e"
+        />
+      </>
+    );
+    await fireEvent.press(screen.getByTestId("d-dismiss"));
+    await fireEvent.press(screen.getByTestId("e-dismiss"));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  test("ListRow: the highlight follows the search rule (punctuation, accents, commas)", async () => {
+    const screen = await show(
+      <Card padding="none">
+        <ListRow title="Toor-dal" highlight="toor dal" testID="a" />
+        <ListRow title="Dál, plain" highlight="dal," testID="b" />
+      </Card>
+    );
+    expect(screen.getByText("Toor-dal")).toBeTruthy();
+    expect(screen.getByText("Dál")).toBeTruthy();
+  });
+
+  test("ScreenHeader: a text action can report itself selected", async () => {
+    const screen = await show(
+      <ScreenHeader title="T" action={{ label: "Done", onPress: jest.fn(), selected: true }} />
+    );
+    expect(screen.getByRole("button", { name: "Done" }).props.accessibilityState).toMatchObject({ selected: true });
+  });
 });

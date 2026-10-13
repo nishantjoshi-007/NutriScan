@@ -21,6 +21,8 @@ export interface ButtonProps extends Omit<PressableProps, "style" | "children"> 
   fullWidth?: boolean;
   /** A light haptic tap on press (Save, shutter). Never the only feedback. */
   haptic?: boolean;
+  /** Reports a toggle-like button (Edit / Done) as selected to screen readers. */
+  selected?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -57,6 +59,7 @@ export default function Button({
   disabled = false,
   fullWidth = false,
   haptic = false,
+  selected,
   style,
   ...rest
 }: ButtonProps) {
@@ -88,7 +91,7 @@ export default function Button({
       disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={rest.accessibilityLabel ?? label}
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      accessibilityState={{ disabled: isDisabled, busy: loading, ...(selected === undefined ? {} : { selected }) }}
       style={({ pressed }) => [
         styles.base,
         size === "sm" && styles.sm,

@@ -18,7 +18,7 @@ export interface ScreenHeaderProps {
   /** Shows the "Back" pill; omit on root screens. */
   onBack?: () => void;
   /** Right slot: a text action or custom content (PersonChip, LanguageToggle, ThemeToggle). */
-  action?: { label: string; onPress: () => void; tone?: "default" | "danger" } | React.ReactNode;
+  action?: { label: string; onPress: () => void; tone?: "default" | "danger"; selected?: boolean } | React.ReactNode;
   /** Right slot: the person chip of the check flow (who the numbers are for); tap opens the switcher. */
   person?: { name: string; onPress: () => void } | null;
   /** Right slot: one round icon button with a kit icon. */
@@ -123,6 +123,7 @@ export default function ScreenHeader({ title, subtitle, onBack, action, person, 
         label={action.label}
         onPress={action.onPress}
         size="sm"
+        selected={action.selected}
         variant={action.tone === "danger" ? "danger" : "secondary"}
       />
     );

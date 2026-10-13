@@ -1,9 +1,11 @@
 import { StyleProp, View, ViewStyle } from "react-native";
+import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { toneColors, type Tone } from "../../theme/tones";
 import AppText from "./AppText";
 import Button from "./Button";
 import { Icon, type IconName } from "./Icon";
+import IconButton from "./IconButton";
 
 const DEFAULT_SYMBOL: Record<Tone, IconName> = {
   neutral: "unknown",
@@ -28,6 +30,10 @@ export interface NoticeProps {
    * action (Undo) at the end of the line instead of under it. Not a safety state, so no state colour.
    */
   variant?: "default" | "done";
+  /** Adds a Dismiss control (a close button on the done strip, a ghost button after the actions). */
+  onDismiss?: () => void;
+  /** Spoken and visible name of the Dismiss control. */
+  dismissLabel?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -65,11 +71,15 @@ export default function Notice({
   symbol,
   actions,
   variant = "default",
+  onDismiss,
+  dismissLabel,
   style,
   testID,
 }: NoticeProps) {
+  const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
+  const dismissName = dismissLabel ?? t("common.close");
   if (variant === "done") {
     const action = actions?.[0];
     return (
@@ -79,6 +89,14 @@ export default function Notice({
           <AppText variant="bodySmall">{message}</AppText>
         </View>
         {action ? <Button label={action.label} onPress={action.onPress} size="sm" variant="secondary" /> : null}
+        {onDismiss ? (
+          <IconButton
+            symbol="close"
+            accessibilityLabel={dismissName}
+            onPress={onDismiss}
+            testID={`${testID}-dismiss`}
+          />
+        ) : null}
       </View>
     );
   }
@@ -101,9 +119,9 @@ export default function Notice({
             {message}
           </AppText>
         </View>
-        {actions && actions.length > 0 ? (
+        {(actions && actions.length > 0) || onDismiss ? (
           <View style={styles.actions}>
-            {actions.map((action, index) => (
+            {(actions ?? []).map((action, index) => (
               <Button
                 key={action.label}
                 label={action.label}
@@ -112,6 +130,9 @@ export default function Notice({
                 variant={index === 0 ? "secondary" : "ghost"}
               />
             ))}
+            {onDismiss ? (
+              <Button label={dismissName} onPress={onDismiss} size="sm" variant="ghost" testID={`${testID}-dismiss`} />
+            ) : null}
           </View>
         ) : null}
       </View>

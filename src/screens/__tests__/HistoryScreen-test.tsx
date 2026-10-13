@@ -1,4 +1,5 @@
 import React from "react";
+import { AccessibilityInfo, AppState } from "react-native";
 import { act, fireEvent, render, within } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import HistoryScreen, { UNDO_MS } from "../HistoryScreen";
@@ -86,6 +87,10 @@ const legacy = {
   searchType: "text_search",
   nutritionData: { macros: { protein: 1 }, vitamins: {}, minerals: {} },
 } as unknown as SearchHistoryItem;
+
+function flatStyle(style: unknown): Record<string, unknown> {
+  return Object.assign({}, ...[style].flat(3).filter(Boolean));
+}
 
 const ALL = [rotli, dalToday, apple, khichdi, ritz, chips, dalLastWeek, dalSeptember, legacy];
 
@@ -215,10 +220,7 @@ describe("<HistoryScreen /> by dish", () => {
     await fireEvent.press(screen.getByRole("button", { name: "By dish" }));
     expect(screen.getByRole("button", { name: "By dish" }).props.accessibilityState).toMatchObject({ selected: true });
 
-    const dishes = screen.getByTestId("history-dishes");
-    const names = within(dishes)
-      .getAllByRole("button")
-      .map((b) => b.props.accessibilityLabel as string);
+    const names = screen.getAllByTestId(/^history-dish-/).map((b) => b.props.accessibilityLabel as string);
     expect(names[0]).toBe("Toor dal, તુવેર દાળ, 3 checks · last today");
     expect(screen.queryByText("This week")).toBeNull();
 
@@ -242,6 +244,67 @@ describe("<HistoryScreen /> by dish", () => {
     await fireEvent.changeText(screen.getByLabelText("Find a dish"), "dal");
     expect(screen.getByTestId("history-dish-toor dal").props.accessibilityState).toMatchObject({ expanded: true });
     expect(screen.getByTestId("history-row-25")).toBeTruthy();
+  });
+});
+
+describe("<HistoryScreen /> by dish: collapsing while searching", () => {
+  test("a dish can be collapsed during a search, and the manual open state returns when it clears", async () => {
+    const { screen } = await show();
+    await screen.findByTestId("history-row-1");
+    await fireEvent.press(screen.getByRole("button", { name: "By dish" }));
+    await fireEvent.changeText(screen.getByLabelText("Find a dish"), "dal");
+    expect(screen.getByTestId("history-row-25")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("history-dish-toor dal"));
+    expect(screen.getByTestId("history-dish-toor dal").props.accessibilityState).toMatchObject({ expanded: false });
+    expect(screen.queryByTestId("history-row-25")).toBeNull();
+    await fireEvent.press(screen.getByTestId("history-dish-toor dal"));
+    expect(screen.getByTestId("history-row-25")).toBeTruthy();
+
+    // Collapse it, clear the search: it was never opened by hand, so it stays closed; searching again
+    // starts open (the collapse was forgotten).
+    await fireEvent.press(screen.getByTestId("history-dish-toor dal"));
+    await fireEvent.press(screen.getByTestId("history-clear"));
+    expect(screen.getByTestId("history-dish-toor dal").props.accessibilityState).toMatchObject({ expanded: false });
+    await fireEvent.changeText(screen.getByLabelText("Find a dish"), "dal");
+    expect(screen.getByTestId("history-dish-toor dal").props.accessibilityState).toMatchObject({ expanded: true });
+  });
+
+  test("each dish is its own section: every open check is a row of its own, keys do not clash", async () => {
+    const { screen } = await show();
+    await screen.findByTestId("history-row-1");
+    await fireEvent.press(screen.getByRole("button", { name: "By dish" }));
+    await fireEvent.press(screen.getByTestId("history-dish-toor dal"));
+    await fireEvent.press(screen.getByTestId("history-dish-rotli"));
+    expect(screen.getByTestId("history-row-1")).toBeTruthy();
+    expect(screen.getByTestId("history-row-2")).toBeTruthy();
+  });
+});
+
+describe("<HistoryScreen /> clock", () => {
+  test("coming back to the front after midnight refreshes Today and Yesterday", async () => {
+    let handler: (state: string) => void = () => {};
+    jest.spyOn(AppState, "addEventListener").mockImplementation((_type, h) => {
+      handler = h as (state: string) => void;
+      return { remove: jest.fn() } as any;
+    });
+    const { screen } = await show();
+    const today = await screen.findByTestId("history-day-2026-10-13");
+    expect(within(today).getByText("Today · Tue 13 Oct")).toBeTruthy();
+
+    jest.setSystemTime(new Date(2026, 9, 14, 0, 5));
+    await act(async () => handler("active"));
+    expect(within(screen.getByTestId("history-day-2026-10-13")).getByText("Yesterday · Tue 13 Oct")).toBeTruthy();
+  });
+});
+
+describe("<HistoryScreen /> Edit state", () => {
+  test("the header action reports Edit / Done as selected", async () => {
+    const { screen } = await show();
+    await screen.findByTestId("history-row-1");
+    expect(screen.getByRole("button", { name: "Edit" }).props.accessibilityState).toMatchObject({ selected: false });
+    await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("button", { name: "Done" }).props.accessibilityState).toMatchObject({ selected: true });
   });
 });
 
@@ -312,6 +375,70 @@ describe("<HistoryScreen /> removing a check", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByTestId("history-row-1")).toBeTruthy();
     expect(mockHistory.restoreItem).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("<HistoryScreen /> the removal notices", () => {
+  test("the Undo notice sits outside the list, is announced, and can be dismissed", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility");
+    const { screen } = await show(makeNavigation(), { removeId: "3" });
+    const notice = await screen.findByTestId("history-undo");
+    expect(announce).toHaveBeenCalledWith("Apple removed from history.");
+    // A pinned strip, not a child of the list header (which scrolls away).
+    expect(
+      flatStyle(notice.parent?.props.style).position ?? flatStyle(notice.parent?.parent?.props.style).position
+    ).toBe("absolute");
+    await fireEvent.press(screen.getByTestId("history-undo-dismiss"));
+    expect(screen.queryByText("Apple removed from history.")).toBeNull();
+    expect(mockHistory.restoreItem).not.toHaveBeenCalled();
+  });
+
+  test("with a screen reader on, the Undo notice does not time out", async () => {
+    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(true);
+    const { screen } = await show(makeNavigation(), { removeId: "3" });
+    expect(await screen.findByText("Apple removed from history.")).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(UNDO_MS * 3);
+    });
+    expect(screen.getByText("Apple removed from history.")).toBeTruthy();
+  });
+
+  test("the failed-removal notice can be dismissed and goes when Edit toggles", async () => {
+    mockHistory.removeItem.mockRejectedValue(new Error("disk"));
+    const navigation = makeNavigation();
+    const { screen } = await show(navigation, { removeId: "1" });
+    expect(await screen.findByText(/Couldn’t remove the check/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("history-remove-failed-dismiss"));
+    expect(screen.queryByText(/Couldn’t remove the check/)).toBeNull();
+
+    await screen.rerender(<HistoryScreen navigation={navigation} route={route({ removeId: "2" })} />);
+    expect(await screen.findByText(/Couldn’t remove the check/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByText(/Couldn’t remove the check/)).toBeNull();
+  });
+
+  test("a failed Undo can be dismissed", async () => {
+    mockHistory.restoreItem.mockRejectedValueOnce(new Error("disk"));
+    const { screen } = await show(makeNavigation(), { removeId: "1" });
+    await fireEvent.press(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/Couldn’t bring Rotli back/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("history-undo-failed-dismiss"));
+    expect(screen.queryByText(/Couldn’t bring Rotli back/)).toBeNull();
+  });
+
+  test("while an Undo has failed, the bin refuses a new removal", async () => {
+    mockHistory.restoreItem.mockRejectedValueOnce(new Error("disk"));
+    const { screen, navigation } = await show(makeNavigation(), { removeId: "1" });
+    await fireEvent.press(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText(/Couldn’t bring Rotli back/);
+    await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+    await fireEvent.press(screen.getByLabelText("Remove Apple, Today 09:15"));
+    expect(navigation.navigate).not.toHaveBeenCalledWith("HistoryRemove", expect.anything());
+    expect(screen.getByText(/Couldn’t bring Rotli back/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("history-undo-failed-dismiss"));
+    await fireEvent.press(screen.getByLabelText("Remove Apple, Today 09:15"));
+    expect(navigation.navigate).toHaveBeenCalledWith("HistoryRemove", { id: "3" });
   });
 });
 

@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { makeStyles } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
 import { usePressFeedback } from "./press";
+import { findHighlight } from "../../utils/highlight";
 
 const useStyles = makeStyles((t) => ({
   row: {
@@ -58,17 +59,16 @@ export interface ListRowProps {
   testID?: string;
 }
 
-/** `text` with the first case-insensitive occurrence of `query` marked (`mark.hit`). */
+/** `text` with the first hit of `query` marked (`mark.hit`), found by the same rule as the search. */
 function Highlighted({ text, query }: { text: string; query?: string }) {
   const styles = useStyles();
-  const q = query?.trim().toLocaleLowerCase();
-  const at = q ? text.toLocaleLowerCase().indexOf(q) : -1;
-  if (!q || at < 0) return <>{text}</>;
+  const hit = query ? findHighlight(text, query) : null;
+  if (!hit) return <>{text}</>;
   return (
     <>
-      {text.slice(0, at)}
-      <AppText style={styles.hit}>{text.slice(at, at + q.length)}</AppText>
-      {text.slice(at + q.length)}
+      {text.slice(0, hit[0])}
+      <AppText style={styles.hit}>{text.slice(hit[0], hit[1])}</AppText>
+      {text.slice(hit[1])}
     </>
   );
 }
