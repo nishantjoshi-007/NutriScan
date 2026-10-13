@@ -63,8 +63,6 @@ interface Props {
    * `useThemeMode().setMode` still updates `mode`, but `resolved` stays forced.
    */
   forcedScheme?: ResolvedScheme;
-  /** @deprecated Phase 6 API: a fixed theme object. Prefer `forcedScheme`. */
-  theme?: AppTheme;
 }
 
 /**
@@ -72,8 +70,7 @@ interface Props {
  * `@NutriScan:Theme`), resolved against the phone's scheme, pushed to native UI through
  * `Appearance.setColorScheme` and to the root view through `expo-system-ui`.
  */
-export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Props) {
-  const fixed = forcedScheme ?? fixedTheme?.scheme;
+export function ThemeProvider({ children, forcedScheme: fixed }: Props) {
   const [mode, setModeState] = useState<ThemeMode>("system");
   const [loaded, setLoaded] = useState(false);
   const chosen = useRef(false);
@@ -121,7 +118,7 @@ export function ThemeProvider({ children, forcedScheme, theme: fixedTheme }: Pro
 
   const resolved: ResolvedScheme = fixed ?? resolveScheme(mode, system);
   const hydrated = fixed !== undefined || loaded;
-  const theme = fixedTheme ?? themeFor(resolved);
+  const theme = themeFor(resolved);
 
   // Root view background behind the navigator (visible during transitions and keyboard resize).
   useEffect(() => {

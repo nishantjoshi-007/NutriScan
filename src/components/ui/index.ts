@@ -21,9 +21,7 @@ export type { SkeletonProps, LoadingStateProps, EmptyStateProps, ErrorStateProps
 export { default as Notice } from "./Notice";
 export type { NoticeProps } from "./Notice";
 export { default as OfflineBanner } from "./OfflineBanner";
-export { FooterBar, FOOTER_SPACE, FAB, SectionHeader, Divider } from "./Layout";
-export { NutrientRow, NutrientLevelCard, LimitBar, LimitRing, useFormatAmount } from "./Nutrients";
-export type { Unit } from "./Nutrients";
+export { FooterBar, FOOTER_SPACE } from "./Layout";
 export { Icon, ICON_NAMES } from "./Icon";
 export type { IconName, IconProps } from "./Icon";
 export { BrandMark } from "./BrandMark";

@@ -110,7 +110,7 @@ describe("<CameraScreen /> ready", () => {
     const options = mockTakePicture.mock.calls[0][0];
     expect(options).not.toHaveProperty("shutterSound");
     expect(options).not.toHaveProperty("base64");
-    expect(navigation.navigate).not.toHaveBeenCalledWith("WeightInput", expect.anything());
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
   });
 
   test("a failed capture shows a notice in place, not an alert", async () => {

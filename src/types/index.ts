@@ -6,13 +6,9 @@
 // Navigation types
 export * from "./navigation";
 
-// Component types
-export * from "./components";
-
 // Service types
 export * from "./services";
 
 // Domain types
 export * from "./nutrition";
-export * from "./foodLog";
 export * from "./searchHistory";

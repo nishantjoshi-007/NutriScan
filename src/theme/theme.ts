@@ -81,7 +81,7 @@ export interface ThemeColors {
   /** Ring of a disabled shutter: on-dock at 40 %. */
   dockRing: string;
 
-  // --- State colours: use through tones / SafetyBadge / status helpers, never as decoration.
+  // --- State colours: use through tones and the verdict presentation tables, never as decoration.
   success: string;
   successSoft: string;
   successInk: string;

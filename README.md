@@ -1,8 +1,8 @@
 # NutriScan
 
-NutriScan is a private Expo / React Native app for one family. It helps a person with chronic kidney disease (CKD, stage 4-5) judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium against the daily limits, keeps a food log and sets health reminders. The interface is in English and Gujarati.
+NutriScan is a private Expo / React Native app for one family. It helps a person with chronic kidney disease (CKD, stage 4-5) judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium per serving and against the person's usual day, and it sets health reminders. The interface is in English and Gujarati.
 
-There is no backend and no sign-in. Everything is stored on the device (AsyncStorage, with SQLite for the bundled food table). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
+There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (people, limits, usual day). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
 
 **This is a health app.** Wrong output can hurt someone. It is not medical advice, it has not been clinically validated, and it must not replace the person's dietitian or nephrologist. The rules the code follows are in "Medical safety rules" in `CLAUDE.md`; read them before changing anything that shows a status, a level or a number.
 
@@ -47,6 +47,7 @@ npm run lint                    # expo lint (eslint-config-expo flat + prettier)
 npm run format                  # prettier --write . ; format:check in CI
 npm test                        # jest (jest-expo preset, AsyncStorage mocked in jest.setup.js)
 npm run check                   # typecheck + lint + test, what CI runs
+npm run locales:check           # locale keys no code references
 npx expo-doctor                 # dependency / config diagnostics
 npx eas-cli build --profile development   # dev client build
 ```
@@ -70,26 +71,30 @@ Do not push, run `eas submit` or change store or EAS configuration without a del
 ## Project layout
 
 ```
-App.tsx                     # providers (SafeArea, Theme, Network, NavigationContainer) + stack
+App.tsx                     # providers (SafeArea, Theme, Network, SplashGate, NavigationContainer) + native stack
 index.ts                    # registerRootComponent
 src/
   screens/                  # one file per route
-  components/               # modals, SafetyBadge, MedicalDisclaimer
-    ui/                     #   the component kit
+  components/               # CheckRows, PersonRow (shared by screens), MedicalDisclaimer
+    ui/                     #   the component kit; icons/paths.ts is generated (scripts/extract-icons.mjs)
   services/                 # singletons
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
-    geminiService.ts        #   prompts + mapping to app types
-    searchHistoryService.ts, foodLogService.ts, reminderService.ts
+    db/                     #   SQLite adapters, food-table schema, search text
+    recognitionService.ts, explanationService.ts, geminiService.ts
+    foodTableService.ts, peopleService.ts, userDb.ts, barcodeService.ts
+    searchHistoryService.ts, reminderService.ts, imageGenerationService.ts
     storage.ts              #   versioned AsyncStorage envelope + migrations
+  hooks/, navigation/, splash/
   network/                  # NetworkProvider + useIsOnline
-  utils/                    # date (local day keys), weight, foodName, safety, logger
-  types/                    # nutrition.ts is the core shape; navigation.ts the param list
+  utils/                    # verdict (the renal arithmetic), dishAnalysis, date, foodName, logger
+  types/                    # analysis.ts, nutrition.ts, navigation.ts (the param list)
   i18n/                     # i18n.ts + locales/{en,gu}.json (key-complete with each other)
-  theme/                    # tokens, semantic theme, ThemeProvider, tones
+  theme/                    # tokens, semantic theme (light and dark), ThemeProvider, tones
   config/index.ts           # API URLs, model names, limits
-  constants/ckdLimits.ts    # CKD_DAILY_LIMITS, percentOfLimit
-assets/                     # icon, splash, notification icon, fonts/
-scripts/                    # build-fonts.py
+  constants/ckdLimits.ts    # default daily limits and per-serving bands
+assets/                     # icon, splash, notification icon, fonts/, db/ (the bundled food table)
+data/                       # food-table sources
+scripts/                    # build-food-table, extract-icons, check-locales, build-fonts
 docs/                       # research/ and design/
 eval/                       # evaluation harness
 ```
@@ -106,7 +111,7 @@ To regenerate the files, follow the header of `scripts/build-fonts.py`: it needs
 
 Nutrition values are meant to come from a bundled table, read through `expo-sqlite`, so that the numbers are exact and reviewable. Gemini identifies the food and writes the explanation; it does not supply the figures (D-039).
 
-The table is not built yet. Planned sources, to be completed with exact versions and licence text when it is:
+The table ships as `assets/db/foods-<version>.db`, built by `npm run data:build` from the downloads listed in `data/SOURCES.md` (exact versions, hashes and licence text there). Sources:
 
 - USDA FNDDS 2021-23: public domain (CC0).
 - Indian Nutrient Databank (INDB, 2024): for Gujarati dishes. No licence is stated upstream, so check before shipping.

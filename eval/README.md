@@ -101,14 +101,14 @@ stored. Concurrency is 2; retries on 429 / 5xx / network come from the app's own
 
 Per photo the runner does what the app does:
 
-| Flow              | Service call                                | App path                              |
-| ----------------- | ------------------------------------------- | ------------------------------------- |
-| `weight`          | `estimateWeightFromImage(photo)`            | WeightInput's estimate                |
-| `photo_estimated` | `analyzeFood(photo, estimated g)`           | user accepted the estimate            |
-| `photo`           | `analyzeFood(photo, weighed g)`             | user typed the scale weight           |
-| `text`            | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo) |
-| `recognize`       | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion |
-| `recognize_text`  | `recognizeDish({ text: name })`             | v2: typed dish → candidates           |
+| Flow              | Service call                                | App path                                  |
+| ----------------- | ------------------------------------------- | ----------------------------------------- |
+| `weight`          | `estimateWeightFromImage(photo)`            | the removed WeightInput screen's estimate |
+| `photo_estimated` | `analyzeFood(photo, estimated g)`           | user accepted the estimate                |
+| `photo`           | `analyzeFood(photo, weighed g)`             | user typed the scale weight               |
+| `text`            | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo)     |
+| `recognize`       | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion     |
+| `recognize_text`  | `recognizeDish({ text: name })`             | v2: typed dish → candidates               |
 
 No prompt carries the person's intake any more (Phase 11 slice 5): the legacy prompts carry the daily
 limits only, the v2 recognition prompt carries neither. A missing photo is recorded as skipped, not as

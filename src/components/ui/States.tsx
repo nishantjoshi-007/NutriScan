@@ -1,13 +1,10 @@
 import React from "react";
 import { ActivityIndicator, DimensionValue, StyleProp, View, ViewStyle } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
 import Button from "./Button";
 import { Icon, type IconName } from "./Icon";
-
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 const useStyles = makeStyles((t) => ({
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: t.spacing.xxxl, gap: t.spacing.sm },
@@ -243,15 +240,11 @@ interface StateAction {
   label: string;
   onPress: () => void;
   symbol?: IconName;
-  /** @deprecated Ionicons name. */
-  icon?: IoniconName;
 }
 
 export interface EmptyStateProps {
   /** Kit icon in the sage well. */
   symbol?: IconName;
-  /** @deprecated Ionicons name. */
-  icon?: IoniconName;
   /** The one sentence (`.state-t`). */
   title: string;
   subtitle?: string;
@@ -267,7 +260,6 @@ export interface EmptyStateProps {
 /** Empty and error states share one layout (`.state`): icon well, one sentence, actions. */
 export function EmptyState({
   symbol,
-  icon,
   title,
   subtitle,
   action,
@@ -284,11 +276,7 @@ export function EmptyState({
   return (
     <View style={[styles.state, !inline && styles.statePage]} testID={testID}>
       <View style={styles.stateIcon}>
-        {icon && !symbol ? (
-          <Ionicons name={icon} size={28} color={iconColor} />
-        ) : (
-          <Icon name={symbol ?? fallback} size={28} color={iconColor} />
-        )}
+        <Icon name={symbol ?? fallback} size={28} color={iconColor} />
       </View>
       <View style={styles.stateText} accessible accessibilityRole={tone === "danger" ? "alert" : "text"}>
         <AppText variant="bodyLarge" center>
@@ -310,7 +298,6 @@ export function EmptyState({
               label={action.label}
               onPress={action.onPress}
               symbol={action.symbol}
-              icon={action.icon}
               variant="secondary"
               size="sm"
             />
@@ -328,13 +315,7 @@ export function EmptyState({
             />
           ) : null}
           {action ? (
-            <Button
-              label={action.label}
-              onPress={action.onPress}
-              symbol={action.symbol}
-              icon={action.icon}
-              style={styles.actPage}
-            />
+            <Button label={action.label} onPress={action.onPress} symbol={action.symbol} style={styles.actPage} />
           ) : null}
         </View>
       ) : null}

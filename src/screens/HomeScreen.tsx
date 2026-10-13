@@ -394,7 +394,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
             testID="tile-reminders"
           />
           <Tile
-            symbol="pen"
+            symbol="gear"
             title={t("home.settings")}
             subtitle={t("home.settingsSub")}
             onPress={() => navigation.navigate("Settings")}

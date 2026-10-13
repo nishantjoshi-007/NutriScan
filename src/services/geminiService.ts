@@ -50,7 +50,7 @@ export class GeminiService {
   /**
    * Portion context for the legacy prompts: the daily limits only. Today's intake is no longer sent
    * (Phase 11 slice 5): the totals plus the limits described a renal patient to the API
-   * (docs/research/ai-model.md §7), the food log is being retired (D-042), and the v2 verdict and
+   * (docs/research/ai-model.md §7), the food log was removed (D-042), and the v2 verdict and
    * portion are arithmetic in src/utils/verdict.ts. The model is told the intake is not provided, so it
    * never assumes an empty day.
    */

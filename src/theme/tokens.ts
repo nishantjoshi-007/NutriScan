@@ -89,16 +89,6 @@ export const darkPalette: Palette = {
   dockRing: "rgba(242,239,232,0.4)",
 };
 
-/**
- * Legacy primitives from the Phase 6 kit. Only `reminderService` still reads one (the Android
- * notification LED colour); everything else moved to the role palettes above.
- */
-export const palette = {
-  green500: "#4CAF50",
-  white: "#FFFFFF",
-  black: "#000000",
-} as const;
-
 // -------------------------------------------------------------------------------------------------
 // Space and shape
 
@@ -115,16 +105,8 @@ export const spacing = {
   huge: 40,
 } as const;
 
-/**
- * DESIGN.md "Shape": controls are full pills, containers 22, small tags and inner wells 10.
- * The old step names map onto those three shapes so existing screens follow the rule too.
- */
+/** DESIGN.md "Shape": controls are full pills, containers 22, small tags and inner wells 10. */
 export const radii = {
-  sm: 10,
-  md: 10,
-  lg: 22,
-  xl: 22,
-  xxl: 22,
   /** Small tags, inner wells, the estimate source box. */
   tag: 10,
   /** Cards, tiles, notices, verdict block, sheets. */
@@ -163,10 +145,6 @@ export interface ShadowSet {
   dock: { boxShadow: string };
   /** The raised shutter inside the dock. */
   shutter: { boxShadow: string };
-  /** Legacy step names, kept so `...theme.shadows.md` in current screens resolves. */
-  sm: { boxShadow: string };
-  md: { boxShadow: string };
-  lg: { boxShadow: string };
 }
 
 function shadowSet(card: string, dock: string, shutter: string): ShadowSet {
@@ -175,9 +153,6 @@ function shadowSet(card: string, dock: string, shutter: string): ShadowSet {
     card: { boxShadow: card },
     dock: { boxShadow: dock },
     shutter: { boxShadow: shutter },
-    sm: { boxShadow: card },
-    md: { boxShadow: card },
-    lg: { boxShadow: dock },
   };
 }
 

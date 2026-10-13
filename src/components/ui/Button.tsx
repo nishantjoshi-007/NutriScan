@@ -1,14 +1,11 @@
 import React from "react";
 import { ActivityIndicator, Pressable, PressableProps, StyleProp, View, ViewStyle } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import * as Haptics from "expo-haptics";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";
 import AppText from "./AppText";
 import { Icon, type IconName } from "./Icon";
 import { usePressFeedback } from "./press";
-
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 export interface ButtonProps extends Omit<PressableProps, "style" | "children"> {
   label: string;
@@ -17,10 +14,8 @@ export interface ButtonProps extends Omit<PressableProps, "style" | "children"> 
   variant?: "primary" | "secondary" | "ghost" | "danger";
   /** sm = 44 px (DESIGN.md "small"), md = 52 px (default), lg = 56 px. */
   size?: "sm" | "md" | "lg";
-  /** Kit icon (preferred). */
+  /** Kit icon before the label. */
   symbol?: IconName;
-  /** @deprecated Ionicons name; current screens still pass it until they are rebuilt. */
-  icon?: IoniconName;
   loading?: boolean;
   disabled?: boolean;
   /** Stretch to the container width. */
@@ -59,7 +54,6 @@ export default function Button({
   variant = "primary",
   size = "md",
   symbol,
-  icon,
   loading = false,
   disabled = false,
   fullWidth = false,
@@ -111,11 +105,7 @@ export default function Button({
         <ActivityIndicator size="small" color={fg} />
       ) : (
         <View style={styles.content}>
-          {symbol ? (
-            <Icon name={symbol} size={iconSize} color={fg} />
-          ) : icon ? (
-            <Ionicons name={icon} size={iconSize} color={fg} />
-          ) : null}
+          {symbol ? <Icon name={symbol} size={iconSize} color={fg} /> : null}
           <AppText variant={size === "sm" ? "buttonSmall" : "button"} colorValue={fg} numberOfLines={1}>
             {label}
           </AppText>

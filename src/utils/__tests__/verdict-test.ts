@@ -1,12 +1,14 @@
 import en from "../../i18n/locales/en.json";
 import gu from "../../i18n/locales/gu.json";
 import { CKD_DAILY_LIMITS, DAILY_LIMIT_UNITS, SERVING_BANDS } from "../../constants/ckdLimits";
+import { ICON_PATHS } from "../../components/ui/icons/paths";
 import {
   ADDITIVE_PRESENTATION,
   BAND_PRESENTATION,
   DAY_FIT_PRESENTATION,
   type DayAmounts,
   fitsUsualDay,
+  isUsableAmount,
   NOT_AVAILABLE_LABEL_KEY,
   nutrientBand,
   phosphateAdditiveFlag,
@@ -63,6 +65,19 @@ describe("nutrientBand: AKF / FDA per-serving edges", () => {
   });
 });
 
+describe("isUsableAmount: anything but a finite non-negative number is unknown", () => {
+  test("accepts zero and positive finite numbers", () => {
+    expect(isUsableAmount(0)).toBe(true);
+    expect(isUsableAmount(12.5)).toBe(true);
+  });
+
+  test("rejects missing, negative, non-finite and non-numeric values", () => {
+    for (const value of [undefined, null, -1, Number.NaN, Number.POSITIVE_INFINITY, "120", {}]) {
+      expect(isUsableAmount(value)).toBe(false);
+    }
+  });
+});
+
 describe("toTone and presentation", () => {
   test("bands map onto the existing tones", () => {
     expect(toTone("low")).toBe("success");
@@ -74,7 +89,7 @@ describe("toTone and presentation", () => {
   test("every status carries an icon and a label, not colour alone", () => {
     for (const table of [BAND_PRESENTATION, DAY_FIT_PRESENTATION, ADDITIVE_PRESENTATION]) {
       for (const p of Object.values(table)) {
-        expect(p.icon).toBeTruthy();
+        expect(ICON_PATHS[p.icon]).toBeDefined();
         expect(p.labelKey).toMatch(/^verdict\./);
       }
     }

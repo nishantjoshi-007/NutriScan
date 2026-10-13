@@ -1,6 +1,5 @@
 import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";
@@ -9,8 +8,6 @@ import IconButton from "./IconButton";
 import Button from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { usePressFeedback } from "./press";
-
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 export interface ScreenHeaderProps {
   /** Screen title, drawn under the bar in the display face (prototype `.screen-h`). */
@@ -21,10 +18,9 @@ export interface ScreenHeaderProps {
   onBack?: () => void;
   /** Right slot: a text action or custom content (PersonChip, LanguageToggle, ThemeToggle). */
   action?: { label: string; onPress: () => void; tone?: "default" | "danger" } | React.ReactNode;
-  /** Right slot: one round icon button. `symbol` is the kit icon; `icon` is the deprecated Ionicons name. */
+  /** Right slot: one round icon button with a kit icon. */
   rightIcon?: {
-    symbol?: IconName;
-    icon?: IoniconName;
+    symbol: IconName;
     label: string;
     onPress: () => void;
     testID?: string;
@@ -105,17 +101,9 @@ export default function ScreenHeader({ title, subtitle, onBack, action, rightIco
 
   let right: React.ReactNode = null;
   if (rightIcon) {
-    right = rightIcon.symbol ? (
+    right = (
       <IconButton
         symbol={rightIcon.symbol}
-        variant="surface"
-        accessibilityLabel={rightIcon.label}
-        onPress={rightIcon.onPress}
-        testID={rightIcon.testID}
-      />
-    ) : (
-      <IconButton
-        icon={rightIcon.icon ?? "ellipsis-horizontal"}
         variant="surface"
         accessibilityLabel={rightIcon.label}
         onPress={rightIcon.onPress}

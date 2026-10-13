@@ -3,7 +3,7 @@ import type { ModelEstimate } from "./analysis";
 import type { ResultsSource } from "./navigation";
 import type { Band } from "../utils/verdict";
 
-/** NutritionData without the fields SearchHistoryItem / FoodLogEntry carry at the top level. */
+/** NutritionData without the fields SearchHistoryItem carries at the top level. */
 export type StoredNutrition = Omit<NutritionData, "food" | "calories" | "weight" | "confidence" | "imageUrl">;
 
 export interface SearchHistoryItem {

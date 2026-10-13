@@ -10,7 +10,7 @@ import {
 } from "../types/reminder";
 import { defineStore, readStore, writeStore, clearStore } from "./storage";
 import { logger } from "../utils/logger";
-import { palette } from "../theme/tokens";
+import { lightPalette } from "../theme/tokens";
 import i18n from "../i18n/i18n";
 
 /** Version 0 was a bare array of reminders; version 1 is the same items in the store envelope. */
@@ -142,7 +142,8 @@ class ReminderService {
       name: "Health Reminders",
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: palette.green500,
+      // Brand green, the same as the expo-notifications plugin colour in app.json.
+      lightColor: lightPalette.accentInk,
       sound: "default",
     });
   }

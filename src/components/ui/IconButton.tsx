@@ -1,14 +1,13 @@
 import React from "react";
 import { Pressable, StyleProp, ViewStyle } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";
 import { Icon, type IconName } from "./Icon";
 import { usePressFeedback } from "./press";
 
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
-
-interface BaseProps {
+export interface IconButtonProps {
+  /** Kit icon. */
+  symbol: IconName;
   /** Required: icon-only controls must be named for screen readers. */
   accessibilityLabel: string;
   onPress?: () => void;
@@ -22,10 +21,6 @@ interface BaseProps {
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
-
-/** Pass `symbol` (kit icon) or the deprecated `icon` (Ionicons name); one of them is required. */
-export type IconButtonProps = BaseProps &
-  ({ symbol: IconName; icon?: undefined } | { icon: IoniconName; symbol?: undefined });
 
 const useStyles = makeStyles((t) => ({
   base: {
@@ -41,7 +36,6 @@ const useStyles = makeStyles((t) => ({
 }));
 
 export default function IconButton({
-  icon,
   symbol,
   accessibilityLabel,
   onPress,
@@ -76,7 +70,7 @@ export default function IconButton({
         style,
       ]}
     >
-      {symbol ? <Icon name={symbol} size={size} color={tint} /> : <Ionicons name={icon} size={size} color={tint} />}
+      <Icon name={symbol} size={size} color={tint} />
     </Pressable>
   );
 }

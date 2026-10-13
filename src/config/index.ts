@@ -59,19 +59,6 @@ export const config = {
     photoMaxEdge: 1536,
     photoCompress: 0.7,
   },
-
-  // Legacy colour set; superseded by the Phase 6 token file. Do not add to it.
-  colors: {
-    primary: "#4CAF50",
-    secondary: "#45B7D1",
-    error: "#FF6B6B",
-    warning: "#FFA726",
-    success: "#66BB6A",
-    background: "#f8f9fa",
-    white: "#ffffff",
-    text: "#333333",
-    textSecondary: "#666666",
-  },
 };
 
 export default config;

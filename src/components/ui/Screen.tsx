@@ -12,7 +12,7 @@ export interface ScreenProps {
   scroll?: boolean;
   /** Apply the top inset (false when the screen draws its own header over an image / camera). */
   safeTop?: boolean;
-  /** Extra bottom padding for content under a FooterBar / FAB. */
+  /** Extra bottom padding for content under a FooterBar. */
   bottomSpace?: number;
   /** Full-bleed background (camera, hero). */
   background?: "canvas" | "surface" | "dark";

@@ -19,10 +19,22 @@ import {
   type HeadlineNutrient,
   SERVING_BANDS,
 } from "../constants/ckdLimits";
+import type { IconName } from "../components/ui/icons/paths";
 import type { Tone } from "../theme/tones";
-import type { StatusPresentation } from "./safety";
 
 export type { HeadlineNutrient };
+
+/**
+ * Presentation of a status: a semantic tone (resolved to theme colours by components) plus a kit icon
+ * and a label, so no status is ever shown by colour alone.
+ */
+export interface StatusPresentation {
+  tone: Tone;
+  /** Kit icon name (src/components/ui/icons/paths.ts). */
+  icon: IconName;
+  /** i18n key for the human label. */
+  labelKey: string;
+}
 
 /** An amount as it arrives from a table, a label or the model: anything but a finite number ≥ 0 is unknown. */
 export type Amount = number | null | undefined;
@@ -51,10 +63,10 @@ function usable(value: unknown): number | null {
 // Presentation: a band maps to an existing `Tone` plus icon and label, so no screen switches on it.
 
 export const BAND_PRESENTATION: Readonly<Record<Band, StatusPresentation>> = Object.freeze({
-  low: { tone: "success", icon: "arrow-down-circle", labelKey: "verdict.band.low" },
-  medium: { tone: "warning", icon: "remove-circle", labelKey: "verdict.band.medium" },
-  high: { tone: "danger", icon: "arrow-up-circle", labelKey: "verdict.band.high" },
-  unknown: { tone: "neutral", icon: "help-circle", labelKey: "verdict.band.unknown" },
+  low: { tone: "success", icon: "safe", labelKey: "verdict.band.low" },
+  medium: { tone: "warning", icon: "caution", labelKey: "verdict.band.medium" },
+  high: { tone: "danger", icon: "avoid", labelKey: "verdict.band.high" },
+  unknown: { tone: "neutral", icon: "unknown", labelKey: "verdict.band.unknown" },
 });
 
 /** low → success, medium → warning, high → danger, unknown → neutral. */
@@ -230,9 +242,9 @@ export function fitsUsualDay(
 }
 
 export const DAY_FIT_PRESENTATION: Readonly<Record<DayFitStatus, StatusPresentation>> = Object.freeze({
-  within: { tone: "success", icon: "checkmark-circle", labelKey: "verdict.day.within" },
-  over: { tone: "danger", icon: "arrow-up-circle", labelKey: "verdict.day.over" },
-  unknown: { tone: "neutral", icon: "help-circle", labelKey: "verdict.day.unknown" },
+  within: { tone: "success", icon: "safe", labelKey: "verdict.day.within" },
+  over: { tone: "danger", icon: "up", labelKey: "verdict.day.over" },
+  unknown: { tone: "neutral", icon: "unknown", labelKey: "verdict.day.unknown" },
 });
 
 // -------------------------------------------------------------------------------------------------
@@ -402,7 +414,7 @@ export function phosphateAdditiveFlag(ingredients: readonly string[] | string | 
 }
 
 export const ADDITIVE_PRESENTATION: Readonly<Record<AdditiveFlag, StatusPresentation>> = Object.freeze({
-  present: { tone: "warning", icon: "warning", labelKey: "verdict.additive.present" },
-  absent: { tone: "neutral", icon: "information-circle", labelKey: "verdict.additive.absent" },
-  unknown: { tone: "neutral", icon: "help-circle", labelKey: "verdict.additive.unknown" },
+  present: { tone: "warning", icon: "caution", labelKey: "verdict.additive.present" },
+  absent: { tone: "neutral", icon: "check", labelKey: "verdict.additive.absent" },
+  unknown: { tone: "neutral", icon: "unknown", labelKey: "verdict.additive.unknown" },
 });

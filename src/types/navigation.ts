@@ -11,8 +11,6 @@ import type { NutritionData } from "./nutrition";
 export type RootStackParamList = {
   Home: undefined;
   Camera: undefined;
-  /** A captured photo to weigh. */
-  WeightInput: { imageUri: string };
   /** Free-text food entry. */
   TextSearch: undefined;
   RecipeSearch: undefined;
@@ -22,10 +20,9 @@ export type RootStackParamList = {
     /** Pre-generated list image, if any. */
     imageUrl?: string;
   };
-  FoodLog: undefined;
   Reminders: undefined;
   Results: ResultsParams;
-  // ---- Rebuild routes (D-046 screen inventory). Screens register as their slices land. ----
+  // ---- Rebuild routes (D-046 screen inventory). ----
   /** Dish confirmation: candidates from a photo, a typed query or a barcode. Exactly one input is set. */
   Confirm: { photoUri?: string; query?: string; barcode?: string };
   /** Portion picker for a confirmed dish (or the model's unverified reading when `foodId` is null). */
@@ -43,6 +40,10 @@ export type RootStackParamList = {
   KitGallery: undefined;
 };
 
+/**
+ * Where a result came from. `foodLog` is no longer produced (the food log was removed, D-042), but
+ * search-history items saved before the removal may still carry it; Results treats it like `history`.
+ */
 export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog" | "barcode";
 
 export interface PortionParams {
@@ -64,17 +65,16 @@ export interface ResultsParams {
   weight: number;
   /** Camera photo to analyse or to show. */
   imageUri?: string;
-  /** Text description to analyse (source "text") or the label to show (recipe / food log). */
+  /** Text description to analyse (source "text") or the label to show (recipe). */
   searchText?: string;
   /** Present when the analysis already exists; absent means Results must call the model. */
   nutritionData?: NutritionData | null;
-  /** Stored name for items opened from history / food log (model name wins when present). */
+  /** Stored name for items opened from history (model name wins when present). */
   foodName?: string;
   /** Search-history id for items opened from history, so images link by id. */
   historyId?: string;
-  /** AI-generated image to show and persist. */
-  generatedImageUrl?: string;
-  // ---- Rebuild fields (Results v2 reads these; the legacy fields above go with the old screens). ----
+  // ---- Results v2 fields. The fields above stay for search-history items saved before the rebuild,
+  // which open through `nutritionData` (HomeScreen `openHistory`). ----
   /** Food-table id of the confirmed dish; null for an unverified model estimate. */
   foodId?: string | null;
   /** Grams chosen on the Portion screen. */

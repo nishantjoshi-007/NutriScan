@@ -12,37 +12,3 @@ export interface WeightEstimate {
   reasoning: string;
   volume?: number; // in cm³ (optional)
 }
-
-/**
- * Daily nutrition context for personalized recommendations
- */
-export interface DailyNutritionContext {
-  currentIntake: {
-    calories: number;
-    potassium: number; // mg
-    phosphorus: number; // mg
-    sodium: number; // mg
-  };
-  recommendedLimits: {
-    calories: number;
-    potassium: number; // mg
-    phosphorus: number; // mg
-    sodium: number; // mg
-  };
-  remaining: {
-    calories: number;
-    potassium: number; // mg
-    phosphorus: number; // mg
-    sodium: number; // mg
-  };
-}
-
-/**
- * Service configuration interface
- */
-export interface ServiceConfig {
-  apiKey: string;
-  baseUrl: string;
-  timeout?: number;
-  retryAttempts?: number;
-}

@@ -77,7 +77,6 @@ describe("theme tokens (DESIGN.md / kit.css)", () => {
 
   test("shapes: containers 22, controls pills, tags 10", () => {
     expect(radii.card).toBe(22);
-    expect(radii.lg).toBe(22);
     expect(radii.pill).toBe(999);
     expect(radii.tag).toBe(10);
   });
@@ -86,7 +85,6 @@ describe("theme tokens (DESIGN.md / kit.css)", () => {
     expect(lightTheme.shadows.card.boxShadow.split("),").length).toBe(2);
     expect(lightTheme.shadows.card.boxShadow).toContain("rgba(48,42,22,0.08)");
     expect(darkTheme.shadows.card.boxShadow).toContain("rgba(0,0,0,0.35)");
-    expect(lightTheme.shadows.md).toEqual(lightTheme.shadows.card);
   });
 });
 
@@ -154,7 +152,7 @@ describe("ThemeProvider basics", () => {
     expect(flat(node.props.style).fontSize).toBe(16);
   });
 
-  test("forcedScheme switches the subtree; the Phase 6 `theme` prop still works", async () => {
+  test("forcedScheme switches the subtree", async () => {
     const forced = await render(
       <ThemeProvider forcedScheme="dark">
         <Probe />
@@ -162,11 +160,5 @@ describe("ThemeProvider basics", () => {
     );
     expect(forced.getByTestId("probe").props.children).toBe("dark");
     expect(flat(forced.getByTestId("probe").props.style).color).toBe(darkTheme.colors.ink);
-    const legacy = await render(
-      <ThemeProvider theme={darkTheme}>
-        <Probe />
-      </ThemeProvider>
-    );
-    expect(legacy.getByTestId("probe").props.children).toBe("dark");
   });
 });

@@ -1,5 +1,3 @@
-import type { Tone } from "../theme/tones";
-
 /**
  * Reminder category types for health-related reminders
  */
@@ -30,27 +28,6 @@ export interface NotificationPermissionResult {
   granted: boolean;
   canAskAgain: boolean;
 }
-
-/**
- * Category configuration with display properties. `icon` is an Ionicons name; `tone` is a semantic
- * colour family that components resolve with `toneColors(theme, tone)`, so no hex lives here.
- */
-export interface CategoryConfig {
-  id: ReminderCategory;
-  icon: CategoryIcon;
-  tone: Tone;
-  labelKey: string;
-}
-
-/** Ionicons names used by the category table (a closed set so screens can type the icon prop). */
-export type CategoryIcon =
-  | "medkit-outline"
-  | "medical-outline"
-  | "flask-outline"
-  | "walk-outline"
-  | "water-outline"
-  | "heart-outline"
-  | "notifications-outline";
 
 /**
  * Main reminder data structure
@@ -101,38 +78,3 @@ export interface GroupedReminders {
   titleKey: string;
   data: Reminder[];
 }
-
-/**
- * Category configurations with icons and tones
- */
-export const REMINDER_CATEGORIES: readonly CategoryConfig[] = [
-  { id: "medicine", icon: "medkit-outline", tone: "danger", labelKey: "reminders.categories.medicine" },
-  { id: "doctor", icon: "medical-outline", tone: "info", labelKey: "reminders.categories.doctor" },
-  { id: "labTest", icon: "flask-outline", tone: "warning", labelKey: "reminders.categories.labTest" },
-  { id: "exercise", icon: "walk-outline", tone: "success", labelKey: "reminders.categories.exercise" },
-  { id: "hydration", icon: "water-outline", tone: "info", labelKey: "reminders.categories.hydration" },
-  { id: "checkup", icon: "heart-outline", tone: "accent", labelKey: "reminders.categories.checkup" },
-  { id: "other", icon: "notifications-outline", tone: "neutral", labelKey: "reminders.categories.other" },
-];
-
-const OTHER_CATEGORY = REMINDER_CATEGORIES[REMINDER_CATEGORIES.length - 1];
-
-/**
- * Get category configuration by ID (falls back to "other" for unknown stored values).
- */
-export const getCategoryConfig = (categoryId: ReminderCategory): CategoryConfig => {
-  return REMINDER_CATEGORIES.find((c) => c.id === categoryId) ?? OTHER_CATEGORY;
-};
-
-/**
- * Repeat type configurations
- */
-export const REPEAT_OPTIONS: { id: RepeatType; labelKey: string }[] = [
-  { id: "none", labelKey: "reminders.repeat.none" },
-  { id: "daily", labelKey: "reminders.repeat.daily" },
-  { id: "every_other_day", labelKey: "reminders.repeat.every_other_day" },
-  { id: "twice_weekly", labelKey: "reminders.repeat.twice_weekly" },
-  { id: "weekly", labelKey: "reminders.repeat.weekly" },
-  { id: "biweekly", labelKey: "reminders.repeat.biweekly" },
-  { id: "monthly", labelKey: "reminders.repeat.monthly" },
-];

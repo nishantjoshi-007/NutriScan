@@ -6,7 +6,6 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { useTranslation } from "react-i18next";
 import { ThemeProvider, useAppTheme, useReduceMotion, useThemeMode } from "./src/theme/ThemeProvider";
 import { NetworkProvider } from "./src/network/NetworkProvider";
 import reminderService from "./src/services/reminderService";
@@ -19,14 +18,12 @@ import "./src/i18n/i18n";
 import HomeScreen from "./src/screens/HomeScreen";
 import CameraScreen from "./src/screens/CameraScreen";
 import BarcodeScreen from "./src/screens/BarcodeScreen";
-import WeightInputScreen from "./src/screens/WeightInputScreen";
 import ResultsScreen from "./src/screens/ResultsScreen";
 import ConfirmScreen from "./src/screens/ConfirmScreen";
 import PortionScreen from "./src/screens/PortionScreen";
 import TextSearchScreen from "./src/screens/TextSearchScreen";
 import RecipeSearchScreen from "./src/screens/RecipeSearchScreen";
 import RecipeDetailsScreen from "./src/screens/RecipeDetailsScreen";
-import FoodLogScreen from "./src/screens/FoodLogScreen";
 import RemindersScreen from "./src/screens/RemindersScreen";
 import AddReminderScreen from "./src/screens/AddReminderScreen";
 import { sheetScreenOptions } from "./src/navigation/sheets";
@@ -52,10 +49,9 @@ const KitGalleryScreen: React.ComponentType<any> | null = __DEV__
 const INITIAL_ROUTE: keyof RootStackParamList =
   KitGalleryScreen && process.env.EXPO_PUBLIC_START_SCREEN === "KitGallery" ? "KitGallery" : "Home";
 
-/** Lives inside ThemeProvider so the native stack header can read theme colours and i18n. */
+/** Lives inside ThemeProvider so the stack can read theme colours. Every screen draws its own header. */
 function RootNavigator() {
   const theme = useAppTheme();
-  const { t } = useTranslation();
   const reduceMotion = useReduceMotion();
   return (
     <Stack.Navigator
@@ -64,24 +60,14 @@ function RootNavigator() {
         headerShown: false,
         contentStyle: { backgroundColor: theme.colors.canvas },
         animation: reduceMotion ? "fade" : "default",
-        headerStyle: { backgroundColor: theme.colors.accent },
-        headerTintColor: theme.colors.onAccent,
-        headerTitleStyle: { fontWeight: "bold" },
-        headerTitleAlign: "center",
       }}
     >
       <Stack.Screen name="Home" component={HomeScreen} />
       <Stack.Screen name="Camera" component={CameraScreen} />
       <Stack.Screen name="Barcode" component={BarcodeScreen} />
-      <Stack.Screen
-        name="WeightInput"
-        component={WeightInputScreen}
-        options={{ headerShown: true, title: t("weightInput.title"), headerBackTitle: "" }}
-      />
       <Stack.Screen name="TextSearch" component={TextSearchScreen} />
       <Stack.Screen name="RecipeSearch" component={RecipeSearchScreen} />
       <Stack.Screen name="RecipeDetails" component={RecipeDetailsScreen} />
-      <Stack.Screen name="FoodLog" component={FoodLogScreen} />
       <Stack.Screen name="Reminders" component={RemindersScreen} />
       <Stack.Screen name="AddReminder" component={AddReminderScreen} options={sheetScreenOptions(theme)} />
       <Stack.Screen name="Results" component={ResultsScreen} />

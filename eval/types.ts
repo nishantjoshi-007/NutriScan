@@ -5,7 +5,7 @@ import type { Recognition } from "../src/services/recognitionService";
 import type { ResolvedItem } from "./manifest";
 
 /**
- * weight:          estimateWeightFromImage(photo) → grams (the WeightInput screen's estimate)
+ * weight:          estimateWeightFromImage(photo) → grams (the removed WeightInput screen's estimate; kept as a baseline)
  * photo:           analyzeFood(photo, true weighed grams) (user typed the scale weight)
  * photo_estimated: analyzeFood(photo, the model's own weight estimate) (user accepted the estimate)
  * text:            analyzeFoodFromText(dish name, true grams, "g") (TextSearch screen)

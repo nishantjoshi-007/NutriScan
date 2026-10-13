@@ -10,12 +10,8 @@ import {
   ErrorState,
   IconButton,
   Input,
-  LimitBar,
-  LimitRing,
   LoadingState,
   Notice,
-  NutrientLevelCard,
-  NutrientRow,
   ScreenHeader,
 } from "../ui";
 import { lightTheme } from "../../theme/theme";
@@ -40,16 +36,16 @@ describe("ui kit", () => {
     const onBack = jest.fn();
     const screen = await render(
       <ScreenHeader
-        title="Food log"
+        title="Reminders"
         onBack={onBack}
-        rightIcon={{ icon: "calendar-outline", label: "Pick date", onPress: () => {} }}
+        rightIcon={{ symbol: "plus", label: "Add reminder", onPress: () => {} }}
       />
     );
-    screen.getByText("Food log");
+    screen.getByText("Reminders");
     await fireEvent.press(screen.getByLabelText("Back"));
     expect(onBack).toHaveBeenCalled();
-    screen.getByLabelText("Pick date");
-    await render(<IconButton icon="close" accessibilityLabel="Close" />);
+    screen.getByLabelText("Add reminder");
+    await render(<IconButton symbol="close" accessibilityLabel="Close" />);
   });
 
   test("Chip reports selection; Input shows an alert-role error", async () => {
@@ -87,22 +83,6 @@ describe("ui kit", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
     const info = await render(<Notice message="FYI" />);
     expect(info.queryByRole("alert")).toBeNull();
-  });
-
-  test("nutrient components never fake a value", async () => {
-    const row = await render(<NutrientRow label="Potassium" value={undefined} unit="mg" level="unknown" />);
-    row.getByText("Not available");
-    row.getByText("Not assessed");
-    const bar = await render(<LimitBar label="Sodium" value={undefined} limit={2000} percent={null} />);
-    expect(bar.getByRole("progressbar").props.accessibilityValue).toBeUndefined();
-    const ring = await render(<LimitRing label="K" value={null} percent={null} />);
-    ring.getByText("?");
-    const ok = await render(<LimitRing label="K" value={500} percent={25} />);
-    ok.getByText("25%");
-    ok.getByText("500 mg");
-    const card = await render(<NutrientLevelCard symbol="K" name="Potassium" value={35} level="low" />);
-    card.getByText("35 mg");
-    card.getByText("Low");
   });
 
   test("AppText uses the type scale and semantic colours; Card tone tints", async () => {

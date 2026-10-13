@@ -595,7 +595,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
                 placeholder={t("usualDay.search.placeholder")}
                 value={query}
                 onChangeText={setQuery}
-                icon="search"
+                symbol="search"
                 autoFocus
                 autoCorrect={false}
                 returnKeyType="search"

@@ -1,17 +1,16 @@
 import React from "react";
 import { StyleProp, TextInput, TextInputProps, View, ViewStyle } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
-
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+import { Icon, type IconName } from "./Icon";
 
 export interface InputProps extends Omit<TextInputProps, "style"> {
   label?: string;
   /** Error message; sets the danger border and is announced as an alert. */
   error?: string | null;
   hint?: string;
-  icon?: IoniconName;
+  /** Kit icon at the start of the field. */
+  symbol?: IconName;
   /** Trailing content (unit label, clear button). */
   right?: React.ReactNode;
   size?: "md" | "lg";
@@ -27,7 +26,7 @@ const useStyles = makeStyles((t) => ({
     backgroundColor: t.colors.surface,
     borderWidth: 1,
     borderColor: t.colors.border,
-    borderRadius: t.radii.md,
+    borderRadius: t.radii.tag,
     paddingHorizontal: t.spacing.lg,
     minHeight: 48,
   },
@@ -42,7 +41,7 @@ export default function Input({
   label,
   error,
   hint,
-  icon,
+  symbol,
   right,
   size = "md",
   containerStyle,
@@ -59,7 +58,7 @@ export default function Input({
         </AppText>
       ) : null}
       <View style={[styles.field, size === "lg" && styles.lg, multiline && styles.multiline, error && styles.error]}>
-        {icon ? <Ionicons name={icon} size={20} color={theme.colors.inkMuted} /> : null}
+        {symbol ? <Icon name={symbol} size={20} color={theme.colors.inkMuted} /> : null}
         <TextInput
           {...rest}
           multiline={multiline}

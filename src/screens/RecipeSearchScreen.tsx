@@ -301,7 +301,7 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
         style={styles.header}
       />
       <Input
-        icon="search"
+        symbol="search"
         value={query}
         onChangeText={setQuery}
         onSubmitEditing={() => void runSearch(query)}
