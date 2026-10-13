@@ -1,12 +1,9 @@
 import * as FileSystem from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  clearImageCache,
   enforceImageCacheLimits,
   generateFoodImage,
-  generateRecipeImage,
   getCachedImage,
-  getImageCacheSize,
   imageCacheLimits,
   imageRetryPolicy,
   MAX_IMAGE_CACHE_BYTES,
@@ -138,6 +135,10 @@ const errorResponse = (status: number) => ({
 /** The parsed JSON body of the n-th fetch call. */
 const sentBody = (call = 0) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
 
+/** Total bytes of the files in the fake cache dir. */
+const cacheBytes = () =>
+  [...fs.files].reduce((total, [uri, f]) => (uri.startsWith(CACHE_DIR) ? total + f.size : total), 0);
+
 /** The persisted index as the service wrote it. */
 const persistedIndex = async (): Promise<Record<string, { imagePath: string; timestamp: number }>> =>
   JSON.parse((await AsyncStorage.getItem(INDEX_KEY)) ?? "{}");
@@ -151,7 +152,7 @@ const resetService = async () => {
   imageCacheLimits.maxFiles = MAX_IMAGE_CACHE_FILES;
   config.gemini.apiKey = "test-key";
   warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
-  await clearImageCache();
+  await AsyncStorage.removeItem(INDEX_KEY);
   fs.reset();
   jest.clearAllMocks();
 };
@@ -212,10 +213,9 @@ describe("image generation via Gemini generateContent", () => {
   test("saves JPEG responses with a .jpg extension", async () => {
     fetchMock.mockResolvedValueOnce(okResponse(imageBody("image/jpeg")));
 
-    const uri = await generateRecipeImage("Khichdi", "comforting rice and lentils");
+    const uri = await generateFoodImage("Khichdi");
 
-    expect(uri).toMatch(/^file:\/\/\/cache\/generated_images\/recipe_khichdi_\d+\.jpg$/);
-    expect(sentBody().generationConfig.imageConfig).toEqual({ aspectRatio: "4:3", imageSize: "1K" });
+    expect(uri).toMatch(/^file:\/\/\/cache\/generated_images\/khichdi_thumbnail_\d+\.jpg$/);
   });
 
   test("429 then success: retries once and resolves", async () => {
@@ -396,7 +396,7 @@ describe("image cache on disk", () => {
 
     expect(fs.files.has(apple)).toBe(false);
     expect(fs.files.has(banana)).toBe(true);
-    expect(await getImageCacheSize()).toBe(4);
+    expect(cacheBytes()).toBe(4);
   });
 
   test("files on disk the index does not know about are evicted before indexed ones", async () => {
@@ -409,26 +409,5 @@ describe("image cache on disk", () => {
     expect(fs.files.has(`${CACHE_DIR}orphan_123.png`)).toBe(false);
     expect(fs.files.has(apple)).toBe(true);
     expect(Object.keys(await persistedIndex())).toEqual(["apple_thumbnail"]);
-  });
-
-  test("getImageCacheSize sums the size of every file in the cache dir", async () => {
-    expect(await getImageCacheSize()).toBe(0);
-
-    fs.dirs.add(CACHE_DIR);
-    fs.files.set(`${CACHE_DIR}a.png`, { content: "", size: 600_000, mtime: 1 });
-    fs.files.set(`${CACHE_DIR}b.jpg`, { content: "", size: 400_000, mtime: 2 });
-
-    expect(await getImageCacheSize()).toBe(1_000_000);
-  });
-
-  test("clearImageCache removes the directory, the files and the index", async () => {
-    const apple = await generate("Apple");
-
-    await clearImageCache();
-
-    expect(fs.dirs.has(CACHE_DIR)).toBe(false);
-    expect(fs.files.has(apple)).toBe(false);
-    expect(await AsyncStorage.getItem(INDEX_KEY)).toBeNull();
-    expect(await getCachedImage("Apple")).toBeNull();
   });
 });

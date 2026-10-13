@@ -3,7 +3,7 @@
  * theme and language. Registered in App.tsx only when `__DEV__`; open it by starting Metro with
  * `EXPO_PUBLIC_START_SCREEN=KitGallery`.
  */
-import React, { useState } from "react";
+import { useState } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

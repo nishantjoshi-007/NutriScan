@@ -69,12 +69,3 @@ export interface UpdateReminderData {
   notes?: string;
   enabled?: boolean;
 }
-
-/**
- * Grouped reminders by date section. `titleKey` is an i18n key (`reminders.groups.*`); the screen
- * renders `t(titleKey)`.
- */
-export interface GroupedReminders {
-  titleKey: string;
-  data: Reminder[];
-}

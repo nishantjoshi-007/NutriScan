@@ -8,7 +8,7 @@
  * make a food look low, and nothing here falls back to "low", "within" or "absent".
  *
  * Deliberately absent: oxalate, purine and "dialysis-friendly". The app has no sourced data for
- * them, so screens render `NOT_AVAILABLE_LABEL_KEY` and nothing in this module reads those fields.
+ * them, so screens render "verdict.notAvailable" and nothing in this module reads those fields.
  *
  * Units: potassium, phosphorus, sodium, magnesium and calcium in mg; protein in g; energy in kcal.
  */
@@ -44,9 +44,6 @@ export type Band = KnownBand | "unknown";
 
 /** Order used for `drivers` and anywhere the three headline nutrients are listed. */
 export const HEADLINE_NUTRIENTS: readonly HeadlineNutrient[] = Object.freeze(["potassium", "phosphorus", "sodium"]);
-
-/** Label for fields the app has no sourced data for (oxalate, purine, dialysis-friendly). */
-export const NOT_AVAILABLE_LABEL_KEY = "verdict.notAvailable";
 
 const BAND_RANK: Record<KnownBand, number> = { low: 0, medium: 1, high: 2 };
 
@@ -130,20 +127,6 @@ export function servingVerdict(amounts: ServingAmounts): ServingVerdict {
 
 // -------------------------------------------------------------------------------------------------
 // Daily limits
-
-/**
- * Amount as a fraction of the daily limit (0.5 = half, 1.2 = 20% over; not clamped).
- * Null for an unusable amount or limit.
- */
-export function shareOfDailyLimit(
-  nutrient: DailyLimitKey,
-  amount: Amount,
-  limits: Readonly<DailyLimits> = CKD_DAILY_LIMITS
-): number | null {
-  const limit = limits[nutrient];
-  if (!isUsableAmount(amount) || !isUsableAmount(limit) || limit === 0) return null;
-  return amount / limit;
-}
 
 /** Usual-day or portion amounts against the daily limits. */
 export interface DayAmounts {
@@ -240,12 +223,6 @@ export function fitsUsualDay(
   }
   return out;
 }
-
-export const DAY_FIT_PRESENTATION: Readonly<Record<DayFitStatus, StatusPresentation>> = Object.freeze({
-  within: { tone: "success", icon: "safe", labelKey: "verdict.day.within" },
-  over: { tone: "danger", icon: "up", labelKey: "verdict.day.over" },
-  unknown: { tone: "neutral", icon: "unknown", labelKey: "verdict.day.unknown" },
-});
 
 // -------------------------------------------------------------------------------------------------
 // Scaling and portions
@@ -412,9 +389,3 @@ export function phosphateAdditiveFlag(ingredients: readonly string[] | string | 
   if (text.replace(/[\s;,]/g, "") === "") return "unknown";
   return PHOSPHATE_NAME_PATTERN.test(text) || PHOSPHATE_CODE_PATTERN.test(text) ? "present" : "absent";
 }
-
-export const ADDITIVE_PRESENTATION: Readonly<Record<AdditiveFlag, StatusPresentation>> = Object.freeze({
-  present: { tone: "warning", icon: "caution", labelKey: "verdict.additive.present" },
-  absent: { tone: "neutral", icon: "check", labelKey: "verdict.additive.absent" },
-  unknown: { tone: "neutral", icon: "unknown", labelKey: "verdict.additive.unknown" },
-});

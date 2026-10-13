@@ -1,8 +1,10 @@
 import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
-import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
-import { AppText, Avatar, Icon } from "./ui";
-import { usePressFeedback } from "./ui/press";
+import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
+import AppText from "./AppText";
+import { Icon } from "./Icon";
+import { Avatar } from "./PersonChip";
+import { usePressFeedback } from "./press";
 
 export interface PersonRowProps {
   /** The person's name, or the action's words for `kind="add"`. */

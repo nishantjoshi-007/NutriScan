@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FlatList, StyleSheet, View, type ViewToken } from "react-native";
-import { Image } from "expo-image";
+import { FlatList, View, type ViewToken } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import geminiService from "../services/geminiService";
@@ -10,15 +9,14 @@ import { useIsOnline } from "../network/NetworkProvider";
 import type { RecipeSearchResult } from "../types/nutrition";
 import type { ScreenProps } from "../types/navigation";
 import { logger } from "../utils/logger";
-import { servingVerdict, toTone, type Band } from "../utils/verdict";
-import { makeStyles, useAppTheme, useReduceMotion } from "../theme/ThemeProvider";
-import { toneColors } from "../theme/tones";
+import { servingVerdict, type Band } from "../utils/verdict";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
+  BandTag,
   Card,
   EmptyState,
   ErrorState,
-  Icon,
   IconButton,
   Input,
   LanguageToggle,
@@ -26,7 +24,7 @@ import {
   Screen,
   ScreenHeader,
   Skeleton,
-  type IconName,
+  Thumb,
 } from "../components/ui";
 
 /** Thumbnails are generated in the "list" style, so pictures cached by earlier builds are reused. */
@@ -51,8 +49,6 @@ export function recipeListBand(perServing: RecipeSearchResult["estimatedNutritio
   }).overall;
 }
 
-const TAG_SYMBOL: Readonly<Record<Band, IconName>> = { low: "safe", medium: "caution", high: "avoid", unknown: "help" };
-
 type SearchState =
   | { kind: "idle" }
   | { kind: "loading"; query: string }
@@ -73,60 +69,12 @@ const useStyles = makeStyles((t) => ({
   gap: { height: 10 },
   // `.rc`: 76 px thumb + body, then the ingredient line across both columns
   row: { flexDirection: "row", gap: 14 },
-  thumb: {
-    width: THUMB,
-    height: THUMB,
-    borderRadius: t.radii.tag,
-    backgroundColor: t.colors.surfaceAlt,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
   body: { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 3 },
-  tag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    height: 30,
-    paddingLeft: t.spacing.sm,
-    paddingRight: 10,
-    borderRadius: t.radii.tag,
-    marginTop: 6,
-  },
+  tag: { marginTop: 6 },
   ing: { marginTop: t.spacing.md, paddingTop: 10, borderTopWidth: 1, borderTopColor: t.colors.border },
   skBody: { flex: 1, gap: t.spacing.sm, paddingTop: 2 },
   disclaimer: { marginTop: t.spacing.xl, marginHorizontal: t.spacing.sm },
 }));
-
-/** Thumbnail well: kit skeleton while a picture may still come, the picture over it, a bowl when there is none. */
-function Thumb({ uri, pending }: { uri: string | null | undefined; pending: boolean }) {
-  const theme = useAppTheme();
-  const styles = useStyles();
-  const reduceMotion = useReduceMotion();
-  return (
-    <View style={styles.thumb} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      {uri ? (
-        <>
-          <Skeleton inCard radius={theme.radii.tag} width={THUMB} height={THUMB} style={StyleSheet.absoluteFill} />
-          <Image
-            source={{ uri }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={reduceMotion ? null : 200}
-            recyclingKey={uri}
-            accessible={false}
-            testID="recipe-thumb-image"
-          />
-        </>
-      ) : pending ? (
-        <Skeleton inCard radius={theme.radii.tag} width={THUMB} height={THUMB} />
-      ) : (
-        <Icon name="bowl" size={32} strokeWidth={1.8} color={theme.colors.accentInk} />
-      )}
-    </View>
-  );
-}
 
 function SkeletonCards() {
   const styles = useStyles();
@@ -245,7 +193,6 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
 
   const renderItem = ({ item, index }: { item: RecipeSearchResult; index: number }) => {
     const band = recipeListBand(item.estimatedNutrition);
-    const tone = toneColors(theme, toTone(band));
     const tagText = t(`recipeSearch.tag.${band}`);
     const meta = metaLine(item);
     const ingredients = (item.mainIngredients ?? []).filter(Boolean).join(", ");
@@ -257,7 +204,13 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
         testID={`recipe-card-${index}`}
       >
         <View style={styles.row}>
-          <Thumb uri={thumb} pending={thumb === undefined && online} />
+          <Thumb
+            uri={thumb}
+            size={THUMB}
+            pending={thumb === undefined && online}
+            fallback="bowl"
+            testID="recipe-thumb-image"
+          />
           <View style={styles.body}>
             <AppText variant="tileTitle" numberOfLines={2}>
               {item.name}
@@ -267,12 +220,7 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
                 {meta}
               </AppText>
             ) : null}
-            <View style={[styles.tag, { backgroundColor: tone.bg }]} testID={`recipe-tag-${index}-${band}`}>
-              <Icon name={TAG_SYMBOL[band]} size={18} strokeWidth={2.3} color={tone.fg} />
-              <AppText variant="label" colorValue={tone.ink}>
-                {tagText}
-              </AppText>
-            </View>
+            <BandTag band={band} label={tagText} style={styles.tag} testID={`recipe-tag-${index}-${band}`} />
           </View>
         </View>
         {ingredients ? (
@@ -293,7 +241,7 @@ export default function RecipeSearchScreen({ navigation }: ScreenProps<"RecipeSe
         style={styles.header}
       />
       <Input
-        symbol="search"
+        variant="search"
         value={query}
         onChangeText={setQuery}
         onSubmitEditing={() => void runSearch(query)}

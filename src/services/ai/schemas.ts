@@ -124,7 +124,6 @@ export const WeightEstimateResponseSchema = z.object({
   reasoning: z.string().describe("One or two sentences on how the weight was estimated"),
   volume: nonNeg.nullable().optional().describe("Estimated volume in cm³, or null"),
 });
-export type WeightEstimateResponse = z.infer<typeof WeightEstimateResponseSchema>;
 
 /** A mineral amount in one recipe serving; null when the model is unsure (never a guess dressed as 0). */
 const perServingMg = (mineral: string) =>
@@ -137,7 +136,6 @@ export const RecipeSearchResultSchema = z.object({
   difficulty: DifficultySchema,
   servings: z.number().int().min(1),
   cuisineType: z.string(),
-  renalFriendliness: z.enum(["excellent", "good", "fair"]),
   keyBenefits: z.array(z.string()).max(5),
   mainIngredients: z.array(z.string()).max(10),
   /**
@@ -154,7 +152,6 @@ export const RecipeSearchResultSchema = z.object({
 export const RecipeSearchResponseSchema = z.object({
   recipes: z.array(RecipeSearchResultSchema).min(1).max(10),
 });
-export type RecipeSearchResponse = z.infer<typeof RecipeSearchResponseSchema>;
 
 export const RecipeDetailsResponseSchema = z.object({
   name: z.string().min(1),
@@ -254,7 +251,6 @@ export const ExplanationResponseSchema = z.object({
     .max(800)
     .describe("Two or three short sentences of plain-language explanation; no new numbers, no advice"),
 });
-export type ExplanationResponse = z.infer<typeof ExplanationResponseSchema>;
 
 /**
  * JSON schema in the OpenAPI-3.0 subset that Gemini's `responseSchema` accepts

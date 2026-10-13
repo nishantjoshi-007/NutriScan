@@ -310,7 +310,8 @@ describe("<BarcodeScreen /> Gujarati", () => {
     expect(await screen.findByText("1 સર્વિંગમાં (19 g)")).toBeTruthy();
     expect(screen.getByText("આ વાપરો")).toBeTruthy();
     expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toContain("ઉપલબ્ધ નથી");
-    await i18n.changeLanguage("en");
+    // The screen is still mounted: switching back re-renders it, so let that settle inside act.
+    await act(() => i18n.changeLanguage("en"));
   });
 });
 

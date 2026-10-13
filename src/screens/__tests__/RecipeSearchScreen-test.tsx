@@ -44,7 +44,6 @@ function recipe(
     difficulty: "easy",
     servings: 4,
     cuisineType: "Gujarati",
-    renalFriendliness: "excellent",
     keyBenefits: [],
     mainIngredients: ["Rice", "moong dal", "lauki"],
     estimatedNutrition: { calories: 200, ...perServing },
@@ -252,6 +251,7 @@ describe("<RecipeSearchScreen /> lazy thumbnails (D-043)", () => {
   });
 
   test("a failed picture leaves the bowl, not a spinner", async () => {
+    const debugLog = jest.spyOn(console, "log").mockImplementation(() => {});
     mockSearch.mockResolvedValue([lauki]);
     mockGenerate.mockRejectedValue(new Error("quota"));
     const { screen } = await renderScreen();
@@ -260,6 +260,8 @@ describe("<RecipeSearchScreen /> lazy thumbnails (D-043)", () => {
     await showRows(screen, [lauki]);
     await waitFor(() => expect(mockGenerate).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId("recipe-thumb-image", { includeHiddenElements: true })).toBeNull();
+    expect(debugLog).toHaveBeenCalledWith("Recipe thumbnail failed");
+    debugLog.mockRestore();
   });
 });
 
@@ -346,6 +348,7 @@ describe("<RecipeSearchScreen /> Gujarati", () => {
     expect(screen.getAllByText("Gujarati · 35 min · 4 જણ માટે")).toHaveLength(2);
     expect(screen.getByText("કિડની માટે યોગ્ય")).toBeTruthy();
     expect(screen.getByText("તપાસ્યું નથી")).toBeTruthy();
-    await i18n.changeLanguage("en");
+    // The screen is still mounted: switching back re-renders it, so let that settle inside act.
+    await act(() => i18n.changeLanguage("en"));
   });
 });

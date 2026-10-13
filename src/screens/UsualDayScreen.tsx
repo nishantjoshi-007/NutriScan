@@ -1,16 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, FlatList, Pressable, View } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import peopleService, { type Person, type UsualDayItem } from "../services/peopleService";
-import foodTableService, {
-  dayAmountsOf,
-  type DataQuality,
-  type Food,
-  type SearchCandidate,
-} from "../services/foodTableService";
+import foodTableService, { dayAmountsOf, type Food, type SearchCandidate } from "../services/foodTableService";
 import { DAILY_LIMIT_UNITS, type DailyLimitKey, type DailyLimits } from "../constants/ckdLimits";
+import { useFoodSearch } from "../hooks/useFoodSearch";
+import { useFocusLoad } from "../hooks/useLoad";
+import { parseGrams as parseGramsUpTo, portionLabelOf, sourceKindOf } from "../utils/dishAnalysis";
 import { fitsUsualDay, type DayAmounts } from "../utils/verdict";
 import { logger } from "../utils/logger";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
@@ -32,12 +29,9 @@ import {
   SourceLine,
   Spinner,
   formatNumber,
-  useIsGujarati,
-  type SourceKind,
+  useAppLanguage,
 } from "../components/ui";
 
-/** Wait after the last keystroke before searching the food table. */
-export const SEARCH_DEBOUNCE_MS = 250;
 /** Largest amount one usual-day item may have; anything above is a typo. */
 export const MAX_ITEM_GRAMS = 2000;
 const SEARCH_LIMIT = 20;
@@ -60,12 +54,6 @@ const UNKNOWN_AMOUNTS: DayAmounts = {
   protein_g: null,
 };
 
-const QUALITY_SOURCE: Record<DataQuality, SourceKind> = {
-  reference: "verified",
-  household: "verified",
-  uncurated: "estimate",
-};
-
 interface Row {
   item: UsualDayItem;
   /** Null when the food is no longer in the table (its numbers are then unknown). */
@@ -79,11 +67,6 @@ interface Loaded {
   totals: DayAmounts;
   limits: DailyLimits;
 }
-
-type Phase = { kind: "loading" } | { kind: "error" } | { kind: "noPerson" } | { kind: "ready"; data: Loaded };
-
-type Search =
-  { query: string; status: "done"; results: SearchCandidate[] } | { query: string; status: "error"; results: [] };
 
 /** Everything the screen shows, read from user.db and the food table. Throws on storage failure (D-037). */
 async function fetchUsualDay(personId: string | undefined): Promise<Loaded | null> {
@@ -104,11 +87,10 @@ async function fetchUsualDay(personId: string | undefined): Promise<Loaded | nul
   return { person, rows, totals, limits };
 }
 
-/** A typed amount in grams, or null when it is not a number from 1 to MAX_ITEM_GRAMS. */
+/** A typed amount in grams to one decimal, or null when it is not a number from 1 to MAX_ITEM_GRAMS. */
 export function parseGrams(text: string): number | null {
-  const value = Number(text.trim().replace(",", "."));
-  if (!text.trim() || !Number.isFinite(value) || value < 1 || value > MAX_ITEM_GRAMS) return null;
-  return Math.round(value * 10) / 10;
+  const value = parseGramsUpTo(text, MAX_ITEM_GRAMS);
+  return value !== null && value >= 1 ? Math.round(value * 10) / 10 : null;
 }
 
 const useStyles = makeStyles((t) => ({
@@ -180,7 +162,7 @@ interface GramsEditorProps {
 function GramsEditor({ food, initialGrams, confirmLabel, busy, onConfirm, onCancel, testID }: GramsEditorProps) {
   const { t } = useTranslation();
   const styles = useStyles();
-  const gujarati = useIsGujarati();
+  const language = useAppLanguage();
   const [text, setText] = useState(initialGrams === null ? "" : String(initialGrams));
   const [error, setError] = useState<string | null>(null);
   const unit = t("common.units.g");
@@ -201,7 +183,7 @@ function GramsEditor({ food, initialGrams, confirmLabel, busy, onConfirm, onCanc
       {portions.length > 0 ? (
         <View style={styles.chips}>
           {portions.map((p) => {
-            const label = (gujarati && p.labelGu) || p.labelEn;
+            const label = portionLabelOf(p, language);
             return (
               <Chip
                 key={`${p.labelEn}-${p.grams}`}
@@ -253,77 +235,40 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
-  const gujarati = useIsGujarati();
+  const language = useAppLanguage();
   const personIdParam = route.params?.personId;
 
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  // Null: no person to show (first run, or the person was deleted).
+  const {
+    state: phase,
+    setState: setPhase,
+    reload: retry,
+  } = useFocusLoad(() => fetchUsualDay(personIdParam), [personIdParam], { failure: "Failed to load the usual day" });
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   // Add flow: closed, searching, or a picked food waiting for its grams.
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
-  const [search, setSearch] = useState<Search | null>(null);
-  const [searchAttempt, setSearchAttempt] = useState(0);
   const [picked, setPicked] = useState<Food | null>(null);
+  const trimmed = query.trim();
+  const {
+    latest,
+    retry: retrySearch,
+    reset: resetSearch,
+  } = useFoodSearch(query, { lang: language, limit: SEARCH_LIMIT, enabled: adding && !picked });
 
   const foodName = (food: Pick<Food, "nameEn" | "nameGu"> | null) =>
-    food ? (gujarati && food.nameGu) || food.nameEn : t("usualDay.missingFood");
+    food ? (language === "gu" && food.nameGu) || food.nameEn : t("usualDay.missingFood");
 
-  const showData = (data: Loaded | null) => setPhase(data ? { kind: "ready", data } : { kind: "noPerson" });
-
+  /** Re-read after a change; a failed read shows the load error (D-037). */
   const refresh = async () => {
     try {
-      showData(await fetchUsualDay(personIdParam));
+      setPhase({ status: "ready", data: await fetchUsualDay(personIdParam) });
     } catch (error) {
-      logger.error("Failed to load the usual day:", error);
-      setPhase({ kind: "error" });
+      logger.warn("Failed to load the usual day", error instanceof Error ? error.message : "unknown");
+      setPhase({ status: "error" });
     }
-  };
-
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      fetchUsualDay(personIdParam).then(
-        (data) => {
-          if (!cancelled) setPhase(data ? { kind: "ready", data } : { kind: "noPerson" });
-        },
-        (error: unknown) => {
-          logger.error("Failed to load the usual day:", error);
-          if (!cancelled) setPhase({ kind: "error" });
-        }
-      );
-      return () => {
-        cancelled = true;
-      };
-    }, [personIdParam])
-  );
-
-  const trimmed = query.trim();
-  const lang = gujarati ? "gu" : "en";
-  useEffect(() => {
-    if (!adding || picked || !trimmed) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      foodTableService.search(trimmed, { lang, limit: SEARCH_LIMIT }).then(
-        (results) => {
-          if (!cancelled) setSearch({ query: trimmed, status: "done", results });
-        },
-        (error: unknown) => {
-          logger.error("Food search failed:", error);
-          if (!cancelled) setSearch({ query: trimmed, status: "error", results: [] });
-        }
-      );
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [adding, picked, trimmed, lang, searchAttempt]);
-
-  const retry = () => {
-    setPhase({ kind: "loading" });
-    void refresh();
   };
 
   const openSwitcher = () => {
@@ -335,7 +280,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     setAdding(true);
     setEditingId(null);
     setQuery("");
-    setSearch(null);
+    resetSearch();
     setPicked(null);
     setNotice(null);
   };
@@ -343,7 +288,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
   const closeAdd = () => {
     setAdding(false);
     setQuery("");
-    setSearch(null);
+    resetSearch();
     setPicked(null);
   };
 
@@ -412,7 +357,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
 
   const header = <ScreenHeader onBack={() => navigation.goBack()} />;
 
-  if (phase.kind === "loading") {
+  if (phase.status === "loading") {
     return (
       <Screen header={header} testID="usual-day-loading">
         <LoadingState skeleton="gauges" title={t("usualDay.loading")} />
@@ -424,7 +369,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     );
   }
 
-  if (phase.kind === "error") {
+  if (phase.status === "error") {
     return (
       <Screen header={header} scroll={false}>
         <ErrorState message={t("usualDay.loadError")} onRetry={retry} onBack={() => navigation.goBack()} />
@@ -432,7 +377,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     );
   }
 
-  if (phase.kind === "noPerson") {
+  if (phase.data === null) {
     return (
       <Screen header={header} scroll={false}>
         <EmptyState
@@ -450,7 +395,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
     value === null
       ? t("verdict.notAvailable")
       : `${formatNumber(value, unit === "mg" ? 0 : 1)} ${t(`common.units.${unit}`)}`;
-  const searchShown = search && search.query === trimmed ? search : null;
+  const searchShown = latest?.query === trimmed ? latest : null;
 
   return (
     <Screen header={header} testID="usual-day">
@@ -573,7 +518,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
               <View>
                 <AppText variant="personName">{foodName(picked)}</AppText>
                 <SourceLine
-                  kind={QUALITY_SOURCE[picked.dataQuality]}
+                  kind={sourceKindOf(picked.dataQuality)}
                   text={t(`usualDay.quality.${picked.dataQuality}`)}
                 />
               </View>
@@ -591,11 +536,11 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
           ) : (
             <>
               <Input
+                variant="search"
                 label={t("usualDay.search.label")}
                 placeholder={t("usualDay.search.placeholder")}
                 value={query}
                 onChangeText={setQuery}
-                symbol="search"
                 autoFocus
                 autoCorrect={false}
                 returnKeyType="search"
@@ -605,19 +550,19 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
                 <View style={styles.searching}>
                   <Spinner size="small" />
                 </View>
-              ) : searchShown.status === "error" ? (
+              ) : searchShown.failed ? (
                 <Notice
                   tone="danger"
                   message={t("usualDay.search.error")}
-                  actions={[{ label: t("common.retry"), onPress: () => setSearchAttempt((n) => n + 1) }]}
+                  actions={[{ label: t("common.retry"), onPress: retrySearch }]}
                 />
-              ) : searchShown.results.length === 0 ? (
+              ) : searchShown.hits.length === 0 ? (
                 <AppText variant="bodySmall" color="inkMuted" accessibilityLiveRegion="polite">
                   {t("usualDay.search.noMatch", { query: trimmed })}
                 </AppText>
               ) : (
                 <FlatList
-                  data={searchShown.results}
+                  data={searchShown.hits}
                   keyExtractor={(c) => c.id}
                   scrollEnabled={false}
                   keyboardShouldPersistTaps="handled"
@@ -638,7 +583,7 @@ export default function UsualDayScreen({ navigation, route }: ScreenProps<"Usual
                       >
                         <AppText variant="tileTitle">{name}</AppText>
                         <SourceLine
-                          kind={QUALITY_SOURCE[item.dataQuality]}
+                          kind={sourceKindOf(item.dataQuality)}
                           text={quality}
                           style={styles.candidateSource}
                         />

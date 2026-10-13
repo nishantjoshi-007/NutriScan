@@ -1,4 +1,3 @@
-import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
 import { makeStyles } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";

@@ -2,7 +2,7 @@
  * The component kit. Screens compose these; they do not define headers, footers, cards, chips,
  * loading/empty states or nutrient rows of their own (plan.md Phase 6, D-032).
  */
-export { default as AppText, useIsGujarati } from "./AppText";
+export { default as AppText, appLanguage, useAppLanguage, useIsGujarati } from "./AppText";
 export type { AppTextProps, TextVariant, TextColor } from "./AppText";
 export { default as Button } from "./Button";
 export type { ButtonProps } from "./Button";
@@ -16,6 +16,7 @@ export type { CardProps } from "./Card";
 export { default as Chip } from "./Chip";
 export type { ChipProps } from "./Chip";
 export { default as Input } from "./Input";
+export type { InputProps } from "./Input";
 export { Spinner, Skeleton, LoadingState, EmptyState, ErrorState } from "./States";
 export type { SkeletonProps, LoadingStateProps, EmptyStateProps, ErrorStateProps } from "./States";
 export { default as Notice } from "./Notice";
@@ -34,7 +35,17 @@ export type { GaugeProps, GaugeLegendProps, GaugeUnit } from "./Gauge";
 export { default as PersonChip, Avatar } from "./PersonChip";
 export type { PersonChipProps, AvatarProps } from "./PersonChip";
 export { default as SourceLine } from "./SourceLine";
-export type { SourceLineProps, SourceKind } from "./SourceLine";
+export type { SourceLineProps } from "./SourceLine";
+export { BandTag, SourceTag } from "./Tag";
+export type { BandTagProps, SourceTagProps, SourceKind } from "./Tag";
+export { default as ListRow } from "./ListRow";
+export type { ListRowProps } from "./ListRow";
+export { default as PersonRow } from "./PersonRow";
+export type { PersonRowProps } from "./PersonRow";
+export { default as Tile } from "./Tile";
+export type { TileProps } from "./Tile";
+export { default as Thumb } from "./Thumb";
+export type { ThumbProps } from "./Thumb";
 export { default as NutrientCard } from "./NutrientCard";
 export type { NutrientCardProps } from "./NutrientCard";
 export { default as VerdictBlock } from "./VerdictBlock";

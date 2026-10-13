@@ -1,37 +1,35 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { FlatList, View } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import type { SearchHistoryItem } from "../types/searchHistory";
-import foodTableService, { type SearchCandidate } from "../services/foodTableService";
+import type { SearchCandidate } from "../services/foodTableService";
 import searchHistoryService from "../services/searchHistoryService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useActivePerson } from "../hooks/useActivePerson";
-import { appLanguage } from "../utils/dishAnalysis";
-import { logger } from "../utils/logger";
+import { useFoodSearch } from "../hooks/useFoodSearch";
+import { useFocusLoad } from "../hooks/useLoad";
+import { localNames, sourceTagOf } from "../utils/dishAnalysis";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
   Button,
+  Card,
   ErrorState,
   FooterBar,
   IconButton,
   Input,
+  ListRow,
   Notice,
-  PersonChip,
   Screen,
   ScreenHeader,
   SourceLine,
+  SourceTag,
+  useAppLanguage,
 } from "../components/ui";
-import { ListCard, ListRow, SourceTag } from "../components/CheckRows";
 
-/** Wait this long after the last keystroke before searching the table. */
-export const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_LIMIT = 12;
 const RECENT_LIMIT = 5;
-
-type Search = { query: string; hits: SearchCandidate[]; failed: boolean };
 
 const useStyles = makeStyles((t) => ({
   list: { paddingHorizontal: t.spacing.lg },
@@ -43,12 +41,6 @@ const useStyles = makeStyles((t) => ({
   hitFirst: { borderTopLeftRadius: t.radii.card, borderTopRightRadius: t.radii.card },
   hitLast: { borderBottomLeftRadius: t.radii.card, borderBottomRightRadius: t.radii.card },
 }));
-
-function sourceOf(hit: SearchCandidate): { kind: "verified" | "estimate"; key: string } {
-  if (hit.dataQuality === "household") return { kind: "verified", key: "confirm.tagHouse" };
-  if (hit.dataQuality === "reference") return { kind: "verified", key: "confirm.tagTable" };
-  return { kind: "estimate", key: "confirm.tagUncurated" };
-}
 
 /** Distinct recent queries (typed text, or the dish name), newest first. */
 function recentQueries(items: SearchHistoryItem[]): { text: string; item: SearchHistoryItem }[] {
@@ -71,58 +63,24 @@ function recentQueries(items: SearchHistoryItem[]): { text: string; item: Search
  * the table search and recent dishes work offline.
  */
 export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const online = useIsOnline();
-  const language = appLanguage(i18n.resolvedLanguage ?? i18n.language);
-  const { state: personState } = useActivePerson();
+  const language = useAppLanguage();
+  const { person } = useActivePerson();
   const [text, setText] = useState("");
-  const [search, setSearch] = useState<Search>({ query: "", hits: [], failed: false });
-  const [retry, setRetry] = useState(0);
-  const [recent, setRecent] = useState<{ text: string; item: SearchHistoryItem }[]>([]);
   const query = text.trim();
+  // Recent dishes are a shortcut; without them (a failed read) the screen still works.
+  const { state: history } = useFocusLoad(() => searchHistoryService.getSearchHistory(), [], {
+    failure: "Recent dishes did not load",
+  });
+  const recent = history.status === "ready" ? recentQueries(history.data) : [];
+  const { latest: search, retry } = useFoodSearch(text, { lang: language, limit: SEARCH_LIMIT });
 
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      const run = async () => {
-        try {
-          const items = await searchHistoryService.getSearchHistory();
-          if (!cancelled) setRecent(recentQueries(items));
-        } catch (error) {
-          // Recent dishes are a shortcut; without them the screen still works.
-          logger.warn("Recent dishes did not load", error instanceof Error ? error.message : "unknown");
-        }
-      };
-      void run();
-      return () => {
-        cancelled = true;
-      };
-    }, [])
-  );
-
-  useEffect(() => {
-    if (!query) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const hits = await foodTableService.search(query, { lang: language, limit: SEARCH_LIMIT });
-        if (!cancelled) setSearch({ query, hits, failed: false });
-      } catch (error) {
-        logger.warn("Food table search failed", error instanceof Error ? error.message : "unknown");
-        if (!cancelled) setSearch({ query, hits: [], failed: true });
-      }
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // `retry` re-runs a failed search.
-  }, [query, language, retry]);
-
-  const settled = !!query && search.query === query;
-  const hits = query ? search.hits : [];
+  const settled = !!query && search?.query === query;
+  const failed = settled && !!search?.failed;
+  const hits = query ? (search?.hits ?? []) : [];
   const askAi = () => {
     if (!query || !online) return;
     navigation.navigate("Confirm", { query });
@@ -130,15 +88,10 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
   const choose = (hit: SearchCandidate) =>
     navigation.navigate("Portion", { foodId: hit.id, dishName: hit.nameEn, source: "text" });
 
-  const person = personState.status === "ready" ? personState.person : null;
   const header = (
     <ScreenHeader
       onBack={() => navigation.goBack()}
-      action={
-        person ? (
-          <PersonChip name={person.name} onPress={() => navigation.navigate("PersonSwitcher")} testID="person-chip" />
-        ) : undefined
-      }
+      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
     />
   );
 
@@ -148,6 +101,7 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
         {t("textSearch.askH")}
       </AppText>
       <Input
+        variant="search"
         size="lg"
         value={text}
         onChangeText={setText}
@@ -176,11 +130,11 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
           <AppText variant="section" accessibilityRole="header" style={styles.section}>
             {t("textSearch.recentH")}
           </AppText>
-          <ListCard>
+          <Card padding="none">
             {recent.map((r, i) => (
               <ListRow
                 key={r.item.id}
-                first={i === 0}
+                divided={i > 0}
                 title={r.text}
                 subtitle={`${searchHistoryService.formatTimestamp(r.item.timestamp)}`}
                 onPress={() => setText(r.text)}
@@ -188,12 +142,12 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
                 testID={`recent-${i}`}
               />
             ))}
-          </ListCard>
+          </Card>
         </>
       ) : null}
-      {query && search.failed && settled ? (
+      {failed ? (
         <View style={styles.none}>
-          <ErrorState inline message={t("textSearch.searchFailed")} onRetry={() => setRetry((n) => n + 1)} />
+          <ErrorState inline message={t("textSearch.searchFailed")} onRetry={retry} />
         </View>
       ) : null}
       {hits.length > 0 ? (
@@ -201,7 +155,7 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
           {t("textSearch.suggH")}
         </AppText>
       ) : null}
-      {settled && !search.failed && hits.length === 0 ? (
+      {settled && !failed && hits.length === 0 ? (
         <SourceLine kind="estimate" text={t("textSearch.none", { query })} style={styles.none} testID="text-none" />
       ) : null}
     </View>
@@ -217,13 +171,12 @@ export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.list, { paddingBottom: online ? 140 : 220 }]}
           renderItem={({ item, index }) => {
-            const src = sourceOf(item);
-            const name = language === "gu" && item.nameGu ? item.nameGu : item.nameEn;
-            const other = language === "gu" ? (item.nameGu ? item.nameEn : null) : item.nameGu;
+            const src = sourceTagOf(item.dataQuality);
+            const { name, other } = localNames(item, language);
             return (
               <View style={[styles.hit, index === 0 && styles.hitFirst, index === hits.length - 1 && styles.hitLast]}>
                 <ListRow
-                  first={index === 0}
+                  divided={index > 0}
                   title={name}
                   subtitle={other}
                   onPress={() => choose(item)}

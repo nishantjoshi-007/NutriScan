@@ -7,24 +7,27 @@ import recognitionService, { type Recognition } from "../services/recognitionSer
 import { aiErrorMessageKey, isAiError } from "../services/ai/errors";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useActivePerson } from "../hooks/useActivePerson";
-import { appLanguage } from "../utils/dishAnalysis";
+import { localNames, sourceTagOf } from "../utils/dishAnalysis";
 import { logger } from "../utils/logger";
 import { makeStyles } from "../theme/ThemeProvider";
 import {
   AppText,
   Button,
+  Card,
   ErrorState,
   EmptyState,
   FOOTER_SPACE,
   FooterBar,
+  ListRow,
   Notice,
-  PersonChip,
   Screen,
   ScreenHeader,
   Skeleton,
   SourceLine,
+  SourceTag,
+  Thumb,
+  useAppLanguage,
 } from "../components/ui";
-import { ListCard, ListRow, SourceTag, Thumb } from "../components/CheckRows";
 
 type Phase = { kind: "pending" } | { kind: "done"; recognition: Recognition } | { kind: "error"; error: unknown };
 
@@ -38,20 +41,6 @@ const useStyles = makeStyles((t) => ({
   sk: { gap: t.spacing.md },
 }));
 
-/** "Verified table" / "Household recipe" / "Estimate · INDB" / "AI reading, unverified" for one candidate. */
-function candidateSource(c: DishCandidate): { kind: "verified" | "estimate"; key: string } {
-  switch (c.quality) {
-    case "reference":
-      return { kind: "verified", key: "confirm.tagTable" };
-    case "household":
-      return { kind: "verified", key: "confirm.tagHouse" };
-    case "uncurated":
-      return { kind: "estimate", key: "confirm.tagUncurated" };
-    default:
-      return { kind: "estimate", key: "confirm.tagAi" };
-  }
-}
-
 /**
  * Dish confirmation (confirm.html): the model names the dish, the food table offers candidates, the
  * user picks one. "None of these" takes the model's own reading, which stays flagged as an unverified
@@ -59,13 +48,13 @@ function candidateSource(c: DishCandidate): { kind: "verified" | "estimate"; key
  * when the connection returns (D-036).
  */
 export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confirm">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const styles = useStyles();
   const online = useIsOnline();
-  const { state: personState } = useActivePerson();
+  const { person } = useActivePerson();
   const { photoUri, barcode } = route.params ?? {};
   const query = route.params?.query?.trim() ?? "";
-  const language = appLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const language = useAppLanguage();
   // Nothing to recognise: a barcode belongs to the scanner, an empty query to "Type a dish".
   const redirect = !photoUri && !query ? (barcode ? "Barcode" : "TextSearch") : null;
 
@@ -118,21 +107,16 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   const typeInstead = () => navigation.navigate("TextSearch");
   const source = photoUri ? "camera" : "text";
 
-  const person = personState.status === "ready" ? personState.person : null;
   const header = (
     <ScreenHeader
       onBack={goBack}
-      action={
-        person ? (
-          <PersonChip name={person.name} onPress={() => navigation.navigate("PersonSwitcher")} testID="person-chip" />
-        ) : undefined
-      }
+      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
     />
   );
 
   const ask = (sub?: React.ReactNode) => (
     <View style={styles.ask}>
-      {photoUri ? <Thumb uri={photoUri} /> : null}
+      {photoUri ? <Thumb uri={photoUri} testID="photo-thumb" /> : null}
       <View style={styles.askText}>
         <AppText variant="screenTitle" accessibilityRole="header">
           {t("confirm.ask")}
@@ -201,8 +185,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
     return (
       <Screen header={header} scroll={false} testID="confirm-error">
         <ErrorState
-          message={t(photoUri ? "confirm.errorPhoto" : "confirm.errorText")}
-          title={t(aiErrorMessageKey(phase.error))}
+          title={t(photoUri ? "confirm.errorPhoto" : "confirm.errorText")}
+          message={t(aiErrorMessageKey(phase.error))}
           onRetry={retry}
           onBack={goBack}
         />
@@ -234,8 +218,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
     );
   }
 
-  const nameOf = (c: DishCandidate) => (language === "gu" && c.nameGu ? c.nameGu : c.nameEn);
-  const otherNameOf = (c: DishCandidate) => (language === "gu" ? (c.nameGu ? c.nameEn : null) : c.nameGu);
+  const nameOf = (c: DishCandidate) => localNames(c, language).name;
+  const otherNameOf = (c: DishCandidate) => localNames(c, language).other;
   const current = choices[Math.min(selected, choices.length - 1)];
 
   const portionFor = (c: DishCandidate): PortionParams =>
@@ -258,7 +242,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   };
 
   const [main, ...alternatives] = choices;
-  const mainSource = candidateSource(main);
+  const mainSource = sourceTagOf(main.quality);
   const mainChecked = current === main;
 
   return (
@@ -275,9 +259,8 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
           />
         ) : null}
         <View accessibilityRole="radiogroup" accessibilityLabel={t("confirm.dish")}>
-          <ListCard>
+          <Card padding="none">
             <ListRow
-              first
               title={nameOf(main)}
               subtitle={otherNameOf(main)}
               radio={{ checked: mainChecked }}
@@ -286,19 +269,19 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
               accessibilityLabel={[nameOf(main), otherNameOf(main), t(mainSource.key)].filter(Boolean).join(", ")}
               testID="candidate-0"
             />
-          </ListCard>
+          </Card>
           {alternatives.length > 0 ? (
             <>
               <AppText variant="label" color="inkSecondary" style={styles.label}>
                 {t("confirm.orOne")}
               </AppText>
-              <ListCard>
+              <Card padding="none">
                 {alternatives.map((c, i) => {
-                  const src = candidateSource(c);
+                  const src = sourceTagOf(c.quality);
                   return (
                     <ListRow
                       key={`${c.foodId}-${i}`}
-                      first={i === 0}
+                      divided={i > 0}
                       title={nameOf(c)}
                       subtitle={otherNameOf(c)}
                       radio={{ checked: current === c }}
@@ -309,7 +292,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
                     />
                   );
                 })}
-              </ListCard>
+              </Card>
             </>
           ) : null}
         </View>

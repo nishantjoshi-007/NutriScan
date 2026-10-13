@@ -1,20 +1,28 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Alert, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
 import peopleService, { PERSON_NAME_MAX_LENGTH, type Person } from "../services/peopleService";
+import { useLoad } from "../hooks/useLoad";
 import { logger } from "../utils/logger";
 import { makeStyles } from "../theme/ThemeProvider";
-import PersonRow from "../components/PersonRow";
-import { AppText, Button, Card, ErrorState, IconButton, Input, LoadingState, Notice } from "../components/ui";
+import {
+  AppText,
+  Button,
+  Card,
+  ErrorState,
+  IconButton,
+  Input,
+  LoadingState,
+  Notice,
+  PersonRow,
+} from "../components/ui";
 
 interface Loaded {
   people: Person[];
   activeId: string | null;
 }
-
-type Phase = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: Loaded };
 
 async function fetchPeople(): Promise<Loaded> {
   const [people, active] = await Promise.all([peopleService.listPeople(), peopleService.getActivePerson()]);
@@ -118,33 +126,16 @@ export default function PersonSwitcherScreen({ navigation }: ScreenProps<"Person
   const { t } = useTranslation();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  const { state: phase, setState: setPhase, reload } = useLoad(fetchPeople, [], { failure: "Failed to load people" });
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetchPeople().then(
-      (data) => {
-        if (!cancelled) setPhase({ kind: "ready", data });
-      },
-      (e: unknown) => {
-        logger.error("Failed to load people:", e);
-        if (!cancelled) setPhase({ kind: "error" });
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
   const close = () => navigation.goBack();
 
   const refresh = async () => {
-    setPhase({ kind: "ready", data: await fetchPeople() });
+    setPhase({ status: "ready", data: await fetchPeople() });
   };
 
   const choose = async (person: Person, activeId: string | null) => {
@@ -214,20 +205,10 @@ export default function PersonSwitcherScreen({ navigation }: ScreenProps<"Person
   };
 
   let body: React.ReactNode;
-  if (phase.kind === "loading") {
+  if (phase.status === "loading") {
     body = <LoadingState skeleton="rows" rows={2} title={t("people.loading")} />;
-  } else if (phase.kind === "error") {
-    body = (
-      <ErrorState
-        inline
-        message={t("people.loadError")}
-        onRetry={() => {
-          setPhase({ kind: "loading" });
-          setAttempt((n) => n + 1);
-        }}
-        onBack={close}
-      />
-    );
+  } else if (phase.status === "error") {
+    body = <ErrorState inline message={t("people.loadError")} onRetry={reload} onBack={close} />;
   } else {
     const { people, activeId } = phase.data;
     const showAdd = adding || people.length === 0;

@@ -1,4 +1,3 @@
-import React from "react";
 import { StyleProp, View, ViewStyle } from "react-native";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { toneColors, type Tone } from "../../theme/tones";

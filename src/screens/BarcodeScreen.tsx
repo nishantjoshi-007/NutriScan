@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState, Linking, StyleSheet, View, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult, type BarcodeType } from "expo-camera";
 import * as Haptics from "expo-haptics";
@@ -34,6 +34,7 @@ import {
   ScreenHeader,
   Skeleton,
   SourceLine,
+  formatNumber,
 } from "../components/ui";
 
 /** Retail food barcodes (EAN / UPC) plus Code 128, which some shops print on their own packs. */
@@ -403,7 +404,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   const additives = phosphateAdditiveNames(product.ingredientsText);
   const portion = [
     product.brand,
-    product.servingGrams !== null ? t("barcode.servingLine", { grams: product.servingGrams }) : null,
+    product.servingGrams !== null ? t("barcode.servingLine", { grams: formatNumber(product.servingGrams) }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -423,7 +424,9 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
         <SourceLine kind="label" text={t("barcode.sourceLabel")} />
 
         <AppText variant="section" accessibilityRole="header" style={styles.sectionHead}>
-          {product.servingGrams !== null ? t("barcode.inServing", { grams }) : t("barcode.inHundred")}
+          {product.servingGrams !== null
+            ? t("barcode.inServing", { grams: formatNumber(grams) })
+            : t("barcode.inHundred")}
         </AppText>
         <View style={styles.grid}>
           <View style={styles.gridRow}>

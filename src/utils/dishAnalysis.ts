@@ -34,11 +34,6 @@ export type PartialAmounts = Partial<Record<NutrientKey, Amount>>;
 /** Where the numbers on screen come from. */
 export type NumbersSource = "reference" | "household" | "uncurated" | "model" | "label" | "earlier";
 
-/** The app language for services that take one. */
-export function appLanguage(language: string | undefined): "en" | "gu" {
-  return (language ?? "en").startsWith("gu") ? "gu" : "en";
-}
-
 /** Every key present, unknown as null (never 0). */
 export function fullAmounts(partial: PartialAmounts): NutrientAmounts {
   const out = {} as NutrientAmounts;
@@ -66,11 +61,43 @@ export function isEstimateSource(source: NumbersSource): boolean {
   return source === "model" || source === "uncurated" || source === "earlier";
 }
 
-/** The kit's SourceLine kind for a numbers source. */
+/** The kit's SourceLine / SourceTag kind for a numbers source. */
 export function sourceKindOf(source: NumbersSource): "verified" | "estimate" | "label" {
   if (source === "reference" || source === "household") return "verified";
   if (source === "label") return "label";
   return "estimate";
+}
+
+const SOURCE_TAG_KEY: Record<NumbersSource, string> = {
+  reference: "confirm.tagTable",
+  household: "confirm.tagHouse",
+  uncurated: "confirm.tagUncurated",
+  label: "kit.source.label",
+  model: "confirm.tagAi",
+  earlier: "confirm.tagAi",
+};
+
+/** The `SourceTag` for a candidate or a dish: its kind and the locale key of its words. */
+export function sourceTagOf(source: NumbersSource): { kind: "verified" | "estimate" | "label"; key: string } {
+  return { kind: sourceKindOf(source), key: SOURCE_TAG_KEY[source] };
+}
+
+/**
+ * A dish's name in the app language, and the other language's name to show under it (Gujarati
+ * under English when the table has one; English under Gujarati). Missing Gujarati falls back to English.
+ */
+export function localNames(
+  dish: { nameEn: string; nameGu: string | null },
+  language: "en" | "gu"
+): { name: string; other: string | null } {
+  if (language === "gu")
+    return dish.nameGu ? { name: dish.nameGu, other: dish.nameEn } : { name: dish.nameEn, other: null };
+  return { name: dish.nameEn, other: dish.nameGu };
+}
+
+/** A table portion's label ("1 katori") in the app language. */
+export function portionLabelOf(portion: { labelEn: string; labelGu: string | null }, language: "en" | "gu"): string {
+  return (language === "gu" && portion.labelGu) || portion.labelEn;
 }
 
 export function servingAmountsOf(n: PartialAmounts): ServingAmounts {

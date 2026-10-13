@@ -56,11 +56,3 @@ export interface StoredAnalysis {
   /** `servingVerdict().overall` when saved, for the recent list. */
   band: Band;
 }
-
-export interface SearchHistoryService {
-  saveSearch: (item: Omit<SearchHistoryItem, "id" | "timestamp">) => Promise<void>;
-  getSearchHistory: () => Promise<SearchHistoryItem[]>;
-  deleteSearchItem: (id: string) => Promise<void>;
-  clearAllHistory: () => Promise<void>;
-  getSearchStats: () => Promise<{ totalSearches: number; thisWeek: number; thisMonth: number }>;
-}

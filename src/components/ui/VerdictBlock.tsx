@@ -1,11 +1,11 @@
-import React from "react";
 import { StyleProp, View, ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { toneColors } from "../../theme/tones";
 import { toTone, type Band, type HeadlineNutrient } from "../../utils/verdict";
 import AppText from "./AppText";
-import { Icon, type IconName } from "./Icon";
+import { Icon } from "./Icon";
+import { BAND_SYMBOL, SOURCE_SYMBOL, type SourceKind } from "./Tag";
 
 export interface VerdictBlockProps {
   /** Overall band from `servingVerdict()` (or the screen's combined verdict). */
@@ -17,17 +17,10 @@ export interface VerdictBlockProps {
   /** Who worked it out (`.v-basis`), e.g. "Worked out by the app from the estimate". */
   basis?: string;
   /** Icon for the basis line: estimate (dashed circle) or verified (seal). */
-  basisKind?: "estimate" | "verified" | "label";
+  basisKind?: SourceKind;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
-
-const SYMBOL: Record<Band, IconName> = { low: "safe", medium: "caution", high: "avoid", unknown: "unknown" };
-const BASIS_SYMBOL: Record<NonNullable<VerdictBlockProps["basisKind"]>, IconName> = {
-  estimate: "estimate",
-  verified: "verified",
-  label: "package",
-};
 
 const useStyles = makeStyles((t) => ({
   block: { borderRadius: t.radii.card, paddingTop: t.spacing.lg, paddingHorizontal: t.spacing.lg, paddingBottom: 18 },
@@ -74,7 +67,7 @@ export default function VerdictBlock({
     >
       <View style={styles.top}>
         <View style={[styles.disc, { backgroundColor: tone.solid }]}>
-          <Icon name={SYMBOL[band]} size={28} strokeWidth={2.4} color={tone.onSolid} />
+          <Icon name={BAND_SYMBOL[band]} size={28} strokeWidth={2.4} color={tone.onSolid} />
         </View>
         <AppText variant="verdict" colorValue={tone.ink} style={styles.word}>
           {word}
@@ -92,7 +85,7 @@ export default function VerdictBlock({
       ) : null}
       {basis ? (
         <View style={styles.basis}>
-          <Icon name={BASIS_SYMBOL[basisKind]} size={18} color={theme.colors.inkSecondary} />
+          <Icon name={SOURCE_SYMBOL[basisKind]} size={18} color={theme.colors.inkSecondary} />
           <AppText variant="caption" color="inkSecondary">
             {basis}
           </AppText>

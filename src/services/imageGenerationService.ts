@@ -432,29 +432,6 @@ export const generateFoodImage = async (foodName: string, style: ImageStyle = "t
 };
 
 /**
- * Generate an image for a recipe (same as food but with different prompt)
- * @param recipeName - Name of the recipe
- * @param description - Optional description for better image generation
- * @returns Promise<string | null> - URI of the generated image or null if failed
- */
-export const generateRecipeImage = async (recipeName: string, description?: string): Promise<string | null> => {
-  const normalizedName = normalizeFoodName(recipeName);
-  const cacheKey = `recipe_${normalizedName}`;
-
-  // Check memory cache first
-  const cached = await cachedPathIfExists(cacheKey);
-  if (cached) return cached;
-
-  try {
-    const prompt = createRecipeImagePrompt(recipeName, description);
-    return await generateAndCache(cacheKey, prompt, { aspectRatio: "4:3", imageSize: "1K" });
-  } catch (error) {
-    logImageFailure("Recipe image generation", error);
-    return null;
-  }
-};
-
-/**
  * Get cached image for a food name (if exists)
  * @param foodName - Name of the food item
  * @param style - Style of image
@@ -463,38 +440,6 @@ export const generateRecipeImage = async (recipeName: string, description?: stri
 export const getCachedImage = async (foodName: string, style: ImageStyle = "thumbnail"): Promise<string | null> => {
   const normalizedName = normalizeFoodName(foodName);
   return cachedPathIfExists(`${normalizedName}_${style}`);
-};
-
-/**
- * Get cached recipe image (if exists)
- * @param recipeName - Name of the recipe
- * @returns string | null - Cached image path or null
- */
-export const getCachedRecipeImage = async (recipeName: string): Promise<string | null> => {
-  const normalizedName = normalizeFoodName(recipeName);
-  return cachedPathIfExists(`recipe_${normalizedName}`);
-};
-
-/**
- * Find any cached image for a food name (checks all styles)
- * Useful for finding existing images regardless of style
- * @param foodName - Name of the food item
- * @returns string | null - Cached image path or null
- */
-export const findAnyCachedImage = async (foodName: string): Promise<string | null> => {
-  const normalizedName = normalizeFoodName(foodName);
-  const styles: ImageStyle[] = ["thumbnail", "hero", "list"];
-
-  // Also check recipe style
-  const recipe = await cachedPathIfExists(`recipe_${normalizedName}`);
-  if (recipe) return recipe;
-
-  // Check all food styles
-  for (const style of styles) {
-    const cached = await cachedPathIfExists(`${normalizedName}_${style}`);
-    if (cached) return cached;
-  }
-  return null;
 };
 
 /**
@@ -517,47 +462,4 @@ const createFoodImagePrompt = (foodName: string, style: ImageStyle): string => {
   }
   // thumbnail
   return `${basePrompt}, close-up shot, vibrant colors, appetizing, clean background, professional food photography. ${PROMPT_CONSTRAINTS}`;
-};
-
-/**
- * Create a descriptive prompt for recipe image generation
- */
-const createRecipeImagePrompt = (recipeName: string, description?: string): string => {
-  const descPart = description ? `, ${description}` : "";
-  return `Professional food photography of ${recipeName}${descPart}, beautifully plated, garnished appropriately, soft natural lighting, shallow depth of field, restaurant quality presentation, appetizing and delicious looking, overhead angle, clean white or wooden table background, food magazine style. ${PROMPT_CONSTRAINTS}`;
-};
-
-/**
- * Clear the image cache
- */
-export const clearImageCache = async (): Promise<void> => {
-  try {
-    const dir = imageCacheDir();
-    if (dir.exists) dir.delete();
-    memoryCache.clear();
-    await AsyncStorage.removeItem(IMAGE_CACHE_STORAGE_KEY);
-  } catch (error) {
-    logger.error("Failed to clear image cache:", error);
-  }
-};
-
-/**
- * Get cache size in bytes
- */
-export const getImageCacheSize = async (): Promise<number> => {
-  try {
-    const dir = imageCacheDir();
-    if (!dir.exists) return 0;
-    return dir.list().reduce((total, item) => total + (item instanceof File ? item.size : 0), 0);
-  } catch (error) {
-    logger.error("Failed to get cache size:", error);
-    return 0;
-  }
-};
-
-/**
- * Get number of pending items in the queue
- */
-export const getQueueLength = (): number => {
-  return imageQueue.length;
 };

@@ -94,7 +94,3 @@ export async function writeStore<T>(def: StoreDefinition<T>, items: T[]): Promis
   const env: StoreEnvelope<T> = { schemaVersion: def.version, items };
   await AsyncStorage.setItem(def.key, JSON.stringify(env));
 }
-
-export async function clearStore<T>(def: StoreDefinition<T>): Promise<void> {
-  await AsyncStorage.removeItem(def.key);
-}

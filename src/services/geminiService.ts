@@ -1,9 +1,8 @@
 import { File } from "expo-file-system";
 import { NutritionData, RecipeSearchResult, RecipeDetails } from "../types/nutrition";
 import { WeightEstimate } from "../types/services";
-import { CKD_DAILY_LIMITS, DailyLimits } from "../constants/ckdLimits";
+import { CKD_DAILY_LIMITS } from "../constants/ckdLimits";
 import i18n from "../i18n/i18n";
-import { logger } from "../utils/logger";
 import { generateJson } from "./ai/geminiClient";
 import {
   NutritionResponse,
@@ -21,30 +20,16 @@ import {
  *
  * Legacy flows (old screens and the eval baseline): the model still returns verdicts here. The v2
  * boundary is recognitionService + explanationService (D-039); slice 9 removes what is unused.
- * Prompts carry the daily limits (../constants/ckdLimits, overridable) but no intake totals.
+ * Prompts carry the daily limits (../constants/ckdLimits) but no intake totals.
  */
 export class GeminiService {
   private static instance: GeminiService;
-
-  private dailyLimits: DailyLimits = { ...CKD_DAILY_LIMITS };
 
   public static getInstance(): GeminiService {
     if (!GeminiService.instance) {
       GeminiService.instance = new GeminiService();
     }
     return GeminiService.instance;
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // Daily limits (per-user override lands later; see decisions D-020)
-
-  public setDailyLimits(limits: Partial<DailyLimits>): void {
-    this.dailyLimits = { ...this.dailyLimits, ...limits };
-    logger.debug("Updated daily limits:", this.dailyLimits);
-  }
-
-  public getDailyLimits(): DailyLimits {
-    return { ...this.dailyLimits };
   }
 
   /**
@@ -55,7 +40,7 @@ export class GeminiService {
    * never assumes an empty day.
    */
   private getPersonalizedPortionInstructions(): string {
-    const l = this.dailyLimits;
+    const l = CKD_DAILY_LIMITS;
     return `
 PORTION RECOMMENDATION CONTEXT:
 Today's intake is NOT PROVIDED. Do NOT assume nothing has been eaten today.
@@ -186,7 +171,6 @@ Only provide recipes that are SPECIFICALLY BENEFICIAL for people with Chronic Ki
 - Prefer kidney-protective ingredients (cauliflower, cabbage, bell peppers, apples, berries) and cooking methods that reduce
   potassium/phosphorus (boiling, leaching)
 Provide 6–10 recipes. Include traditional dishes from the requested cuisine if specified, modified for a renal diet.
-renalFriendliness should be "excellent" or "good"; use "fair" only if nothing better exists for the query.
 Only include recipes a nephrologist would approve. Return only the JSON object described by the response schema.
 `;
     const result = await generateJson({ schema: RecipeSearchResponseSchema, prompt });

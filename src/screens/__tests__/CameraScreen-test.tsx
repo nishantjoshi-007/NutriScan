@@ -284,6 +284,7 @@ describe("<CameraScreen /> Gujarati", () => {
     expect(screen.getByLabelText("ગૅલેરી")).toBeTruthy();
     expect(screen.getByTestId("camera-torch").props.accessibilityLabel).toBe("ટૉર્ચ");
     expect(screen.getByTestId("camera-flip").props.accessibilityLabel).toBe("કૅમેરા ફેરવો");
-    await i18n.changeLanguage("en");
+    // The screen is still mounted: switching back re-renders it, so let that settle inside act.
+    await act(() => i18n.changeLanguage("en"));
   });
 });

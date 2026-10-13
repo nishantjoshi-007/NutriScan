@@ -91,6 +91,7 @@ async function show(navigation = makeNavigation()) {
 beforeEach(async () => {
   setUp();
   jest.spyOn(console, "error").mockImplementation(() => {});
+  jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
 

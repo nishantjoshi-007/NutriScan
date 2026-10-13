@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
@@ -6,9 +6,9 @@ import type { ScreenProps } from "../types/navigation";
 import peopleService, { type Person } from "../services/peopleService";
 import foodTableService, { type SourceAttribution } from "../services/foodTableService";
 import { CKD_DAILY_LIMITS, DAILY_LIMIT_UNITS, type DailyLimitKey, type DailyLimits } from "../constants/ckdLimits";
+import { useLoad } from "../hooks/useLoad";
 import { logger } from "../utils/logger";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
-import PersonRow from "../components/PersonRow";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
 import {
   AppText,
@@ -20,6 +20,7 @@ import {
   LanguageToggle,
   LoadingState,
   Notice,
+  PersonRow,
   Screen,
   ScreenHeader,
   ThemeModePicker,
@@ -41,8 +42,11 @@ interface PeopleData {
 }
 
 type PeoplePhase = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: PeopleData };
-type SourcesPhase =
-  { kind: "loading" } | { kind: "error" } | { kind: "ready"; sources: SourceAttribution[]; version: string };
+
+async function fetchSources(): Promise<{ sources: SourceAttribution[]; version: string }> {
+  const [sources, version] = await Promise.all([foodTableService.attribution(), foodTableService.dataVersion()]);
+  return { sources, version };
+}
 
 const LICENCE_KEY: Record<string, string> = {
   "CC0-1.0": "settings.sources.licence.cc0",
@@ -95,8 +99,9 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
   const theme = useAppTheme();
   const styles = useStyles();
   const [people, setPeople] = useState<PeoplePhase>({ kind: "loading" });
-  const [sources, setSources] = useState<SourcesPhase>({ kind: "loading" });
-  const [sourcesAttempt, setSourcesAttempt] = useState(0);
+  const { state: sources, reload: reloadSources } = useLoad(fetchSources, [], {
+    failure: "Failed to read the food table sources",
+  });
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [errors, setErrors] = useState<Partial<Record<DailyLimitKey, boolean>>>({});
   const [saving, setSaving] = useState(false);
@@ -143,22 +148,6 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
       setPeople({ kind: "error" });
     }
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([foodTableService.attribution(), foodTableService.dataVersion()]).then(
-      ([list, version]) => {
-        if (!cancelled) setSources({ kind: "ready", sources: list, version });
-      },
-      (error: unknown) => {
-        logger.error("Failed to read the food table sources:", error);
-        if (!cancelled) setSources({ kind: "error" });
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [sourcesAttempt]);
 
   const openSwitcher = () => navigation.navigate("PersonSwitcher");
 
@@ -336,26 +325,20 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
 
   // ---- Data sources (from the bundled food table) ----
   let sourcesBlock: React.ReactNode;
-  if (sources.kind === "loading") {
+  if (sources.status === "loading") {
     sourcesBlock = <LoadingState skeleton="lines" title={t("settings.sources.loading")} />;
-  } else if (sources.kind === "error") {
+  } else if (sources.status === "error") {
     sourcesBlock = (
       <Card>
-        <ErrorState
-          inline
-          message={t("settings.sources.error")}
-          onRetry={() => {
-            setSources({ kind: "loading" });
-            setSourcesAttempt((n) => n + 1);
-          }}
-        />
+        <ErrorState inline message={t("settings.sources.error")} onRetry={reloadSources} />
       </Card>
     );
   } else {
+    const { sources: list, version } = sources.data;
     sourcesBlock = (
       <>
         <Card padding="none" testID="settings-sources">
-          {sources.sources.map((s, index) => {
+          {list.map((s, index) => {
             const licenceKey = LICENCE_KEY[s.licence];
             return (
               <View key={s.source} style={[styles.info, index > 0 && styles.infoDivided]} accessible>
@@ -379,7 +362,7 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
               </View>
             );
           })}
-          <View style={[styles.info, sources.sources.length > 0 && styles.infoDivided]} accessible>
+          <View style={[styles.info, list.length > 0 && styles.infoDivided]} accessible>
             <AppText variant="tileTitle">{t("settings.sources.off.name")}</AppText>
             <AppText variant="caption" color="inkMuted">
               {t("settings.sources.off.desc")}
@@ -387,7 +370,7 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
           </View>
         </Card>
         <AppText variant="caption" color="inkMuted" style={styles.caption} testID="settings-data-version">
-          {t("settings.sources.version", { version: sources.version })}
+          {t("settings.sources.version", { version })}
         </AppText>
       </>
     );

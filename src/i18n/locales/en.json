@@ -303,13 +303,6 @@
       "biweekly": "Every other {{day}}",
       "monthly": "Every month on day {{n}}"
     },
-    "groups": {
-      "today": "Today",
-      "tomorrow": "Tomorrow",
-      "thisWeek": "This Week",
-      "later": "Later",
-      "past": "Past"
-    },
     "notificationBody": "Tap to view details"
   },
   "safety": {
@@ -336,9 +329,6 @@
       "unknown": "Not available"
     },
     "day": {
-      "within": "Within the daily limit",
-      "over": "Over the daily limit",
-      "unknown": "Not available",
       "overBy": "Over by {{amount}}"
     }
   },

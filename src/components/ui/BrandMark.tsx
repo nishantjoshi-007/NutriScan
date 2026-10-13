@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import { useId } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Stop } from "react-native-svg";
 import { MARK_DEF } from "./icons/paths";

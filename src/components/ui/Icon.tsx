@@ -1,4 +1,3 @@
-import React from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import Svg from "react-native-svg";
 import { useAppTheme } from "../../theme/ThemeProvider";

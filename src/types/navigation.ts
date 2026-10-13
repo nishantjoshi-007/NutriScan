@@ -59,28 +59,33 @@ export interface PortionParams {
   source: ResultsSource;
 }
 
+/**
+ * Results opens in one of two ways:
+ * - a check from this app (Portion, recipe details, a history item saved since the rebuild):
+ *   `grams` plus `foodId` (a table row) or `modelEstimate` (a model or label reading);
+ * - a history item saved before the rebuild (before 2026-10-13): `nutritionData` and `weight`, the
+ *   only numbers those items carry. They always come with `historyId` (already saved).
+ */
 export interface ResultsParams {
   source: ResultsSource;
-  /** Grams analysed (camera / text request, or the stored weight). */
+  /**
+   * Grams. Required for items saved before the rebuild (their only amount); the check flow passes
+   * the same value as `grams`.
+   */
   weight: number;
-  /** Camera photo to analyse or to show. */
-  imageUri?: string;
-  /** Text description to analyse (source "text") or the label to show (recipe). */
-  searchText?: string;
-  /** Present when the analysis already exists; absent means Results must call the model. */
+  /** Items saved before the rebuild: the stored analysis, recomputed through the same verdict functions. */
   nutritionData?: NutritionData | null;
-  /** Stored name for items opened from history (model name wins when present). */
+  /** Name to show when the table has no row (stored history name, recipe or label name). */
   foodName?: string;
-  /** Search-history id for items opened from history, so images link by id. */
+  /** Search-history id: the item is already saved. */
   historyId?: string;
-  // ---- Results v2 fields. The fields above stay for search-history items saved before the rebuild,
-  // which open through `nutritionData` (HomeScreen `openHistory`). ----
-  /** Food-table id of the confirmed dish; null for an unverified model estimate. */
+  /** Food-table id of the confirmed dish; null for an unverified model estimate or a label. */
   foodId?: string | null;
-  /** Grams chosen on the Portion screen. */
+  /** Grams chosen on the Portion screen (or one recipe serving). */
   grams?: number;
   /** Present only when `foodId` is null. */
   modelEstimate?: ModelEstimate;
+  /** The photo the check started from, saved with the history item. */
   photoUri?: string;
   barcode?: string;
 }

@@ -11,8 +11,6 @@ export const config = {
     // Read at build time by Expo; shipped inside the bundle (see CLAUDE.md "Environment").
     apiKey: process.env.EXPO_PUBLIC_GEMINI_API,
 
-    baseUrl: GEMINI_BASE_URL,
-
     /** Text + vision model for nutrition, weight estimation and recipes. */
     model: "gemini-3.5-flash-lite",
     /** Image generation model for food / recipe thumbnails. */

@@ -1,6 +1,5 @@
-import React, { useCallback, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
 import type { SearchHistoryItem } from "../types/searchHistory";
@@ -8,6 +7,7 @@ import type { DailyLimits } from "../constants/ckdLimits";
 import peopleService, { type Person } from "../services/peopleService";
 import searchHistoryService from "../services/searchHistoryService";
 import { useIsOnline } from "../network/NetworkProvider";
+import { useFocusLoad } from "../hooks/useLoad";
 import { bandOfStored, dayAtDisplayPrecision } from "../utils/dishAnalysis";
 import { fitsUsualDay, type DayAmounts } from "../utils/verdict";
 import { logger } from "../utils/logger";
@@ -15,8 +15,10 @@ import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   Avatar,
   AppText,
+  BandTag,
   BrandMark,
   Button,
+  Card,
   DOCK_SPACE,
   DOCK_SPACE_WITH_NOTE,
   Dock,
@@ -26,13 +28,15 @@ import {
   Icon,
   Input,
   LanguageToggle,
+  ListRow,
   LoadingState,
   Screen,
   ThemeToggle,
+  Tile,
   formatNumber,
+  useIsGujarati,
 } from "../components/ui";
 import { usePressFeedback } from "../components/ui/press";
-import { BandTag, ListCard, ListRow, Tile } from "../components/CheckRows";
 
 const RECENT_COUNT = 5;
 const ZERO_PORTION: DayAmounts = { calories: 0, potassium_mg: 0, phosphorus_mg: 0, sodium_mg: 0, protein_g: 0 };
@@ -43,12 +47,19 @@ const GAUGES = [
   { key: "protein", unit: "g", labelKey: "results.protein" },
 ] as const;
 
-type Usual =
-  | { kind: "loading" }
-  | { kind: "error" }
-  | { kind: "noPerson" }
-  | { kind: "ready"; person: Person; totals: DayAmounts; limits: DailyLimits; empty: boolean };
-type History = { kind: "loading" } | { kind: "error" } | { kind: "ready"; items: SearchHistoryItem[] };
+/** The usual-day card's data: no person yet (first run), or the active person's day. */
+type Usual = { person: null } | { person: Person; totals: DayAmounts; limits: DailyLimits; empty: boolean };
+
+async function readUsual(): Promise<Usual> {
+  const person = await peopleService.getActivePerson();
+  if (!person) return { person: null };
+  const [totals, limits, items] = await Promise.all([
+    peopleService.usualDayTotals(person.id),
+    peopleService.getLimits(person.id),
+    peopleService.listUsualDay(person.id),
+  ]);
+  return { person, totals, limits, empty: items.length === 0 };
+}
 
 const useStyles = makeStyles((t) => ({
   topbar: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 6, paddingBottom: 14 },
@@ -88,72 +99,21 @@ const useStyles = makeStyles((t) => ({
  * day shows unknown gauges ("Not set") and a set-up action, never zeros.
  */
 export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const press = usePressFeedback();
   const online = useIsOnline();
-  const gu = (i18n.resolvedLanguage ?? i18n.language ?? "en").startsWith("gu");
+  const gu = useIsGujarati();
 
-  const [usual, setUsual] = useState<Usual>({ kind: "loading" });
-  const [history, setHistory] = useState<History>({ kind: "loading" });
-  const [reload, setReload] = useState(0);
+  const { state: usual, reload: reloadUsual } = useFocusLoad(readUsual, [], { failure: "Usual day did not load" });
+  // A failed read is shown as a failure, never as "no checks" (D-037).
+  const { state: history, reload: reloadHistory } = useFocusLoad(() => searchHistoryService.getSearchHistory(), [], {
+    failure: "History did not load",
+  });
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-
-  const loadUsual = useCallback(async (isCancelled: () => boolean) => {
-    try {
-      const person = await peopleService.getActivePerson();
-      if (!person) {
-        if (!isCancelled()) setUsual({ kind: "noPerson" });
-        return;
-      }
-      const [totals, limits, items] = await Promise.all([
-        peopleService.usualDayTotals(person.id),
-        peopleService.getLimits(person.id),
-        peopleService.listUsualDay(person.id),
-      ]);
-      if (!isCancelled()) setUsual({ kind: "ready", person, totals, limits, empty: items.length === 0 });
-    } catch (error) {
-      logger.warn("Usual day did not load", error instanceof Error ? error.message : "unknown");
-      if (!isCancelled()) setUsual({ kind: "error" });
-    }
-  }, []);
-
-  const loadHistory = useCallback(async (isCancelled: () => boolean) => {
-    try {
-      const items = await searchHistoryService.getSearchHistory();
-      if (!isCancelled()) setHistory({ kind: "ready", items });
-    } catch (error) {
-      // A failed read is shown as a failure, never as "no checks" (D-037).
-      logger.warn("History did not load", error instanceof Error ? error.message : "unknown");
-      if (!isCancelled()) setHistory({ kind: "error" });
-    }
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      const isCancelled = () => cancelled;
-      void loadUsual(isCancelled);
-      void loadHistory(isCancelled);
-      return () => {
-        cancelled = true;
-      };
-      // `reload` re-runs both reads after Try again or creating a person.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [loadUsual, loadHistory, reload])
-  );
-
-  const retryUsual = () => {
-    setUsual({ kind: "loading" });
-    setReload((n) => n + 1);
-  };
-  const retryHistory = () => {
-    setHistory({ kind: "loading" });
-    setReload((n) => n + 1);
-  };
 
   const createPerson = async () => {
     const name = newName.trim();
@@ -166,8 +126,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     try {
       await peopleService.createPerson(name);
       setNewName("");
-      setUsual({ kind: "loading" });
-      setReload((n) => n + 1);
+      reloadUsual();
     } catch (error) {
       logger.warn("Could not create a person", error instanceof Error ? error.message : "unknown");
       setCreateError(t("home.createFailed"));
@@ -196,8 +155,6 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     navigation.navigate("Results", {
       source: "history",
       weight: item.weight,
-      imageUri: item.imageUri || undefined,
-      searchText: item.searchText,
       nutritionData: { ...item.nutritionData, food: item.foodName, calories: item.calories, weight: item.weight },
       foodName: item.foodName,
       historyId: item.id,
@@ -206,15 +163,15 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
 
   // ---- Usual-day card ----
   const renderUsual = () => {
-    if (usual.kind === "loading") return <LoadingState skeleton="gauges" title={t("home.loadingUsual")} />;
-    if (usual.kind === "error") {
+    if (usual.status === "loading") return <LoadingState skeleton="gauges" title={t("home.loadingUsual")} />;
+    if (usual.status === "error") {
       return (
         <View style={styles.usual}>
-          <ErrorState inline message={t("home.usualFailed")} onRetry={retryUsual} />
+          <ErrorState inline message={t("home.usualFailed")} onRetry={reloadUsual} />
         </View>
       );
     }
-    if (usual.kind === "noPerson") {
+    if (!usual.data.person) {
       return (
         <View style={styles.usual} testID="home-first-run">
           <AppText variant="personName" accessibilityRole="header">
@@ -249,7 +206,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
         </View>
       );
     }
-    const { person, totals, limits, empty } = usual;
+    const { person, totals, limits, empty } = usual.data;
     const fit = fitsUsualDay({ usual: dayAtDisplayPrecision(totals), portion: ZERO_PORTION }, limits);
     return (
       <View style={styles.usual} testID="home-usual">
@@ -308,24 +265,24 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
 
   // ---- Recent checks ----
   const renderRecent = () => {
-    if (history.kind === "loading") return <LoadingState skeleton="rows" rows={3} title={t("home.loadingHistory")} />;
-    if (history.kind === "error") {
+    if (history.status === "loading") return <LoadingState skeleton="rows" rows={3} title={t("home.loadingHistory")} />;
+    if (history.status === "error") {
       return (
-        <ListCard>
-          <ErrorState inline message={t("home.loadFailed")} onRetry={retryHistory} />
-        </ListCard>
+        <Card padding="none">
+          <ErrorState inline message={t("home.loadFailed")} onRetry={reloadHistory} />
+        </Card>
       );
     }
-    if (history.items.length === 0) {
+    if (history.data.length === 0) {
       return (
-        <ListCard>
+        <Card padding="none">
           <EmptyState inline symbol="bowl" title={t("home.noChecks")} />
-        </ListCard>
+        </Card>
       );
     }
     return (
-      <ListCard testID="home-recent">
-        {history.items.slice(0, RECENT_COUNT).map((item, i) => {
+      <Card padding="none" testID="home-recent">
+        {history.data.slice(0, RECENT_COUNT).map((item, i) => {
           const band = bandOfStored(item);
           const name = gu && item.analysis?.dishNameGu ? item.analysis.dishNameGu : item.foodName;
           const grams = item.analysis?.grams ?? item.weight;
@@ -337,7 +294,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
           return (
             <ListRow
               key={item.id}
-              first={i === 0}
+              divided={i > 0}
               title={name}
               subtitle={portion}
               onPress={() => openItem(item)}
@@ -354,7 +311,7 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
             />
           );
         })}
-      </ListCard>
+      </Card>
     );
   };
 

@@ -1,46 +1,47 @@
-import React, { useEffect, useState } from "react";
+import { useState } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
-import foodTableService, { type Food, type Portion } from "../services/foodTableService";
+import foodTableService, { type Portion } from "../services/foodTableService";
 import { config } from "../config";
 import { useActivePerson } from "../hooks/useActivePerson";
+import { useLoad } from "../hooks/useLoad";
 import {
   analysePortion,
   atDisplayPrecision,
-  appLanguage,
   isEstimateSource,
   numbersSourceOf,
   parseGrams,
   perHundredOf,
+  portionLabelOf,
   portionLimit,
-  sourceKindOf,
+  sourceTagOf,
   type NumbersSource,
   type PortionLimit,
 } from "../utils/dishAnalysis";
 import { isUsableAmount } from "../utils/verdict";
-import { logger } from "../utils/logger";
 import { makeStyles } from "../theme/ThemeProvider";
 import {
   AppText,
   Button,
+  Card,
   ErrorState,
   FOOTER_SPACE,
   FooterBar,
   Input,
+  ListRow,
   LoadingState,
   NutrientCard,
-  PersonChip,
   Screen,
   ScreenHeader,
   Segmented,
   SourceLine,
+  SourceTag,
+  Thumb,
   VerdictBlock,
   formatNumber,
+  useAppLanguage,
 } from "../components/ui";
-import { ListCard, ListRow, SourceTag, Thumb } from "../components/CheckRows";
-
-type Load = { kind: "loading" } | { kind: "error" } | { kind: "missing" } | { kind: "ready"; food: Food | null };
 
 /** Selected option: a table portion (its index) or typed grams. */
 type Choice = { kind: "portion"; index: number } | { kind: "custom" } | null;
@@ -83,61 +84,31 @@ function initialChoice(portions: Portion[], suggested: number | undefined): { ch
  * as an unverified estimate; a package label reads as the label's numbers.
  */
 export default function PortionScreen({ navigation, route }: ScreenProps<"Portion">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const styles = useStyles();
   const { foodId, dishName, photoUri, suggestedGrams, modelEstimate, source } = route.params;
-  const language = appLanguage(i18n.resolvedLanguage ?? i18n.language);
-  const { state: personState } = useActivePerson();
+  const language = useAppLanguage();
+  const { person } = useActivePerson();
   const maxGrams = config.app.maxWeight;
 
-  const [load, setLoad] = useState<Load>(foodId ? { kind: "loading" } : { kind: "ready", food: null });
-  const [attempt, setAttempt] = useState(0);
-  const initial = initialChoice([], foodId ? undefined : suggestedGrams);
-  const [choice, setChoice] = useState<Choice>(initial.choice);
-  const [gramsText, setGramsText] = useState(initial.text);
+  // A model or label reading has no table row: nothing to read.
+  const { state: load, reload } = useLoad(() => foodTableService.getById(foodId as string), [foodId], {
+    failure: "Portion sizes did not load",
+    skip: foodId ? undefined : { data: null },
+  });
+  // What the user picked; until then the amount comes from the suggestion (initialChoice).
+  const [picked, setPicked] = useState<{ choice: Choice; text: string } | null>(null);
   const [gramsError, setGramsError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!foodId) return;
-    let cancelled = false;
-    const run = async () => {
-      try {
-        const food = await foodTableService.getById(foodId);
-        if (cancelled) return;
-        if (!food) {
-          setLoad({ kind: "missing" });
-          return;
-        }
-        const first = initialChoice(food.portions, suggestedGrams ?? undefined);
-        setChoice(first.choice);
-        setGramsText(first.text);
-        setLoad({ kind: "ready", food });
-      } catch (error) {
-        logger.warn("Portion sizes did not load", error instanceof Error ? error.message : "unknown");
-        if (!cancelled) setLoad({ kind: "error" });
-      }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // `attempt` re-runs after Try again.
-  }, [foodId, attempt, suggestedGrams]);
-
   const goBack = () => navigation.goBack();
-  const person = personState.status === "ready" ? personState.person : null;
   const header = (
     <ScreenHeader
       onBack={goBack}
-      action={
-        person ? (
-          <PersonChip name={person.name} onPress={() => navigation.navigate("PersonSwitcher")} testID="person-chip" />
-        ) : undefined
-      }
+      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
     />
   );
 
-  if (load.kind === "loading") {
+  if (load.status === "loading") {
     return (
       <Screen header={header} testID="portion-loading">
         <AppText variant="dishName" accessibilityRole="header" style={styles.title}>
@@ -149,32 +120,28 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
       </Screen>
     );
   }
-  if (load.kind === "error" || load.kind === "missing") {
+  if (load.status === "error" || (load.data === null && foodId)) {
+    const missing = load.status === "ready";
     return (
       <Screen header={header} scroll={false} testID="portion-error">
         <ErrorState
-          message={t(load.kind === "missing" ? "portion.missing" : "portion.errorSizes", { dish: dishName })}
-          onRetry={
-            load.kind === "error"
-              ? () => {
-                  setLoad({ kind: "loading" });
-                  setAttempt((n) => n + 1);
-                }
-              : undefined
-          }
+          message={t(missing ? "portion.missing" : "portion.errorSizes", { dish: dishName })}
+          onRetry={missing ? undefined : reload}
           onBack={goBack}
         />
       </Screen>
     );
   }
 
-  const food = load.food;
+  const food = load.data;
   const portions = food?.portions ?? [];
+  const { choice, text: gramsText } = picked ?? initialChoice(portions, suggestedGrams);
+  const setChoice = (next: Choice) => setPicked({ choice: next, text: gramsText });
   const numbers: NumbersSource = numbersSourceOf({ food, source });
   const estimate = isEstimateSource(numbers);
   const perHundred = perHundredOf(food, modelEstimate);
   const name = food ? (language === "gu" && food.nameGu ? food.nameGu : food.nameEn) : dishName;
-  const portionLabel = (p: Portion) => (language === "gu" && p.labelGu ? p.labelGu : p.labelEn);
+  const portionLabel = (p: Portion) => portionLabelOf(p, language);
 
   const grams =
     choice?.kind === "portion"
@@ -185,13 +152,11 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   const analysis = grams !== null ? analysePortion(perHundred, grams) : null;
 
   const choosePortion = (index: number) => {
-    setChoice({ kind: "portion", index });
-    setGramsText(formatNumber(portions[index].grams));
+    setPicked({ choice: { kind: "portion", index }, text: formatNumber(portions[index].grams) });
     setGramsError(null);
   };
   const changeGrams = (text: string) => {
-    setGramsText(text);
-    setChoice({ kind: "custom" });
+    setPicked({ choice: { kind: "custom" }, text });
     if (gramsError && parseGrams(text, maxGrams) !== null) setGramsError(null);
   };
   const useGrams = () => {
@@ -229,16 +194,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
 
   const guessIsAi = guessLine !== null && numbers !== "label";
 
-  const numbersTag =
-    numbers === "reference"
-      ? t("confirm.tagTable")
-      : numbers === "household"
-        ? t("confirm.tagHouse")
-        : numbers === "uncurated"
-          ? t("confirm.tagUncurated")
-          : numbers === "label"
-            ? t("kit.source.label")
-            : t("confirm.tagAi");
+  const numbersTag = sourceTagOf(numbers);
 
   const useSegments =
     portions.length > 0 &&
@@ -268,10 +224,10 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
           {t("portion.howMuch")}
         </AppText>
         <View style={styles.dish}>
-          {photoUri ? <Thumb uri={photoUri} /> : null}
+          {photoUri ? <Thumb uri={photoUri} testID="photo-thumb" /> : null}
           <View style={styles.dishText}>
             <AppText variant="personName">{name}</AppText>
-            <SourceTag kind={sourceKindOf(numbers)} label={numbersTag} />
+            <SourceTag kind={numbersTag.kind} label={t(numbersTag.key)} />
           </View>
         </View>
         {numbers === "model" ? (
@@ -313,11 +269,11 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
                 testID="portion-segments"
               />
             ) : (
-              <ListCard>
+              <Card padding="none">
                 {portions.map((p, i) => (
                   <ListRow
                     key={`${p.labelEn}-${i}`}
-                    first={i === 0}
+                    divided={i > 0}
                     title={portionLabel(p)}
                     radio={{ checked: choice?.kind === "portion" && choice.index === i }}
                     onPress={() => choosePortion(i)}
@@ -330,7 +286,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
                     testID={`portion-row-${i}`}
                   />
                 ))}
-              </ListCard>
+              </Card>
             )}
           </View>
         ) : null}

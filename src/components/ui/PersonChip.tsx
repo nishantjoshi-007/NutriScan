@@ -1,4 +1,3 @@
-import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";

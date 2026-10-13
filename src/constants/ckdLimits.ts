@@ -61,9 +61,3 @@ export const SERVING_BANDS: Readonly<Record<HeadlineNutrient, Readonly<ServingBa
   phosphorus: Object.freeze({ lowMax: 100, highMin: 200 }),
   sodium: Object.freeze({ lowMax: 140, highMin: 460 }),
 });
-
-/** Share of a daily limit, clamped to 0–100. Returns null when the value is not a usable number. */
-export function percentOfLimit(value: number | null | undefined, limit: number): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || limit <= 0) return null;
-  return Math.min((value / limit) * 100, 100);
-}

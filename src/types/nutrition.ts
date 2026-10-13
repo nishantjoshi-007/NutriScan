@@ -78,7 +78,6 @@ export interface RecipeSearchResult {
   difficulty: "easy" | "medium" | "hard";
   servings: number;
   cuisineType: string;
-  renalFriendliness: "excellent" | "good" | "fair";
   keyBenefits: string[];
   mainIngredients: string[];
   /** Per serving, from the model (unverified); null = not sure. The list tag is computed from these. */

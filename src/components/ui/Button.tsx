@@ -1,4 +1,3 @@
-import React from "react";
 import { ActivityIndicator, Pressable, PressableProps, StyleProp, View, ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";

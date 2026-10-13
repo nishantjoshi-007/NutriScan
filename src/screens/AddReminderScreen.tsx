@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
@@ -6,6 +6,7 @@ import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import type { ScreenProps } from "../types/navigation";
 import type { Reminder, ReminderCategory, RepeatType } from "../types/reminder";
 import reminderService from "../services/reminderService";
+import { useLoad } from "../hooks/useLoad";
 import { logger } from "../utils/logger";
 import {
   PRIMARY_KINDS,
@@ -480,9 +481,6 @@ function ReminderForm({
   );
 }
 
-type SheetState =
-  { kind: "loading" } | { kind: "error" } | { kind: "missing" } | { kind: "ready"; reminder: Reminder | null };
-
 /**
  * Add or edit a reminder, presented as a form sheet (reminders.html "Add reminder sheet").
  * With `reminderId` the stored reminder is read first; the form mounts once it is known, so its
@@ -492,53 +490,29 @@ const AddReminderScreen = ({ navigation, route }: ScreenProps<"AddReminder">) =>
   const { t } = useTranslation();
   const styles = useStyles();
   const reminderId = route.params?.reminderId;
-  const [state, setState] = useState<SheetState>(() =>
-    reminderId ? { kind: "loading" } : { kind: "ready", reminder: null }
-  );
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!reminderId) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const reminder = await reminderService.getReminder(reminderId);
-        if (cancelled) return;
-        setState(reminder ? { kind: "ready", reminder } : { kind: "missing" });
-      } catch (error) {
-        logger.error("Failed to read the reminder:", error);
-        if (!cancelled) setState({ kind: "error" });
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [reminderId, attempt]);
+  // A new reminder has nothing to read.
+  const { state, reload } = useLoad(() => reminderService.getReminder(reminderId as string), [reminderId], {
+    failure: "Failed to read the reminder",
+    skip: reminderId ? undefined : { data: null },
+  });
+  const missing = state.status === "ready" && !!reminderId && state.data === null;
 
   const close = () => navigation.goBack();
 
-  if (state.kind === "loading") {
+  if (state.status === "loading") {
     return (
       <View style={styles.state}>
         <LoadingState inline title={t("common.loading")} testID="add-reminder-loading" />
       </View>
     );
   }
-  if (state.kind === "error" || state.kind === "missing") {
+  if (state.status === "error" || missing) {
     return (
       <View style={styles.state}>
         <ErrorState
           inline
-          message={state.kind === "error" ? t("reminders.loadError") : t("reminders.notFound")}
-          onRetry={
-            state.kind === "error"
-              ? () => {
-                  setState({ kind: "loading" });
-                  setAttempt((n) => n + 1);
-                }
-              : undefined
-          }
+          message={missing ? t("reminders.notFound") : t("reminders.loadError")}
+          onRetry={missing ? undefined : reload}
           onBack={close}
           testID="add-reminder-error"
         />
@@ -546,7 +520,7 @@ const AddReminderScreen = ({ navigation, route }: ScreenProps<"AddReminder">) =>
     );
   }
 
-  return <ReminderForm key={state.reminder?.id ?? "new"} editing={state.reminder} onDone={close} onClose={close} />;
+  return <ReminderForm key={state.data?.id ?? "new"} editing={state.data} onDone={close} onClose={close} />;
 };
 
 export default AddReminderScreen;

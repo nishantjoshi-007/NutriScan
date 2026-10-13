@@ -44,6 +44,7 @@ const route = { key: "s", name: "PersonSwitcher", params: undefined } as any;
 beforeEach(async () => {
   setUp();
   jest.spyOn(console, "error").mockImplementation(() => {});
+  jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
 

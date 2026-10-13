@@ -130,7 +130,7 @@ describe("limits", () => {
 });
 
 describe("usual day", () => {
-  test("add, list in order, update, reorder, remove", async () => {
+  test("add, list in order, update, remove", async () => {
     const ba = await people.createPerson("Ba");
     const roti = await people.addUsualDayItem(ba.id, { foodId: ROTI, grams: 80, label: " 2 rotli at lunch " });
     const dal = await people.addUsualDayItem(ba.id, { foodId: DAL, grams: 203 });
@@ -142,13 +142,11 @@ describe("usual day", () => {
     ]);
     expect((await people.updateUsualDayItem(roti.id, { grams: 120 })).grams).toBe(120);
     expect((await people.updateUsualDayItem(roti.id, { label: "" })).label).toBeNull();
-    await people.reorderUsualDay(ba.id, [dal.id, roti.id]);
-    expect((await people.listUsualDay(ba.id)).map((i) => i.foodId)).toEqual([DAL, ROTI]);
     await people.removeUsualDayItem(dal.id);
     expect((await people.listUsualDay(ba.id)).map((i) => i.id)).toEqual([roti.id]);
   });
 
-  test("validation: grams, unknown food, unknown person, bad reorder", async () => {
+  test("validation: grams, unknown food, unknown person", async () => {
     const ba = await people.createPerson("Ba");
     await expect(people.addUsualDayItem(ba.id, { foodId: ROTI, grams: 0 })).rejects.toThrow(/Grams/);
     await expect(people.addUsualDayItem(ba.id, { foodId: "fndds:0", grams: 10 })).rejects.toThrow(/No food/);
@@ -156,8 +154,6 @@ describe("usual day", () => {
     const item = await people.addUsualDayItem(ba.id, { foodId: ROTI, grams: 40 });
     await expect(people.updateUsualDayItem(item.id, { grams: -1 })).rejects.toThrow(/Grams/);
     await expect(people.updateUsualDayItem("nothing", { grams: 1 })).rejects.toThrow(/No usual-day item/);
-    await expect(people.reorderUsualDay(ba.id, [item.id, item.id])).rejects.toThrow(/exactly once/);
-    await expect(people.reorderUsualDay(ba.id, [])).rejects.toThrow(/exactly once/);
   });
 
   test("items belong to one person; deleting the person removes them", async () => {

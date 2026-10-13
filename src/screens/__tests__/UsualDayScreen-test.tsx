@@ -145,6 +145,7 @@ const route = (params?: { personId?: string }) => ({ key: "u", name: "UsualDay",
 beforeEach(async () => {
   setUp();
   jest.spyOn(console, "error").mockImplementation(() => {});
+  jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
 

@@ -7,6 +7,7 @@ import AppText from "./AppText";
 import IconButton from "./IconButton";
 import Button from "./Button";
 import { Icon, type IconName } from "./Icon";
+import PersonChip from "./PersonChip";
 import { usePressFeedback } from "./press";
 
 export interface ScreenHeaderProps {
@@ -18,6 +19,8 @@ export interface ScreenHeaderProps {
   onBack?: () => void;
   /** Right slot: a text action or custom content (PersonChip, LanguageToggle, ThemeToggle). */
   action?: { label: string; onPress: () => void; tone?: "default" | "danger" } | React.ReactNode;
+  /** Right slot: the person chip of the check flow (who the numbers are for); tap opens the switcher. */
+  person?: { name: string; onPress: () => void } | null;
   /** Right slot: one round icon button with a kit icon. */
   rightIcon?: {
     symbol: IconName;
@@ -96,11 +99,13 @@ export function BackButton({
 }
 
 /** The one screen header: back pill and a right slot on a bar, then the screen title. */
-export default function ScreenHeader({ title, subtitle, onBack, action, rightIcon, style }: ScreenHeaderProps) {
+export default function ScreenHeader({ title, subtitle, onBack, action, person, rightIcon, style }: ScreenHeaderProps) {
   const styles = useStyles();
 
   let right: React.ReactNode = null;
-  if (rightIcon) {
+  if (person) {
+    right = <PersonChip name={person.name} onPress={person.onPress} testID="person-chip" />;
+  } else if (rightIcon) {
     right = (
       <IconButton
         symbol={rightIcon.symbol}

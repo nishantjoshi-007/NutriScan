@@ -13,6 +13,7 @@ import { toneColors } from "../../../theme/tones";
 import { fitsUsualDay, type DayAmounts } from "../../../utils/verdict";
 import {
   AppText,
+  BandTag,
   Button,
   Card,
   Chip,
@@ -22,7 +23,9 @@ import {
   Gauge,
   GaugeLegend,
   IconButton,
+  Input,
   LanguageToggle,
+  ListRow,
   LoadingState,
   Notice,
   NutrientCard,
@@ -31,11 +34,19 @@ import {
   ScreenHeader,
   Segmented,
   SourceLine,
+  SourceTag,
   ThemeModePicker,
+  Thumb,
   ThemeToggle,
   Toggle,
   VerdictBlock,
 } from "../index";
+
+jest.mock("expo-image", () => {
+  const { View } = jest.requireActual<typeof import("react-native")>("react-native");
+  const ReactModule = jest.requireActual<typeof import("react")>("react");
+  return { __esModule: true, Image: (props: Record<string, unknown>) => ReactModule.createElement(View, props) };
+});
 
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -294,6 +305,87 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
       theme.colors.accentInk
     );
     screen.getByText("rough");
+  });
+
+  test("AppText: digits inside a Gujarati sentence draw in the Latin face", async () => {
+    const screen = await show(<AppText testID="s">{t("recipeDetails.serves", { count: 4 })}</AppText>);
+    const sentence = screen.getByText(t("recipeDetails.serves", { count: 4 }));
+    expect(sentence.props.testID).toBe("s");
+    const digits = within(sentence).queryByText("4");
+    if (lang === "gu") {
+      expect(flat(sentence.props.style).fontFamily).toBe("NotoSansGujarati-Regular");
+      expect(flat(digits?.props.style).fontFamily).toBe("Figtree-Regular");
+    } else {
+      expect(digits).toBeNull();
+    }
+  });
+
+  test("BandTag and SourceTag: icon and words; a band tag can carry its own words", async () => {
+    const screen = await show(
+      <>
+        <BandTag band="unknown" testID="b" />
+        <BandTag band="low" label={t("recipeSearch.tag.low")} testID="r" />
+        <SourceTag kind="verified" label={t("confirm.tagTable")} testID="s" />
+      </>
+    );
+    within(screen.getByTestId("b")).getByText(t("kit.verdict.word.unknown"));
+    within(screen.getByTestId("r")).getByText(t("recipeSearch.tag.low"));
+    expect(flat(screen.getByTestId("r").props.style).backgroundColor).toBe(toneColors(theme, "success").bg);
+    for (const id of ["b", "r", "s"]) expect(svgCount(screen.getByTestId(id))).toBe(1);
+    expect(flat(screen.getByTestId("s").props.style).backgroundColor).toBe(theme.colors.surfaceAlt);
+  });
+
+  test("ListRow: a radio row reads as a checked radio; plain rows are buttons", async () => {
+    const onPress = jest.fn();
+    const screen = await show(
+      <Card padding="none">
+        <ListRow title="Chapati" subtitle="રોટલી" radio={{ checked: true }} onPress={onPress} testID="a" />
+        <ListRow title="Dal" divided onPress={onPress} testID="b" />
+      </Card>
+    );
+    expect(screen.getByRole("radio", { name: "Chapati, રોટલી" }).props.accessibilityState).toMatchObject({
+      checked: true,
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "Dal" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("Thumb: the picture, a skeleton while one may come, else the fallback symbol", async () => {
+    const screen = await show(
+      <>
+        <Thumb uri="file:///p.jpg" testID="img" />
+        <Thumb pending testID="pending" />
+        <Thumb fallback="bowl" testID="none" />
+      </>
+    );
+    const image = screen.getByTestId("img", { includeHiddenElements: true });
+    expect(image.props.source).toEqual({ uri: "file:///p.jpg" });
+    expect(image.props.contentFit).toBe("cover");
+    expect(screen.queryByTestId("pending", { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId("none", { includeHiddenElements: true })).toBeNull();
+    expect(svgCount(screen.toJSON())).toBe(1);
+  });
+
+  test("Input search: pill with the search glyph and a ring; sage and ringless when not editable", async () => {
+    const screen = await show(
+      <>
+        <Input variant="search" accessibilityLabel="on" placeholder="Search" />
+        <Input variant="search" accessibilityLabel="off" editable={false} />
+      </>
+    );
+    // The field box: the nearest host view above the text input with the 52 px height.
+    const box = (label: string) => {
+      let node = screen.getByLabelText(label).parent;
+      while (node && flat(node.props.style).minHeight !== 52) node = node.parent;
+      return flat(node?.props.style);
+    };
+    expect(box("on").borderRadius).toBe(theme.radii.pill);
+    expect(box("on").boxShadow).toContain(theme.colors.borderStrong);
+    expect(box("off").backgroundColor).toBe(theme.colors.surfaceAlt);
+    expect(box("off").boxShadow).toBeUndefined();
+    await fireEvent(screen.getByLabelText("on"), "focus");
+    expect(box("on").boxShadow).toContain(theme.colors.accentBright);
+    expect(svgCount(screen.toJSON())).toBe(2);
   });
 
   test("NutrientCard: number, unit, level glyph and word; estimate says 'about'; missing is 'Not available'", async () => {

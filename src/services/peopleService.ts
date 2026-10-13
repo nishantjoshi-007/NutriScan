@@ -269,25 +269,6 @@ export class PeopleService {
     await db.run("DELETE FROM usual_day_items WHERE id = ?", [id]);
   }
 
-  /** Puts the person's items in the given order. `orderedIds` must be exactly their item ids. */
-  async reorderUsualDay(personId: string, orderedIds: readonly string[]): Promise<void> {
-    const current = await this.listUsualDay(personId);
-    const known = new Set(current.map((i) => i.id));
-    if (
-      orderedIds.length !== known.size ||
-      !orderedIds.every((id) => known.has(id)) ||
-      new Set(orderedIds).size !== known.size
-    ) {
-      throw new Error("Reorder must list each of the person's usual-day items exactly once");
-    }
-    const db = await this.db();
-    await db.transaction(async (tx) => {
-      for (const [sort, id] of orderedIds.entries()) {
-        await tx.run("UPDATE usual_day_items SET sort = ? WHERE id = ?", [sort, id]);
-      }
-    });
-  }
-
   /**
    * The person's standard day as DayAmounts for verdict.ts `fitsUsualDay`. Unknown propagates per
    * nutrient: if any item's value is unknown, or an item's food is missing from the table, the total

@@ -1,7 +1,6 @@
 import { SearchHistoryItem, StoredNutrition } from "../types/searchHistory";
 import { logger } from "../utils/logger";
-import { normalizeFoodName } from "../utils/foodName";
-import { clearStore, defineStore, readStore, writeStore } from "./storage";
+import { defineStore, readStore, writeStore } from "./storage";
 
 /**
  * Search history (last 50 analyses) in AsyncStorage. Never shows UI; callers own alerts.
@@ -128,87 +127,6 @@ class SearchHistoryService {
   /** Most recent first. Throws on storage failure so the screen can show an error, not "no scans". */
   async getSearchHistory(): Promise<SearchHistoryItem[]> {
     return this.read();
-  }
-
-  /** Throws on storage failure. */
-  async deleteSearchItem(id: string): Promise<void> {
-    try {
-      const history = await this.read();
-      await writeStore(
-        HISTORY_STORE,
-        history.filter((item) => item.id !== id)
-      );
-      logger.debug("Search item deleted from history:", id);
-    } catch (error) {
-      logger.error("Failed to delete search item:", error);
-      throw error;
-    }
-  }
-
-  /** Throws on storage failure. */
-  async clearAllHistory(): Promise<void> {
-    try {
-      await clearStore(HISTORY_STORE);
-    } catch (error) {
-      logger.error("Failed to clear search history:", error);
-      throw error;
-    }
-  }
-
-  /** Throws on storage failure (zeros would read as "nothing scanned"). */
-  async getSearchStats(): Promise<{ totalSearches: number; thisWeek: number; thisMonth: number }> {
-    const history = await this.read();
-    const now = Date.now();
-    const week = now - 7 * 86_400_000;
-    const month = now - 30 * 86_400_000;
-    return {
-      totalSearches: history.length,
-      thisWeek: history.filter((i) => i.timestamp > week).length,
-      thisMonth: history.filter((i) => i.timestamp > month).length,
-    };
-  }
-
-  async updateGeneratedImageUrl(id: string, generatedImageUrl: string): Promise<void> {
-    try {
-      const history = await this.read();
-      await writeStore(
-        HISTORY_STORE,
-        history.map((item) => (item.id === id ? { ...item, generatedImageUrl } : item))
-      );
-    } catch (error) {
-      logger.error("Failed to update generated image URL:", error);
-    }
-  }
-
-  /** First stored image for the same (normalised) food name, regardless of weight. */
-  async findGeneratedImageForFood(foodName: string): Promise<string | null> {
-    try {
-      const target = normalizeFoodName(foodName);
-      const hit = (await this.read()).find((i) => i.generatedImageUrl && normalizeFoodName(i.foodName) === target);
-      return hit?.generatedImageUrl ?? null;
-    } catch (error) {
-      logger.error("Failed to find generated image for food:", error);
-      return null;
-    }
-  }
-
-  /** Give every image-less item with the same food name this image. */
-  async updateImageForSameFood(foodName: string, generatedImageUrl: string): Promise<void> {
-    try {
-      const target = normalizeFoodName(foodName);
-      const history = await this.read();
-      let changed = false;
-      const updated = history.map((item) => {
-        if (!item.generatedImageUrl && normalizeFoodName(item.foodName) === target) {
-          changed = true;
-          return { ...item, generatedImageUrl };
-        }
-        return item;
-      });
-      if (changed) await writeStore(HISTORY_STORE, updated);
-    } catch (error) {
-      logger.error("Failed to update images for same food:", error);
-    }
   }
 
   formatTimestamp(timestamp: number): string {

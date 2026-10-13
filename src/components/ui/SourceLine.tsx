@@ -1,12 +1,9 @@
-import React from "react";
 import { StyleProp, View, ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
-import { Icon, type IconName } from "./Icon";
-
-/** Where the numbers come from. Not a verdict, so never the state colours. */
-export type SourceKind = "verified" | "estimate" | "label";
+import { Icon } from "./Icon";
+import { SOURCE_SYMBOL, sourceColor, type SourceKind } from "./Tag";
 
 export interface SourceLineProps {
   kind: SourceKind;
@@ -17,8 +14,6 @@ export interface SourceLineProps {
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
-
-const SYMBOL: Record<SourceKind, IconName> = { verified: "verified", estimate: "estimate", label: "package" };
 
 const useStyles = makeStyles((t) => ({
   line: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginTop: t.spacing.md },
@@ -36,17 +31,18 @@ const useStyles = makeStyles((t) => ({
 
 /**
  * Source line (DESIGN.md): verified = accent-ink text with a seal; estimate = dashed box, ink-2
- * text, optional muted note; label = ink-2 with a package icon. Always icon + words.
+ * text, optional muted note; label = ink-2 with a package icon. Always icon + words. `SourceTag` is
+ * the compact form for the side of a list row.
  */
 export default function SourceLine({ kind, text, note, style, testID }: SourceLineProps) {
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
-  const color = kind === "verified" ? theme.colors.accentInk : theme.colors.inkSecondary;
+  const color = sourceColor(theme, kind);
   return (
     <View style={style} testID={testID}>
       <View style={[styles.line, kind === "estimate" && styles.estimate]} accessible accessibilityRole="text">
-        <Icon name={SYMBOL[kind]} size={22} color={color} />
+        <Icon name={SOURCE_SYMBOL[kind]} size={22} color={color} />
         <AppText variant="label" colorValue={color} style={styles.text}>
           {text ?? t(`kit.source.${kind}`)}
         </AppText>

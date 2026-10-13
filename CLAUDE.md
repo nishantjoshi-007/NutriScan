@@ -187,9 +187,9 @@ screens and Phase 4 adds the validation layer.
 - Units are pinned in `src/services/db/foodSchema.ts` (`NUTRIENT_COLUMNS`), `src/services/ai/schemas.ts`
   descriptions and `src/types/nutrition.ts`: kcal; macros g; minerals mg (selenium mcg); vitamins A
   and D in IU, K/B12/folate mcg, the rest mg. UI labels must match. Never mix.
-- Calendar days are the **device's local day** via `src/utils/date.ts` (`toLocalDateString`,
-  `addDays`, …), never `toISOString()` (UTC). The family is in New York; the code is
-  timezone-agnostic by design (D-030).
+- Dates are the **device's local day** (`new Date()` and the local getters), never `toISOString()`
+  (UTC) for anything shown as a day. The family is in New York; the code is timezone-agnostic by
+  design (D-030).
 - Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
   a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,

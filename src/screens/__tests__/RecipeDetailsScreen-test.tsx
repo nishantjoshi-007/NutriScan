@@ -234,6 +234,8 @@ describe("<RecipeDetailsScreen /> servings stepper", () => {
 
     const high = await renderScreen(99);
     expect(high.screen.getAllByText(`Serves ${SERVINGS_MAX}`).length).toBeGreaterThan(0);
+    // Let its request answer before the test ends, so the update lands inside act.
+    expect(await high.screen.findByTestId("recipe-check-serving")).toBeTruthy();
   });
 });
 
@@ -303,6 +305,7 @@ describe("<RecipeDetailsScreen /> Gujarati", () => {
     expect(screen.getByRole("button", { name: "એક પીરસણ તપાસો" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "વધુ પીરસણ" })).toBeTruthy();
     expect(screen.getByLabelText(/^પોટેશિયમ, /)).toBeTruthy();
-    await i18n.changeLanguage("en");
+    // The screen is still mounted: switching back re-renders it, so let that settle inside act.
+    await act(() => i18n.changeLanguage("en"));
   });
 });

@@ -1,4 +1,3 @@
-import { CKD_DAILY_LIMITS } from "../../constants/ckdLimits";
 import { AiError } from "../ai/errors";
 import { retryPolicy } from "../ai/geminiClient";
 import geminiService from "../geminiService";
@@ -83,19 +82,6 @@ beforeEach(() => {
   globalThis.fetch = fetchMock as unknown as typeof fetch;
 });
 
-afterEach(() => {
-  geminiService.setDailyLimits({ ...CKD_DAILY_LIMITS });
-});
-
-describe("daily limits", () => {
-  test("default to the shared constant and can be overridden without mutating it", () => {
-    expect(geminiService.getDailyLimits()).toEqual(CKD_DAILY_LIMITS);
-    geminiService.setDailyLimits({ sodium: 1500 });
-    expect(geminiService.getDailyLimits().sodium).toBe(1500);
-    expect(CKD_DAILY_LIMITS.sodium).toBe(2000);
-  });
-});
-
 describe("analyzeFoodFromText", () => {
   test("sends a schema-constrained request with the daily limits (no intake totals) and returns typed data", async () => {
     fetchMock.mockResolvedValueOnce(okResponse(minimalNutrition));
@@ -178,7 +164,6 @@ describe("recipes", () => {
             difficulty: "easy",
             servings: 2,
             cuisineType: "Gujarati",
-            renalFriendliness: "excellent",
             keyBenefits: ["low K"],
             mainIngredients: ["cabbage"],
             estimatedNutrition: { calories: 120, potassium_mg: 140, phosphorus_mg: null, sodium_mg: 95 },
@@ -207,7 +192,6 @@ describe("recipes", () => {
             difficulty: "easy",
             servings: 2,
             cuisineType: "Gujarati",
-            renalFriendliness: "good",
             keyBenefits: [],
             mainIngredients: [],
             estimatedNutrition: { calories: 120, potassium_mg: 140, phosphorus_mg: 60, sodium_mg: 95 },
@@ -233,7 +217,6 @@ describe("recipes", () => {
             difficulty: "easy",
             servings: 2,
             cuisineType: "Gujarati",
-            renalFriendliness: "good",
             keyBenefits: [],
             mainIngredients: [],
             estimatedNutrition: { calories: 120, potassium: "low", phosphorus: "low", sodium: "low" },

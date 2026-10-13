@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ResultsParams, RootStackParamList, ScreenProps } from "../types/navigation";
 import type { NutritionData } from "../types/nutrition";
 import type { DailyLimitKey, DailyLimits } from "../constants/ckdLimits";
-import foodTableService, { type Food } from "../services/foodTableService";
+import foodTableService from "../services/foodTableService";
 import peopleService from "../services/peopleService";
 import searchHistoryService from "../services/searchHistoryService";
 import explanationService from "../services/explanationService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useActivePerson } from "../hooks/useActivePerson";
+import { useLoad } from "../hooks/useLoad";
 import {
   FULL_NUTRITION_ROWS,
   amountsFromLegacy,
@@ -17,10 +18,10 @@ import {
   atDisplayPrecision,
   dayAtDisplayPrecision,
   analysePortionAmounts,
-  appLanguage,
   isEstimateSource,
   numbersSourceOf,
   perHundredOf,
+  portionLabelOf,
   sourceKindOf,
   toStoredNutrition,
   type NumbersSource,
@@ -51,16 +52,15 @@ import {
   LoadingState,
   Notice,
   NutrientCard,
-  PersonChip,
   Screen,
   ScreenHeader,
   Skeleton,
   SourceLine,
   VerdictBlock,
   formatNumber,
+  useAppLanguage,
 } from "../components/ui";
 
-type Load = { kind: "loading" } | { kind: "error" } | { kind: "missing" } | { kind: "ready"; food: Food | null };
 type Day =
   | { personId: string; kind: "error" }
   | { personId: string; kind: "ready"; totals: DayAmounts; limits: DailyLimits; empty: boolean };
@@ -133,49 +133,31 @@ function isV2(params: ResultsParams): boolean {
  * history and recipe items that carry `nutritionData` go through the same verdict functions.
  */
 export default function ResultsScreen({ navigation, route }: ScreenProps<"Results">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
   const online = useIsOnline();
   const params = route.params;
   const { source, photoUri, modelEstimate, barcode, historyId } = params;
-  const language = appLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const language = useAppLanguage();
   const v2 = isV2(params);
   const legacyData: NutritionData | null = !v2 && params.nutritionData ? params.nutritionData : null;
   const foodId = v2 && typeof params.foodId === "string" ? params.foodId : null;
   const grams = v2 ? (params.grams as number) : params.weight;
 
-  const { state: personState, reload: reloadPerson } = useActivePerson();
-  const person = personState.status === "ready" ? personState.person : null;
+  const { state: personState, person, reload: reloadPerson } = useActivePerson();
 
-  const [load, setLoad] = useState<Load>(foodId ? { kind: "loading" } : { kind: "ready", food: null });
-  const [attempt, setAttempt] = useState(0);
+  // ---- Food-table row (none for a model, label or legacy reading) ----
+  const { state: load, reload } = useLoad(() => foodTableService.getById(foodId as string), [foodId], {
+    failure: "Result food did not load",
+    skip: foodId ? undefined : { data: null },
+  });
   const [day, setDay] = useState<Day | null>(null);
   const [dayAttempt, setDayAttempt] = useState(0);
   const [explanation, setExplanation] = useState<{ key: string; text: string | null } | null>(null);
   const [save, setSave] = useState<Action>(historyId ? "done" : "idle");
   const [usualAdd, setUsualAdd] = useState<Action>("idle");
   const [fullOpen, setFullOpen] = useState(false);
-
-  // ---- Food-table row ----
-  useEffect(() => {
-    if (!foodId) return;
-    let cancelled = false;
-    const run = async () => {
-      try {
-        const food = await foodTableService.getById(foodId);
-        if (!cancelled) setLoad(food ? { kind: "ready", food } : { kind: "missing" });
-      } catch (error) {
-        logger.warn("Result food did not load", error instanceof Error ? error.message : "unknown");
-        if (!cancelled) setLoad({ kind: "error" });
-      }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // `attempt` re-runs after Try again.
-  }, [foodId, attempt]);
 
   // ---- The person's usual day and limits ----
   const personId = person?.id ?? null;
@@ -202,12 +184,13 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     // `dayAttempt` re-runs after Try again.
   }, [personId, dayAttempt]);
 
-  const food = load.kind === "ready" ? load.food : null;
+  const food = load.status === "ready" ? load.data : null;
+  const missing = load.status === "ready" && !!foodId && food === null;
   const numbers: NumbersSource = legacyData ? "earlier" : numbersSourceOf({ food, source, barcode });
   const estimate = isEstimateSource(numbers);
   const analysis: PortionAnalysis | null = legacyData
     ? analysePortionAmounts(amountsFromLegacy(legacyData), grams)
-    : v2 && load.kind === "ready"
+    : v2 && load.status === "ready" && !missing
       ? analysePortion(perHundredOf(food, modelEstimate), grams)
       : null;
   const currentDay = day && personId && day.personId === personId ? day : null;
@@ -281,43 +264,27 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       routes: [{ name: "Home" }, { name: source === "barcode" ? "Barcode" : "Camera" }],
     });
 
+  // Legacy items only ever open from history, so they arrive already saved (`historyId`).
   const saveToHistory = async () => {
-    if (!analysis || save === "busy" || save === "done") return;
+    if (!analysis || legacyData || save === "busy" || save === "done") return;
     setSave("busy");
-    const id = await searchHistoryService.saveSearch(
-      legacyData
-        ? {
-            imageUri: params.imageUri ?? "",
-            weight: grams,
-            foodName: nameEn,
-            calories: legacyData.calories,
-            searchText: params.searchText,
-            searchType: source === "recipe" ? "recipe" : "text_search",
-            nutritionData: {
-              macros: legacyData.macros,
-              vitamins: legacyData.vitamins,
-              minerals: legacyData.minerals,
-              renalDiet: legacyData.renalDiet,
-            },
-          }
-        : {
-            imageUri: photoUri ?? "",
-            weight: grams,
-            foodName: nameEn,
-            calories: analysis.nutrients.kcal as number,
-            searchType: source === "barcode" ? "barcode" : source === "camera" ? "food_scan" : "text_search",
-            nutritionData: toStoredNutrition(analysis),
-            analysis: {
-              foodId,
-              grams,
-              source,
-              dishNameGu: food?.nameGu ?? null,
-              modelEstimate: food ? undefined : modelEstimate,
-              barcode,
-              band: analysis.verdict.overall,
-            },
-          }
-    );
+    const id = await searchHistoryService.saveSearch({
+      imageUri: photoUri ?? "",
+      weight: grams,
+      foodName: nameEn,
+      calories: analysis.nutrients.kcal as number,
+      searchType: source === "barcode" ? "barcode" : source === "camera" ? "food_scan" : "text_search",
+      nutritionData: toStoredNutrition(analysis),
+      analysis: {
+        foodId,
+        grams,
+        source,
+        dishNameGu: food?.nameGu ?? null,
+        modelEstimate: food ? undefined : modelEstimate,
+        barcode,
+        band: analysis.verdict.overall,
+      },
+    });
     setSave(id ? "done" : "failed");
   };
 
@@ -336,11 +303,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const header = (
     <ScreenHeader
       onBack={goBack}
-      action={
-        person ? (
-          <PersonChip name={person.name} onPress={() => navigation.navigate("PersonSwitcher")} testID="person-chip" />
-        ) : undefined
-      }
+      person={person && { name: person.name, onPress: () => navigation.navigate("PersonSwitcher") }}
     />
   );
 
@@ -352,26 +315,19 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       </Screen>
     );
   }
-  if (load.kind === "loading") {
+  if (load.status === "loading") {
     return (
       <Screen header={header} testID="results-loading">
         <LoadingState skeleton="lines" title={t("results.loading")} />
       </Screen>
     );
   }
-  if (load.kind === "error" || load.kind === "missing") {
+  if (load.status === "error" || missing) {
     return (
       <Screen header={header} scroll={false} testID="results-error">
         <ErrorState
-          message={t(load.kind === "missing" ? "results.missing" : "results.loadFailed")}
-          onRetry={
-            load.kind === "error"
-              ? () => {
-                  setLoad({ kind: "loading" });
-                  setAttempt((n) => n + 1);
-                }
-              : undefined
-          }
+          message={t(missing ? "results.missing" : "results.loadFailed")}
+          onRetry={missing ? undefined : reload}
           onBack={goBack}
         />
       </Screen>
@@ -383,7 +339,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const unitG = t("common.units.g");
   const matchingPortion = food?.portions.find((p) => Math.abs(p.grams - grams) < 0.5);
   const portionLine = matchingPortion
-    ? `${language === "gu" && matchingPortion.labelGu ? matchingPortion.labelGu : matchingPortion.labelEn} · ${formatNumber(grams)} ${unitG}`
+    ? `${portionLabelOf(matchingPortion, language)} · ${formatNumber(grams)} ${unitG}`
     : `${formatNumber(grams)} ${unitG}`;
 
   const sourceKind = sourceKindOf(numbers);

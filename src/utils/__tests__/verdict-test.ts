@@ -3,13 +3,10 @@ import gu from "../../i18n/locales/gu.json";
 import { CKD_DAILY_LIMITS, DAILY_LIMIT_UNITS, SERVING_BANDS } from "../../constants/ckdLimits";
 import { ICON_PATHS } from "../../components/ui/icons/paths";
 import {
-  ADDITIVE_PRESENTATION,
   BAND_PRESENTATION,
-  DAY_FIT_PRESENTATION,
   type DayAmounts,
   fitsUsualDay,
   isUsableAmount,
-  NOT_AVAILABLE_LABEL_KEY,
   nutrientBand,
   phosphateAdditiveFlag,
   pral,
@@ -17,7 +14,6 @@ import {
   recommendedPortionGrams,
   scaleNutrients,
   servingVerdict,
-  shareOfDailyLimit,
   toTone,
 } from "../verdict";
 
@@ -87,7 +83,7 @@ describe("toTone and presentation", () => {
   });
 
   test("every status carries an icon and a label, not colour alone", () => {
-    for (const table of [BAND_PRESENTATION, DAY_FIT_PRESENTATION, ADDITIVE_PRESENTATION]) {
+    for (const table of [BAND_PRESENTATION]) {
       for (const p of Object.values(table)) {
         expect(ICON_PATHS[p.icon]).toBeDefined();
         expect(p.labelKey).toMatch(/^verdict\./);
@@ -95,22 +91,17 @@ describe("toTone and presentation", () => {
     }
   });
 
-  test("absent additive and unknown states are never shown as success", () => {
-    expect(ADDITIVE_PRESENTATION.absent.tone).not.toBe("success");
-    expect(ADDITIVE_PRESENTATION.unknown.tone).toBe("neutral");
-    expect(DAY_FIT_PRESENTATION.unknown.tone).toBe("neutral");
-  });
-
   test("every label key exists in both locales", () => {
     const lookup = (dict: unknown, key: string) =>
       key.split(".").reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], dict);
     const keys = [
-      NOT_AVAILABLE_LABEL_KEY,
+      "verdict.notAvailable",
       "verdict.day.overBy",
+      "verdict.additive.present",
+      "verdict.additive.absent",
+      "verdict.additive.unknown",
       ...Object.values(PRAL_LABEL_KEYS),
-      ...[BAND_PRESENTATION, DAY_FIT_PRESENTATION, ADDITIVE_PRESENTATION].flatMap((t) =>
-        Object.values(t).map((p) => p.labelKey)
-      ),
+      ...Object.values(BAND_PRESENTATION).map((p) => p.labelKey),
     ];
     for (const key of keys) {
       expect(typeof lookup(en, key)).toBe("string");
@@ -185,25 +176,7 @@ describe("servingVerdict: worst band wins, any unknown makes the whole verdict u
   });
 });
 
-describe("shareOfDailyLimit", () => {
-  test("fractions of the household limits, including protein and calories, not clamped", () => {
-    expect(shareOfDailyLimit("potassium", 1000)).toBe(0.5);
-    expect(shareOfDailyLimit("phosphorus", 200)).toBe(0.25);
-    expect(shareOfDailyLimit("sodium", 2000)).toBe(1);
-    expect(shareOfDailyLimit("protein", 20)).toBe(0.5);
-    expect(shareOfDailyLimit("calories", 3000)).toBe(1.5);
-    expect(shareOfDailyLimit("potassium", 0)).toBe(0);
-  });
-
-  test.each([null, undefined, Number.NaN, -1])("%p is null", (amount) => {
-    expect(shareOfDailyLimit("potassium", amount)).toBeNull();
-  });
-
-  test("an unusable limit is null, not a division by zero", () => {
-    expect(shareOfDailyLimit("protein", 10, { ...CKD_DAILY_LIMITS, protein: 0 })).toBeNull();
-    expect(shareOfDailyLimit("protein", 10, { ...CKD_DAILY_LIMITS, protein: Number.NaN })).toBeNull();
-  });
-
+describe("household limits", () => {
   test("household limits and units", () => {
     expect(CKD_DAILY_LIMITS).toEqual({ calories: 2000, potassium: 2000, phosphorus: 800, sodium: 2000, protein: 40 });
     expect(DAILY_LIMIT_UNITS).toEqual({

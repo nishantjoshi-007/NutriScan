@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import { useId } from "react";
 import { StyleProp, View, ViewStyle } from "react-native";
 import Svg, { Defs, Pattern, Rect } from "react-native-svg";
 import { useTranslation } from "react-i18next";

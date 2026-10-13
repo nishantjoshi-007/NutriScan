@@ -1,4 +1,3 @@
-import React from "react";
 import { StyleProp, ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useThemeMode, type ThemeMode } from "../../theme/ThemeProvider";
