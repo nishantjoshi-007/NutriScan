@@ -5,3 +5,4 @@ coverage
 package-lock.json
 plan.md
 decisions.md
+docs/design/
