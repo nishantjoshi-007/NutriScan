@@ -115,7 +115,7 @@ describe("searchHistoryService", () => {
       expect(item.nutritionData.vitamins.vitaminC).toBeNull();
       expect(item.nutritionData.macros.protein).toBe(1);
       expect(item.nutritionData.renalDiet.overallSafetyFlag).toBeUndefined();
-      expect(JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string).schemaVersion).toBe(2);
+      expect(JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string).schemaVersion).toBe(3);
     });
 
     it("v1 → v2 nulls the backfilled zeros of summary-only items", async () => {
@@ -140,11 +140,12 @@ describe("searchHistoryService", () => {
       expect(Object.values(item.nutritionData.vitamins).every((v) => v === null)).toBe(true);
       expect(item.nutritionData.macros.protein).toBe(1);
       const stored = JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string);
-      expect(stored.schemaVersion).toBe(2);
+      expect(stored.schemaVersion).toBe(3);
       expect(stored.items[0].nutritionData.minerals.potassium).toBeNull();
     });
 
-    it("v1 → v2 leaves real analyses alone (a flag, non-zero minerals, or no summary)", async () => {
+    it("v1 → v3 leaves real analyses alone (non-zero minerals, or no summary); summary zeros are placeholders", async () => {
+      // A summary-only origin with all-zero minerals is a placeholder even with a flag (v3).
       const flagged = {
         id: "flagged",
         timestamp: 3,
@@ -187,10 +188,111 @@ describe("searchHistoryService", () => {
       );
 
       const byId = Object.fromEntries((await searchHistoryService.getSearchHistory()).map((i) => [i.id, i]));
-      expect(byId.flagged.nutritionData.minerals.potassium).toBe(0);
+      expect(byId.flagged.nutritionData.minerals.potassium).toBeNull();
+      expect(byId.flagged.nutritionData.renalDiet.overallSafetyFlag).toBeUndefined();
       expect(byId.measured.nutritionData.minerals.potassium).toBe(358);
       expect(byId.measured.nutritionData.minerals.sodium).toBe(0);
       expect(byId.nosummary.nutritionData.minerals.potassium).toBe(0);
+    });
+
+    // Exactly what older builds wrote for summary-only items (commit 1f2cf32 and before).
+    const placeholder = {
+      id: "placeholder",
+      timestamp: 6,
+      imageUri: "",
+      foodName: "Old khichdi",
+      weight: 150,
+      calories: 210,
+      summary,
+      nutritionData: {
+        macros: summary.macros,
+        vitamins: {
+          vitaminA: 0,
+          vitaminC: 0,
+          vitaminD: 0,
+          vitaminE: 0,
+          vitaminK: 0,
+          vitaminB1: 0,
+          vitaminB2: 0,
+          vitaminB3: 0,
+          vitaminB6: 0,
+          vitaminB12: 0,
+          folate: 0,
+        },
+        minerals: zeroMinerals,
+        renalDiet: {
+          suitableForKidneyDisease: true,
+          overallSafetyFlag: "caution",
+          primaryConcerns: [],
+          potassiumLevel: "low",
+          phosphorusLevel: "low",
+          sodiumLevel: "low",
+          proteinLevel: "moderate",
+          recommendation: "Migrated from older data format - detailed information may be limited",
+          warnings: [],
+          modifications: "",
+        },
+      },
+    };
+
+    it("v2 → v3 nulls a placeholder item's minerals and vitamins and removes its stored flags", async () => {
+      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify({ schemaVersion: 2, items: [placeholder] }));
+
+      const [item] = await searchHistoryService.getSearchHistory();
+      expect(Object.values(item.nutritionData.minerals).every((v) => v === null)).toBe(true);
+      expect(Object.values(item.nutritionData.vitamins).every((v) => v === null)).toBe(true);
+      expect(item.nutritionData.macros.protein).toBe(1);
+      const renal = item.nutritionData.renalDiet as unknown as Record<string, unknown>;
+      for (const flag of ["overallSafetyFlag", "potassiumLevel", "phosphorusLevel", "sodiumLevel", "proteinLevel"]) {
+        expect(renal).not.toHaveProperty(flag);
+      }
+      expect(renal.suitableForKidneyDisease).toBe(false);
+      const stored = JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string);
+      expect(stored.schemaVersion).toBe(3);
+      expect(stored.items[0].nutritionData.minerals.potassium).toBeNull();
+      expect(stored.items[0].nutritionData.renalDiet.overallSafetyFlag).toBeUndefined();
+    });
+
+    it("v2 → v3 matches the migration marker without a summary", async () => {
+      const { summary: _summary, ...noSummary } = placeholder;
+      await AsyncStorage.setItem(
+        SEARCH_HISTORY_KEY,
+        JSON.stringify({ schemaVersion: 2, items: [{ ...noSummary, id: "marked" }] })
+      );
+      const [item] = await searchHistoryService.getSearchHistory();
+      expect(item.nutritionData.minerals.sodium).toBeNull();
+      expect(item.nutritionData.renalDiet.overallSafetyFlag).toBeUndefined();
+    });
+
+    it("v2 → v3 leaves a real caution analysis with non-zero minerals untouched", async () => {
+      const real = {
+        id: "real",
+        timestamp: 7,
+        imageUri: "",
+        foodName: "Dal",
+        weight: 200,
+        calories: 230,
+        nutritionData: {
+          macros: summary.macros,
+          vitamins: { vitaminC: 2 },
+          minerals: { ...zeroMinerals, potassium: 420, phosphorus: 180, sodium: 300 },
+          renalDiet: {
+            suitableForKidneyDisease: false,
+            overallSafetyFlag: "caution",
+            primaryConcerns: ["potassium"],
+            potassiumLevel: "moderate",
+            phosphorusLevel: "moderate",
+            sodiumLevel: "moderate",
+            proteinLevel: "moderate",
+            recommendation: "Half a katori.",
+            warnings: [],
+            modifications: "",
+          },
+        },
+      };
+      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify({ schemaVersion: 2, items: [real] }));
+      const [item] = await searchHistoryService.getSearchHistory();
+      expect(item).toEqual(real);
     });
   });
 });

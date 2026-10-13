@@ -78,6 +78,37 @@ describe("dishAnalysis", () => {
     expect(amountsFromLegacy(partial as unknown as NutritionData).sodium_mg).toBe(0);
   });
 
+  test("placeholder items from older builds (zeros, a 'caution' flag, the migration marker) are unknown", () => {
+    const placeholder = {
+      macros: { protein: 3 },
+      minerals: { potassium: 0, phosphorus: 0, sodium: 0, calcium: 0 },
+      vitamins: { vitaminC: 0 },
+      renalDiet: {
+        suitableForKidneyDisease: true,
+        overallSafetyFlag: "caution",
+        potassiumLevel: "low",
+        phosphorusLevel: "low",
+        sodiumLevel: "low",
+        recommendation: "Migrated from older data format - detailed information may be limited",
+      },
+    } as unknown as NutritionData;
+    // The marker alone is enough (Results gets nutritionData without the summary).
+    expect(amountsFromLegacy(placeholder).potassium_mg).toBeNull();
+    expect(amountsFromLegacy(placeholder).calcium_mg).toBeNull();
+    expect(amountsFromLegacy(placeholder).vitamin_c_mg).toBeNull();
+    expect(bandOfStored({ nutritionData: placeholder })).toBe("unknown");
+
+    // Without the marker, a legacy summary makes the zeros placeholders whatever the flag says.
+    const flaggedSummary = { ...placeholder, renalDiet: { overallSafetyFlag: "safe", recommendation: "" } };
+    expect(bandOfStored({ nutritionData: flaggedSummary as never, summary: { macros: {} } })).toBe("unknown");
+    expect(amountsFromLegacy(flaggedSummary as never, true).sodium_mg).toBeNull();
+
+    // A real caution analysis with non-zero minerals keeps its numbers.
+    const real = { ...placeholder, minerals: { potassium: 420, phosphorus: 180, sodium: 300 } };
+    expect(amountsFromLegacy(real as never, true).potassium_mg).toBe(420);
+    expect(bandOfStored({ nutritionData: real as never, summary: { macros: {} } })).toBe("high");
+  });
+
   test("portion limits: grams, any, none, unknown", () => {
     expect(portionLimit(fullAmounts({ potassium_mg: 196, phosphorus_mg: 158, sodium_mg: 298 }), "low")).toEqual({
       kind: "grams",

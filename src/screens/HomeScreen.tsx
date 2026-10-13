@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
@@ -47,12 +47,16 @@ const GAUGES = [
   { key: "protein", unit: "g", labelKey: "results.protein" },
 ] as const;
 
-/** The usual-day card's data: no person yet (first run), or the active person's day. */
-type Usual = { person: null } | { person: Person; totals: DayAmounts; limits: DailyLimits; empty: boolean };
+/**
+ * The usual-day card's data: no active person (first run when nobody exists yet; otherwise an older
+ * state where people exist but none is chosen), or the active person's day.
+ */
+type Usual =
+  { person: null; hasPeople: boolean } | { person: Person; totals: DayAmounts; limits: DailyLimits; empty: boolean };
 
 async function readUsual(): Promise<Usual> {
   const person = await peopleService.getActivePerson();
-  if (!person) return { person: null };
+  if (!person) return { person: null, hasPeople: (await peopleService.listPeople()).length > 0 };
   const [totals, limits, items] = await Promise.all([
     peopleService.usualDayTotals(person.id),
     peopleService.getLimits(person.id),
@@ -112,6 +116,15 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
     failure: "History did not load",
   });
   const [newName, setNewName] = useState("");
+  // People exist but none is active (an older state): open the switcher once, not on every focus,
+  // so closing it without a choice does not reopen it in a loop. The card below offers it again.
+  const needsChoice = usual.status === "ready" && !usual.data.person && usual.data.hasPeople;
+  const openedSwitcher = useRef(false);
+  useEffect(() => {
+    if (!needsChoice || openedSwitcher.current) return;
+    openedSwitcher.current = true;
+    navigation.navigate("PersonSwitcher");
+  }, [needsChoice, navigation]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -168,6 +181,18 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
       return (
         <View style={styles.usual}>
           <ErrorState inline message={t("home.usualFailed")} onRetry={reloadUsual} />
+        </View>
+      );
+    }
+    if (!usual.data.person && usual.data.hasPeople) {
+      return (
+        <View style={styles.usual} testID="home-choose-person">
+          <EmptyState
+            inline
+            symbol="unknown"
+            title={t("home.whoTitle")}
+            action={{ label: t("results.choosePerson"), onPress: () => navigation.navigate("PersonSwitcher") }}
+          />
         </View>
       );
     }

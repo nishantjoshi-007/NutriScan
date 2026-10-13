@@ -57,6 +57,8 @@ export interface PortionParams {
   /** Present only when `foodId` is null. */
   modelEstimate?: ModelEstimate;
   source: ResultsSource;
+  /** The scanned code (source "barcode"), passed on to Results so the history item keeps it. */
+  barcode?: string;
 }
 
 /**

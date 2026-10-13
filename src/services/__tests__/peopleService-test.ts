@@ -76,9 +76,39 @@ describe("active person", () => {
     expect((await people.getActivePerson())?.id).toBe(ba.id);
   });
 
-  test("deleting the active person clears it", async () => {
+  test("deleting the only (active) person clears it", async () => {
     const ba = await people.createPerson("Ba");
     await people.deletePerson(ba.id);
+    expect(await people.getActivePerson()).toBeNull();
+    const db = await userDb();
+    expect(await db.getFirst("SELECT value FROM settings WHERE key = 'active_person'")).toBeNull();
+  });
+
+  test("deleting the active person makes the earliest remaining person active (created_at, then id)", async () => {
+    const db = await userDb();
+    const insert = (id: string, createdAt: string) =>
+      db.run("INSERT INTO people (id, name, created_at) VALUES (?, ?, ?)", [id, id, createdAt]);
+    await insert("zz-active", "2026-10-01T00:00:00Z");
+    await insert("b-later", "2026-10-03T00:00:00Z");
+    await insert("m-tied", "2026-10-02T00:00:00Z");
+    await insert("c-tied", "2026-10-02T00:00:00Z");
+    await people.setActivePerson("zz-active");
+
+    await people.deletePerson("zz-active");
+    expect((await people.getActivePerson())?.id).toBe("c-tied");
+    await people.deletePerson("c-tied");
+    expect((await people.getActivePerson())?.id).toBe("m-tied");
+  });
+
+  test("deleting someone who is not active leaves the active person alone", async () => {
+    const ba = await people.createPerson("Ba");
+    const bapuji = await people.createPerson("Bapuji");
+    await people.deletePerson(bapuji.id);
+    expect((await people.getActivePerson())?.id).toBe(ba.id);
+    // With no active person set (an older state), deleting someone does not pick one.
+    const dada = await people.createPerson("Dada");
+    await people.setActivePerson(null);
+    await people.deletePerson(dada.id);
     expect(await people.getActivePerson()).toBeNull();
   });
 });

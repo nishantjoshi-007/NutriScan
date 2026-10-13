@@ -174,6 +174,7 @@ describe("<BarcodeScreen /> found", () => {
         portionGrams: 19,
       },
       source: "barcode",
+      barcode: cheese.code,
     });
   });
 

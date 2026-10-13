@@ -132,12 +132,21 @@ export class PeopleService {
     return (await this.getPerson(id))!;
   }
 
-  /** Deletes the person, their limits and usual day. Clears the active person if it was them. No-op if absent. */
+  /**
+   * Deletes the person, their limits and usual day. If they were the active person, the earliest
+   * remaining person (by created_at, then id) becomes active, so Home never falls back to first run
+   * while people exist; with nobody left the active person is cleared. No-op if absent.
+   */
   async deletePerson(id: string): Promise<void> {
     const db = await this.db();
     await db.transaction(async (tx) => {
       await tx.run("DELETE FROM people WHERE id = ?", [id]);
-      await tx.run("DELETE FROM settings WHERE key = ? AND value = ?", [ACTIVE_PERSON_KEY, id]);
+      const removed = await tx.run("DELETE FROM settings WHERE key = ? AND value = ?", [ACTIVE_PERSON_KEY, id]);
+      if (removed.changes === 0) return;
+      const next = await tx.getFirst<{ id: string }>("SELECT id FROM people ORDER BY created_at, id LIMIT 1");
+      if (next) {
+        await tx.run("INSERT INTO settings (key, value) VALUES (?, ?)", [ACTIVE_PERSON_KEY, next.id]);
+      }
     });
   }
 

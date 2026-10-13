@@ -10,7 +10,7 @@ import searchHistoryService from "../services/searchHistoryService";
 import explanationService from "../services/explanationService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useActivePerson } from "../hooks/useActivePerson";
-import { useLoad } from "../hooks/useLoad";
+import { useFocusLoad, useLoad } from "../hooks/useLoad";
 import {
   FULL_NUTRITION_ROWS,
   amountsFromLegacy,
@@ -152,37 +152,35 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     failure: "Result food did not load",
     skip: foodId ? undefined : { data: null },
   });
-  const [day, setDay] = useState<Day | null>(null);
-  const [dayAttempt, setDayAttempt] = useState(0);
   const [explanation, setExplanation] = useState<{ key: string; text: string | null } | null>(null);
   const [save, setSave] = useState<Action>(historyId ? "done" : "idle");
   const [usualAdd, setUsualAdd] = useState<Action>("idle");
   const [fullOpen, setFullOpen] = useState(false);
 
   // ---- The person's usual day and limits ----
+  // Re-read on focus too: coming back from the usual-day editor ("Set up usual day") or the person
+  // switcher must show the day as it is now. A failure is tagged with its person, so it never shows
+  // for someone else; the last answer stays on screen while a focus re-read runs.
   const personId = person?.id ?? null;
-  useEffect(() => {
-    if (!personId) return;
-    let cancelled = false;
-    const run = async () => {
+  const { state: dayLoad, reload: reloadDay } = useFocusLoad(
+    async (): Promise<Day | null> => {
+      if (!personId) return null;
       try {
         const [totals, limits, items] = await Promise.all([
           peopleService.usualDayTotals(personId),
           peopleService.getLimits(personId),
           peopleService.listUsualDay(personId),
         ]);
-        if (!cancelled) setDay({ personId, kind: "ready", totals, limits, empty: items.length === 0 });
+        return { personId, kind: "ready", totals, limits, empty: items.length === 0 };
       } catch (error) {
         logger.warn("Usual day did not load", error instanceof Error ? error.message : "unknown");
-        if (!cancelled) setDay({ personId, kind: "error" });
+        return { personId, kind: "error" };
       }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // `dayAttempt` re-runs after Try again.
-  }, [personId, dayAttempt]);
+    },
+    [personId],
+    { failure: "Usual day did not load" }
+  );
+  const day = dayLoad.status === "ready" ? dayLoad.data : null;
 
   const food = load.status === "ready" ? load.data : null;
   const missing = load.status === "ready" && !!foodId && food === null;
@@ -273,7 +271,14 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       weight: grams,
       foodName: nameEn,
       calories: analysis.nutrients.kcal as number,
-      searchType: source === "barcode" ? "barcode" : source === "camera" ? "food_scan" : "text_search",
+      searchType:
+        source === "barcode"
+          ? "barcode"
+          : source === "camera"
+            ? "food_scan"
+            : source === "recipe"
+              ? "recipe"
+              : "text_search",
       nutritionData: toStoredNutrition(analysis),
       analysis: {
         foodId,
@@ -347,9 +352,8 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const sourceNote = estimate ? t(`results.sourceNote.${numbers}`) : undefined;
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
 
-  const overList = dayFit
-    ? GAUGES.filter((g) => dayFit[g.key].status === "over").map((g) => t(g.labelKey).toLocaleLowerCase())
-    : [];
+  const overGauges = dayFit ? GAUGES.filter((g) => dayFit[g.key].status === "over") : [];
+  const overList = overGauges.map((g) => t(g.labelKey).toLocaleLowerCase());
   const verdictText = !dayFit
     ? undefined
     : overList.length > 0
@@ -411,6 +415,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         <VerdictBlock
           band={analysis.verdict.overall}
           drivers={analysis.verdict.drivers}
+          dayOver={overGauges.map((g) => g.key)}
           text={verdictText}
           basis={t(`results.basis.${basisKey}`)}
           basisKind={basisKey}
@@ -465,7 +470,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
             action={{ label: t("results.choosePerson"), onPress: () => navigation.navigate("PersonSwitcher") }}
           />
         ) : currentDay?.kind === "error" ? (
-          <ErrorState inline message={t("results.dayFailed")} onRetry={() => setDayAttempt((n) => n + 1)} />
+          <ErrorState inline message={t("results.dayFailed")} onRetry={reloadDay} />
         ) : dayFit ? (
           <Card style={styles.room} testID="results-room">
             <GaugeLegend estimate={estimate} />

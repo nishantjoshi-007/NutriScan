@@ -49,7 +49,7 @@ export type { ThumbProps } from "./Thumb";
 export { default as NutrientCard } from "./NutrientCard";
 export type { NutrientCardProps } from "./NutrientCard";
 export { default as VerdictBlock } from "./VerdictBlock";
-export type { VerdictBlockProps } from "./VerdictBlock";
+export type { DayOverNutrient, VerdictBlockProps } from "./VerdictBlock";
 export { default as ThemeToggle, ThemeModePicker } from "./ThemeToggle";
 export type { ThemeToggleProps, ThemeModePickerProps } from "./ThemeToggle";
 export { default as LanguageToggle } from "./LanguageToggle";

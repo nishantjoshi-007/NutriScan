@@ -50,13 +50,27 @@ jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(() => Promise.resolve()),
   ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
 }));
-/** `refocus()` re-runs focus effects, as when the screen comes back from the person switcher. */
-const mockFocus: { refocus: () => void } = { refocus: () => {} };
+/**
+ * `refocus()` re-runs every focus effect (the active person and the usual day), as when the screen
+ * comes back from the person switcher or the usual-day editor.
+ */
+const mockFocus = {
+  listeners: new Set<() => void>(),
+  refocus() {
+    mockFocus.listeners.forEach((listener) => listener());
+  },
+};
 jest.mock("@react-navigation/native", () => ({
   useFocusEffect: (cb: () => void | (() => void)) => {
     const ReactModule = jest.requireActual<typeof import("react")>("react");
     const [tick, setTick] = ReactModule.useState(0);
-    mockFocus.refocus = () => setTick((n: number) => n + 1);
+    ReactModule.useEffect(() => {
+      const listener = () => setTick((n: number) => n + 1);
+      mockFocus.listeners.add(listener);
+      return () => {
+        mockFocus.listeners.delete(listener);
+      };
+    }, []);
     ReactModule.useEffect(() => cb(), [cb, tick]);
   },
 }));
@@ -152,8 +166,12 @@ describe("<ResultsScreen /> verified table dish", () => {
     expect(screen.getByText("2 pieces · 80 g")).toBeTruthy();
     expect(screen.getByText("Verified numbers, from USDA FoodData Central")).toBeTruthy();
     expect(mockGetById).toHaveBeenCalledWith("fndds:chapati");
-    // Verdict from verdict.ts: all three medium → Caution, drivers listed.
-    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/Caution/);
+    // Verdict from verdict.ts: all three medium, but the day goes over for protein (below), so the
+    // block says "Over for today" with protein as the driver, never the serving word.
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(
+      /^Verdict\. Over for today\. .*Over for today: Protein/
+    );
+    expect(screen.queryByText("Caution")).toBeNull();
     expect(screen.getByLabelText("Potassium, 157 mg, Medium")).toBeTruthy();
     expect(screen.getByLabelText("Phosphorus, 126 mg, Medium")).toBeTruthy();
     // Usual day 1,420 + 157 of 2,000 mg.
@@ -174,6 +192,76 @@ describe("<ResultsScreen /> verified table dish", () => {
     const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
     expect(await screen.findByText("Fits on top of the usual day.")).toBeTruthy();
     expect(screen.queryByTestId("gauge-protein-bead")).toBeNull();
+    // Within the day: the serving word is unchanged.
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Caution\./);
+    expect(screen.queryByText("Over for today")).toBeNull();
+  });
+
+  test("a low serving that takes the day over a limit reads 'Over for today', never 'Safe'", async () => {
+    // At 80 g: K 80, P 40, Na 80 mg (all low); protein 8 g on top of 34 g goes over 40 g.
+    mockGetById.mockResolvedValue({
+      ...chapati,
+      per100g: nutrients({ kcal: 300, protein_g: 10, potassium_mg: 100, phosphorus_mg: 50, sodium_mg: 100 }),
+    });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Over for today")).toBeTruthy();
+    expect(screen.getByLabelText("Potassium, 80 mg, Low")).toBeTruthy();
+    expect(screen.queryByText("Safe")).toBeNull();
+    expect(screen.getByText("Over for today: Protein")).toBeTruthy();
+    const label = screen.getByTestId("results-verdict").props.accessibilityLabel;
+    expect(label).toMatch(
+      /^Verdict\. Over for today\. On top of the usual day, this goes over the daily limit for protein\./
+    );
+    expect(label).not.toMatch(/Safe/);
+  });
+
+  test("a high serving that takes the day over still reads 'Avoid'", async () => {
+    // At 80 g: K 320 mg (high); protein 6.4 g on top of 34 g goes over 40 g.
+    mockGetById.mockResolvedValue({ ...chapati, per100g: { ...chapati.per100g, potassium_mg: 400 } });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(
+      await screen.findByText("On top of the usual day, this goes over the daily limit for protein.")
+    ).toBeTruthy();
+    expect(screen.getByText("Avoid")).toBeTruthy();
+    expect(screen.queryByText("Over for today")).toBeNull();
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Avoid\./);
+  });
+
+  test("coming back from the usual-day editor re-reads the day", async () => {
+    mockPeople.listUsualDay.mockResolvedValue([]);
+    mockPeople.usualDayTotals.mockResolvedValue({
+      calories: null,
+      potassium_mg: null,
+      phosphorus_mg: null,
+      sodium_mg: null,
+      protein_g: null,
+    });
+    const navigation = makeNavigation();
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Set up the usual day to see whether this fits today.")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Set up usual day"));
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+
+    // The day is set up on UsualDay; Results gains focus again.
+    mockPeople.listUsualDay.mockResolvedValue([{ id: "i1" }]);
+    mockPeople.usualDayTotals.mockResolvedValue({ ...usualTotals, protein_g: 20 });
+    await act(async () => mockFocus.refocus());
+
+    expect(await screen.findByText("Fits on top of the usual day.")).toBeTruthy();
+    expect(
+      screen.getByLabelText("Potassium: usual day 1,420 plus this portion 157 makes 1,577 of 2,000 mg")
+    ).toBeTruthy();
+    expect(screen.queryByText("Set up usual day")).toBeNull();
+  });
+
+  test("a usual day that fails to load says so, and Try again re-reads it", async () => {
+    mockPeople.usualDayTotals.mockRejectedValueOnce(new Error("db"));
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Couldn’t load the usual day.")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(
+      await screen.findByLabelText("Potassium: usual day 1,420 plus this portion 157 makes 1,577 of 2,000 mg")
+    ).toBeTruthy();
   });
 
   test("loads the AI explanation after the numbers and marks it as written by AI", async () => {
@@ -247,6 +335,39 @@ describe("<ResultsScreen /> verified table dish", () => {
     });
     expect(saved.nutritionData.minerals.potassium).toBeCloseTo(156.8);
     expect(saved.nutritionData.renalDiet.overallSafetyFlag).toBe("caution");
+  });
+
+  test("a recipe check is saved as a recipe, not a text search", async () => {
+    const screen = await render(
+      <ResultsScreen navigation={makeNavigation()} route={routeOf({ ...v2Params, source: "recipe" })} />
+    );
+    await screen.findByText("Chapati");
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mockSaveSearch.mock.calls[0][0]).toMatchObject({ searchType: "recipe", analysis: { source: "recipe" } });
+  });
+
+  test("a barcode check stores its code with the analysis", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          source: "barcode",
+          weight: 19,
+          grams: 19,
+          foodId: null,
+          modelEstimate: estimate,
+          barcode: "0021000604113",
+        })}
+      />
+    );
+    await screen.findByText("Handvo");
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mockSaveSearch.mock.calls[0][0]).toMatchObject({
+      searchType: "barcode",
+      analysis: { source: "barcode", barcode: "0021000604113" },
+    });
   });
 
   test("a failed save says so where the user is looking", async () => {
@@ -478,6 +599,58 @@ describe("<ResultsScreen /> legacy history items", () => {
     expect(screen.queryByText("Low")).toBeNull();
     expect(screen.queryByText("Safe")).toBeNull();
     expect(screen.queryByText(/^0 mg$/)).toBeNull();
+  });
+
+  test("a placeholder item from an older build ('caution', levels low, migration marker) reads Not available", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          source: "history",
+          weight: 150,
+          nutritionData: {
+            food: "Old khichdi",
+            calories: 210,
+            weight: 150,
+            macros: { protein: 6, carbs: 30, fat: 5, fiber: 2, sugar: 1 },
+            vitamins: { vitaminA: 0, vitaminC: 0, folate: 0 },
+            minerals: {
+              calcium: 0,
+              iron: 0,
+              magnesium: 0,
+              phosphorus: 0,
+              potassium: 0,
+              sodium: 0,
+              zinc: 0,
+              selenium: 0,
+            },
+            renalDiet: {
+              suitableForKidneyDisease: true,
+              overallSafetyFlag: "caution",
+              primaryConcerns: [],
+              potassiumLevel: "low",
+              phosphorusLevel: "low",
+              sodiumLevel: "low",
+              proteinLevel: "moderate",
+              recommendation: "Migrated from older data format - detailed information may be limited",
+              warnings: [],
+              modifications: "",
+            },
+          } as unknown as NutritionData,
+          foodName: "Old khichdi",
+          historyId: "h4",
+        })}
+      />
+    );
+    expect(await screen.findByText("Old khichdi")).toBeTruthy();
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Not available/);
+    expect(screen.getByLabelText(/^Potassium\. Not available/)).toBeTruthy();
+    expect(screen.queryByText("Safe")).toBeNull();
+    expect(screen.queryByText("Low")).toBeNull();
+    expect(screen.queryByText(/^0 mg$/)).toBeNull();
+    expect(screen.queryByText("0")).toBeNull();
+    await fireEvent.press(screen.getByTestId("results-full-toggle"));
+    expect(screen.getByLabelText("Calcium: Not available")).toBeTruthy();
   });
 
   test("a legacy item without minerals is unknown, not safe", async () => {

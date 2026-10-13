@@ -199,25 +199,43 @@ function readPath(data: Partial<NutritionData>, path: string): unknown {
   }, data);
 }
 
+/** The recommendation older builds wrote on placeholder history items (every mineral 0, levels "low"). */
+export const MIGRATED_RECOMMENDATION = /^Migrated from older data format/;
+
 /**
- * Old summary-only history items were backfilled with 0 for every mineral and vitamin (schema v0 → v1).
- * Those zeros are "never measured", not "none": K, P and Na all exactly 0 with no stored flag means
- * the numbers were synthesised, so minerals and vitamins are unknown. A real analysis with all three
- * at 0 would have been banded low and carry a flag.
+ * Minerals that were never measured. Older builds gave summary-only history items placeholder
+ * numbers: 0 for every mineral and vitamin, sometimes with a made-up "caution" flag, "low" levels and
+ * the "Migrated from older data format" recommendation; the v0 → v1 backfill wrote the same zeros with
+ * no flag. Those zeros are "never measured", not "none". K, P and Na all exactly 0 count as placeholders
+ * when the item has a legacy `summary` (whatever its flag), carries the migration recommendation, or
+ * has no stored flag. A real analysis with all three at 0 has a flag, no summary and no marker.
  */
-function hasSynthesisedZeros(data: Partial<NutritionData>, partial: PartialAmounts): boolean {
-  const headlineZero = partial.potassium_mg === 0 && partial.phosphorus_mg === 0 && partial.sodium_mg === 0;
-  return headlineZero && !data.renalDiet?.overallSafetyFlag;
+export function hasPlaceholderMinerals(
+  data: { minerals?: unknown; renalDiet?: unknown } | null | undefined,
+  hasSummary: boolean
+): boolean {
+  const minerals = data?.minerals as Record<string, unknown> | undefined;
+  if (!minerals || minerals.potassium !== 0 || minerals.phosphorus !== 0 || minerals.sodium !== 0) return false;
+  const renal = data?.renalDiet as { overallSafetyFlag?: unknown; recommendation?: unknown } | undefined;
+  const marked = typeof renal?.recommendation === "string" && MIGRATED_RECOMMENDATION.test(renal.recommendation);
+  return hasSummary || marked || !renal?.overallSafetyFlag;
 }
 
-/** A legacy analysis (numbers for the whole stored weight) as portion amounts; anything missing is unknown. */
-export function amountsFromLegacy(data: Partial<NutritionData> | null | undefined): NutrientAmounts {
+/**
+ * A legacy analysis (numbers for the whole stored weight) as portion amounts; anything missing is
+ * unknown. Placeholder zeros (`hasPlaceholderMinerals`; pass `hasSummary` for a history item that
+ * carries the legacy `summary`) make every mineral and vitamin unknown.
+ */
+export function amountsFromLegacy(
+  data: Partial<NutritionData> | null | undefined,
+  hasSummary = false
+): NutrientAmounts {
   const partial: PartialAmounts = {};
   if (data) {
     for (const column of NUTRIENT_COLUMNS) {
       if (column.appField) partial[column.key] = readPath(data, column.appField) as Amount;
     }
-    if (hasSynthesisedZeros(data, partial)) {
+    if (hasPlaceholderMinerals(data, hasSummary)) {
       for (const column of NUTRIENT_COLUMNS) {
         if (column.appField?.startsWith("minerals.") || column.appField?.startsWith("vitamins.")) {
           partial[column.key] = null;
@@ -229,9 +247,13 @@ export function amountsFromLegacy(data: Partial<NutritionData> | null | undefine
 }
 
 /** Band of a stored history item: the saved band for new items, else computed from the legacy numbers. */
-export function bandOfStored(item: { analysis?: { band: Band }; nutritionData?: Partial<NutritionData> | null }): Band {
+export function bandOfStored(item: {
+  analysis?: { band: Band };
+  nutritionData?: Partial<NutritionData> | null;
+  summary?: unknown;
+}): Band {
   if (item.analysis) return item.analysis.band;
-  return servingVerdict(servingAmountsOf(amountsFromLegacy(item.nutritionData))).overall;
+  return servingVerdict(servingAmountsOf(amountsFromLegacy(item.nutritionData, !!item.summary))).overall;
 }
 
 const LEGACY_LEVEL: Record<Band, "low" | "moderate" | "high" | undefined> = {

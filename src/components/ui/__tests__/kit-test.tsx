@@ -437,6 +437,36 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     if (band === "unknown") expect(t("kit.verdict.word.unknown")).toBe(t("verdict.notAvailable"));
   });
 
+  test.each(["low", "medium"] as const)(
+    "VerdictBlock %s over the day: danger state, 'Over for today'",
+    async (band) => {
+      const screen = await show(
+        <VerdictBlock testID="vb" band={band} drivers={["potassium"]} dayOver={["sodium", "protein"]} text="sentence" />
+      );
+      const block = screen.getByTestId("vb");
+      expect(flat(block.props.style).backgroundColor).toBe(toneColors(theme, "danger").bg);
+      within(block).getByText(t("kit.verdict.word.overDay"));
+      expect(within(block).queryByText(t(`kit.verdict.word.${band}`))).toBeNull();
+      const drivers = t("kit.verdict.drivers.overDay", { list: `${t("results.sodium")}, ${t("results.protein")}` });
+      within(block).getByText(drivers);
+      expect(block.props.accessibilityLabel).toBe(
+        [t("kit.verdict.label"), t("kit.verdict.word.overDay"), "sentence", drivers].join(". ")
+      );
+    }
+  );
+
+  test.each(["high", "unknown"] as const)("VerdictBlock %s keeps its own word when the day is over", async (band) => {
+    const screen = await show(<VerdictBlock testID="vb" band={band} dayOver={["protein"]} />);
+    const block = screen.getByTestId("vb");
+    within(block).getByText(t(`kit.verdict.word.${band}`));
+    expect(within(block).queryByText(t("kit.verdict.word.overDay"))).toBeNull();
+  });
+
+  test("VerdictBlock with no day-over nutrients keeps the serving word", async () => {
+    const screen = await show(<VerdictBlock testID="vb" band="low" dayOver={[]} />);
+    within(screen.getByTestId("vb")).getByText(t("kit.verdict.word.low"));
+  });
+
   test("Gauge usual: muted fill, value, 'of' and 'left'; spoken as one image", async () => {
     const fit = fitsUsualDay({ usual: USUAL, portion: NOTHING }).potassium;
     const screen = await show(<Gauge testID="g" variant="usual" label={t("results.potassium")} unit="mg" fit={fit} />);

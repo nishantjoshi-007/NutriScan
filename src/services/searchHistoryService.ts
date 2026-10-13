@@ -1,4 +1,5 @@
 import { SearchHistoryItem, StoredNutrition } from "../types/searchHistory";
+import { MIGRATED_RECOMMENDATION } from "../utils/dishAnalysis";
 import { logger } from "../utils/logger";
 import { defineStore, readStore, writeStore } from "./storage";
 
@@ -14,6 +15,10 @@ import { defineStore, readStore, writeStore } from "./storage";
  *  1 → envelope. The v0 → v1 backfill used to write 0 for every mineral and vitamin, which read as
  *      a measured "Low".
  *  2 → those synthesised zeros are null (unknown).
+ *  3 → older builds also wrote placeholder items (every mineral 0, `overallSafetyFlag: "caution"`,
+ *      levels "low", recommendation "Migrated from older data format…"), which v2 missed because of
+ *      the flag. Those and any summary-only item with K, P and Na all 0 get null minerals and
+ *      vitamins and lose their stored flags (unknown, never "safe" or "low").
  */
 const MAX_ITEMS = 50;
 
@@ -73,9 +78,33 @@ function hasBackfilledZeros(item: LegacyItem): boolean {
   return allZero && !item.nutritionData?.renalDiet?.overallSafetyFlag;
 }
 
+/**
+ * A placeholder item (schema v3): K, P and Na all exactly 0, and either a legacy `summary` (whatever
+ * its flag) or the "Migrated from older data format" recommendation. Same rule as dishAnalysis
+ * `hasPlaceholderMinerals` minus its no-flag case, which v2 already handled for summary items.
+ */
+function isPlaceholder(item: LegacyItem): boolean {
+  const data = item.nutritionData as { minerals?: Record<string, unknown>; renalDiet?: { recommendation?: unknown } };
+  const minerals = data?.minerals;
+  if (!minerals || minerals.potassium !== 0 || minerals.phosphorus !== 0 || minerals.sodium !== 0) return false;
+  const recommendation = data.renalDiet?.recommendation;
+  return !!item.summary || (typeof recommendation === "string" && MIGRATED_RECOMMENDATION.test(recommendation));
+}
+
+/** The stored renalDiet without its flags: no overall flag, no levels, never "suitable". */
+function withoutFlags(renalDiet: StoredNutrition["renalDiet"] | undefined): StoredNutrition["renalDiet"] {
+  const rest = { ...(renalDiet ?? {}) } as Partial<StoredNutrition["renalDiet"]>;
+  delete rest.overallSafetyFlag;
+  delete rest.potassiumLevel;
+  delete rest.phosphorusLevel;
+  delete rest.sodiumLevel;
+  delete rest.proteinLevel;
+  return { ...rest, suitableForKidneyDisease: false } as StoredNutrition["renalDiet"];
+}
+
 const HISTORY_STORE = defineStore<SearchHistoryItem>({
   key: "@NutriScan:SearchHistory",
-  version: 2,
+  version: 3,
   migrations: [
     // 0 → 1: backfill nutritionData for summary-only items.
     (items) =>
@@ -91,6 +120,21 @@ const HISTORY_STORE = defineStore<SearchHistoryItem>({
         return {
           ...item,
           nutritionData: { ...item.nutritionData, minerals: unknowns(MINERAL_KEYS), vitamins: unknowns(VITAMIN_KEYS) },
+        };
+      }),
+    // 2 → 3: placeholder items that v2 skipped because they carried a made-up flag.
+    (items) =>
+      items.map((raw) => {
+        const item = raw as LegacyItem;
+        if (!item.nutritionData || !isPlaceholder(item)) return item;
+        return {
+          ...item,
+          nutritionData: {
+            ...item.nutritionData,
+            minerals: unknowns(MINERAL_KEYS),
+            vitamins: unknowns(VITAMIN_KEYS),
+            renalDiet: withoutFlags(item.nutritionData.renalDiet),
+          },
         };
       }),
   ],

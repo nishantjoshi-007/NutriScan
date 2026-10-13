@@ -86,7 +86,7 @@ function initialChoice(portions: Portion[], suggested: number | undefined): { ch
 export default function PortionScreen({ navigation, route }: ScreenProps<"Portion">) {
   const { t } = useTranslation();
   const styles = useStyles();
-  const { foodId, dishName, photoUri, suggestedGrams, modelEstimate, source } = route.params;
+  const { foodId, dishName, photoUri, suggestedGrams, modelEstimate, source, barcode } = route.params;
   const language = useAppLanguage();
   const { person } = useActivePerson();
   const maxGrams = config.app.maxWeight;
@@ -175,6 +175,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
       modelEstimate: food ? undefined : modelEstimate,
       photoUri,
       foodName: food ? undefined : dishName,
+      ...(barcode ? { barcode } : {}),
     });
   };
 

@@ -235,6 +235,7 @@ describe("<PortionScreen /> estimates and labels", () => {
           suggestedGrams: 19,
           modelEstimate: label,
           source: "barcode",
+          barcode: "0021000604113",
         })}
       />
     );
@@ -249,7 +250,13 @@ describe("<PortionScreen /> estimates and labels", () => {
     await fireEvent.press(screen.getByTestId("portion-show"));
     expect(navigation.navigate).toHaveBeenCalledWith(
       "Results",
-      expect.objectContaining({ source: "barcode", foodId: null, grams: 19, modelEstimate: label })
+      expect.objectContaining({
+        source: "barcode",
+        foodId: null,
+        grams: 19,
+        modelEstimate: label,
+        barcode: "0021000604113",
+      })
     );
   });
 

@@ -7,6 +7,7 @@ import type { SearchHistoryItem } from "../../types/searchHistory";
 let mockOnline = true;
 const mockPeople = {
   getActivePerson: jest.fn(),
+  listPeople: jest.fn(),
   usualDayTotals: jest.fn(),
   getLimits: jest.fn(),
   listUsualDay: jest.fn(),
@@ -18,6 +19,7 @@ jest.mock("../../services/peopleService", () => ({
   __esModule: true,
   default: {
     getActivePerson: (...a: unknown[]) => mockPeople.getActivePerson(...a),
+    listPeople: (...a: unknown[]) => mockPeople.listPeople(...a),
     usualDayTotals: (...a: unknown[]) => mockPeople.usualDayTotals(...a),
     getLimits: (...a: unknown[]) => mockPeople.getLimits(...a),
     listUsualDay: (...a: unknown[]) => mockPeople.listUsualDay(...a),
@@ -82,6 +84,7 @@ const route = { key: "h", name: "Home", params: undefined } as any;
 beforeEach(async () => {
   mockOnline = true;
   mockPeople.getActivePerson.mockReset().mockResolvedValue(mummy);
+  mockPeople.listPeople.mockReset().mockResolvedValue([]);
   mockPeople.usualDayTotals.mockReset().mockResolvedValue(totals);
   mockPeople.getLimits.mockReset().mockResolvedValue(limits);
   mockPeople.listUsualDay.mockReset().mockResolvedValue([{ id: "i1" }]);
@@ -129,8 +132,12 @@ describe("<HomeScreen /> usual day", () => {
 
   test("first run: no person yet, create one inline", async () => {
     mockPeople.getActivePerson.mockResolvedValueOnce(null);
-    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    const navigation = makeNavigation();
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
     expect(await screen.findByText("Who is NutriScan for?")).toBeTruthy();
+    expect(screen.getByTestId("home-first-run")).toBeTruthy();
+    expect(mockPeople.listPeople).toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByTestId("home-add-person"));
     expect(screen.getByText("Enter a name.")).toBeTruthy();
@@ -140,6 +147,25 @@ describe("<HomeScreen /> usual day", () => {
     await fireEvent.press(screen.getByTestId("home-add-person"));
     expect(mockPeople.createPerson).toHaveBeenCalledWith("Mummy");
     expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+  });
+
+  test("people exist but none is active: opens the switcher once, never the first-run form", async () => {
+    mockPeople.getActivePerson.mockResolvedValue(null);
+    mockPeople.listPeople.mockResolvedValue([mummy]);
+    const navigation = makeNavigation();
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+
+    expect(await screen.findByTestId("home-choose-person")).toBeTruthy();
+    expect(screen.queryByTestId("home-first-run")).toBeNull();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(mockPeople.createPerson).not.toHaveBeenCalled();
+
+    // Closed without a choice: the card offers the switcher again.
+    await fireEvent.press(screen.getByText("Choose a person"));
+    expect(navigation.navigate).toHaveBeenCalledTimes(2);
+    expect(navigation.navigate).toHaveBeenLastCalledWith("PersonSwitcher");
   });
 
   test("a failed read is an error with Try again, not an empty day", async () => {
@@ -188,6 +214,40 @@ describe("<HomeScreen /> recent checks", () => {
     expect(screen.queryByTestId("recent-band-low")).toBeNull();
     expect(screen.queryByText("Low")).toBeNull();
     expect(screen.queryByText("Safe")).toBeNull();
+  });
+
+  test("a placeholder item from an older build ('caution', levels low, migration marker) reads Not available", async () => {
+    const placeholder = {
+      ...legacyItem,
+      id: "h4",
+      foodName: "Old khichdi",
+      weight: 150,
+      summary: { macros: { protein: 1 }, vitamins: [], minerals: [], warnings: [], tips: [] },
+      nutritionData: {
+        macros: { protein: 1 },
+        vitamins: { vitaminA: 0, vitaminC: 0, folate: 0 },
+        minerals: { calcium: 0, iron: 0, magnesium: 0, phosphorus: 0, potassium: 0, sodium: 0, zinc: 0, selenium: 0 },
+        renalDiet: {
+          suitableForKidneyDisease: true,
+          overallSafetyFlag: "caution",
+          primaryConcerns: [],
+          potassiumLevel: "low",
+          phosphorusLevel: "low",
+          sodiumLevel: "low",
+          proteinLevel: "moderate",
+          recommendation: "Migrated from older data format - detailed information may be limited",
+          warnings: [],
+          modifications: "",
+        },
+      },
+    } as unknown as SearchHistoryItem;
+    mockHistory.mockResolvedValue([placeholder]);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByLabelText("Old khichdi, 150 g, Not available, 12:40")).toBeTruthy();
+    expect(screen.getByTestId("recent-band-unknown")).toBeTruthy();
+    expect(screen.getByText("Not available")).toBeTruthy();
+    expect(screen.queryByText("Safe")).toBeNull();
+    expect(screen.queryByText("Caution")).toBeNull();
   });
 
   test("a new item opens Results with the stored analysis to recompute", async () => {

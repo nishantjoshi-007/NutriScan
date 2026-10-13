@@ -5,13 +5,24 @@ import { toneColors } from "../../theme/tones";
 import { toTone, type Band, type HeadlineNutrient } from "../../utils/verdict";
 import AppText from "./AppText";
 import { Icon } from "./Icon";
+import type { IconName } from "./icons/paths";
 import { BAND_SYMBOL, SOURCE_SYMBOL, type SourceKind } from "./Tag";
+
+/** Nutrients with a daily limit that a portion can push over (the Results gauges). */
+export type DayOverNutrient = HeadlineNutrient | "protein";
 
 export interface VerdictBlockProps {
   /** Overall band from `servingVerdict()` (or the screen's combined verdict). */
   band: Band;
   /** Nutrients behind the band (`servingVerdict().drivers`), listed under the sentence. */
   drivers?: readonly HeadlineNutrient[];
+  /**
+   * Nutrients for which this portion on top of the usual day goes over the daily limit. With a low or
+   * medium band the block shows its own danger state, "Over for today", with these as the drivers, so
+   * a serving word like "Safe" never sits above "goes over the daily limit". A high band keeps
+   * "Avoid"; an unknown band stays unknown.
+   */
+  dayOver?: readonly DayOverNutrient[];
   /** The one sentence (`.v-text`). */
   text?: string;
   /** Who worked it out (`.v-basis`), e.g. "Worked out by the app from the estimate". */
@@ -35,11 +46,13 @@ const useStyles = makeStyles((t) => ({
 /**
  * Verdict block (DESIGN.md): state tint, round state disc with the icon, the word in Bricolage 32,
  * one sentence, drivers, optional basis line. Unknown is its own grey state with "Not available";
- * it never falls back to a good-looking band.
+ * it never falls back to a good-looking band. A low or medium serving that takes the day over a
+ * limit (`dayOver`) shows the danger "Over for today" state instead of its serving word.
  */
 export default function VerdictBlock({
   band,
   drivers,
+  dayOver,
   text,
   basis,
   basisKind = "estimate",
@@ -49,11 +62,15 @@ export default function VerdictBlock({
   const { t } = useTranslation();
   const theme = useAppTheme();
   const styles = useStyles();
-  const tone = toneColors(theme, toTone(band));
-  const word = t(`kit.verdict.word.${band}`);
+  const overDay = (band === "low" || band === "medium") && !!dayOver && dayOver.length > 0;
+  const state = overDay ? "overDay" : band;
+  const tone = toneColors(theme, overDay ? "danger" : toTone(band));
+  const symbol: IconName = overDay ? "up" : BAND_SYMBOL[band];
+  const word = t(`kit.verdict.word.${state}`);
+  const driverList = overDay ? dayOver : drivers;
   const driverText =
-    drivers && drivers.length > 0
-      ? t(`kit.verdict.drivers.${band}`, { list: drivers.map((n) => t(`results.${n}`)).join(", ") })
+    driverList && driverList.length > 0
+      ? t(`kit.verdict.drivers.${state}`, { list: driverList.map((n) => t(`results.${n}`)).join(", ") })
       : null;
   const spoken = [t("kit.verdict.label"), word, text, driverText, basis].filter(Boolean).join(". ");
 
@@ -67,7 +84,7 @@ export default function VerdictBlock({
     >
       <View style={styles.top}>
         <View style={[styles.disc, { backgroundColor: tone.solid }]}>
-          <Icon name={BAND_SYMBOL[band]} size={28} strokeWidth={2.4} color={tone.onSolid} />
+          <Icon name={symbol} size={28} strokeWidth={2.4} color={tone.onSolid} />
         </View>
         <AppText variant="verdict" colorValue={tone.ink} style={styles.word}>
           {word}

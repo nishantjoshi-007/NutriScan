@@ -357,6 +357,7 @@ export default function KitGalleryScreen({ navigation }: ScreenProps<"KitGallery
           basisKind="verified"
         />
         <VerdictBlock band="high" drivers={["sodium"]} />
+        <VerdictBlock band="low" drivers={["potassium"]} dayOver={["protein"]} />
         <VerdictBlock
           band={unknownVerdict.overall}
           drivers={unknownVerdict.drivers}

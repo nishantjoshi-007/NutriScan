@@ -363,13 +363,15 @@
         "low": "સલામત",
         "medium": "સાવધાન",
         "high": "ટાળો",
-        "unknown": "ઉપલબ્ધ નથી"
+        "unknown": "ઉપલબ્ધ નથી",
+        "overDay": "આજ માટે વધારે"
       },
       "drivers": {
         "low": "{{list}} ઓછું",
         "medium": "{{list}} મધ્યમ",
         "high": "{{list}} વધારે",
-        "unknown": "ઉપલબ્ધ નથી: {{list}}"
+        "unknown": "ઉપલબ્ધ નથી: {{list}}",
+        "overDay": "આજ માટે વધારે: {{list}}"
       }
     },
     "theme": {

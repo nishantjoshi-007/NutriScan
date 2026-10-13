@@ -363,13 +363,15 @@
         "low": "Safe",
         "medium": "Caution",
         "high": "Avoid",
-        "unknown": "Not available"
+        "unknown": "Not available",
+        "overDay": "Over for today"
       },
       "drivers": {
         "low": "Low in {{list}}",
         "medium": "Medium in {{list}}",
         "high": "High in {{list}}",
-        "unknown": "Not available: {{list}}"
+        "unknown": "Not available: {{list}}",
+        "overDay": "Over for today: {{list}}"
       }
     },
     "theme": {

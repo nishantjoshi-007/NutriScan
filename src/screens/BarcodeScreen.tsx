@@ -183,6 +183,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
         portionGrams: product.servingGrams,
       },
       source: "barcode",
+      barcode: product.code,
     });
   };
 
