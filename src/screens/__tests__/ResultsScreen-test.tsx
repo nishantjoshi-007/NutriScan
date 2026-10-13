@@ -1,409 +1,430 @@
 import React from "react";
-import { Alert } from "react-native";
-import { fireEvent, render, waitFor, within } from "@testing-library/react-native";
-import "../../i18n/i18n";
+import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import i18n from "../../i18n/i18n";
 import ResultsScreen from "../ResultsScreen";
-import gemini from "../../services/geminiService";
-import searchHistoryService from "../../services/searchHistoryService";
-import foodLogService from "../../services/foodLogService";
-import { generateFoodImage } from "../../services/imageGenerationService";
-import { toLocalDateString } from "../../utils/date";
-import { AiError } from "../../services/ai/errors";
+import { NUTRIENT_KEYS } from "../../services/db/foodSchema";
+import type { Food, Nutrients } from "../../services/foodTableService";
+import type { ModelEstimate } from "../../types/analysis";
+import type { NutritionData } from "../../types/nutrition";
 
-// Flipped per test; `rerender` after a flip simulates the device reconnecting.
 let mockOnline = true;
-jest.mock("../../network/NetworkProvider", () => ({
-  __esModule: true,
-  useIsOnline: () => mockOnline,
-}));
+const mockGetById = jest.fn();
+const mockPeople = {
+  getActivePerson: jest.fn(),
+  usualDayTotals: jest.fn(),
+  getLimits: jest.fn(),
+  listUsualDay: jest.fn(),
+  addUsualDayItem: jest.fn(),
+};
+const mockSaveSearch = jest.fn();
+const mockExplain = jest.fn();
 
-jest.mock("../../services/geminiService", () => ({
+jest.mock("../../services/foodTableService", () => ({
   __esModule: true,
-  default: { analyzeFood: jest.fn(), analyzeFoodFromText: jest.fn() },
+  default: { getById: (...a: unknown[]) => mockGetById(...a) },
+}));
+jest.mock("../../services/peopleService", () => ({
+  __esModule: true,
+  default: {
+    getActivePerson: (...a: unknown[]) => mockPeople.getActivePerson(...a),
+    usualDayTotals: (...a: unknown[]) => mockPeople.usualDayTotals(...a),
+    getLimits: (...a: unknown[]) => mockPeople.getLimits(...a),
+    listUsualDay: (...a: unknown[]) => mockPeople.listUsualDay(...a),
+    addUsualDayItem: (...a: unknown[]) => mockPeople.addUsualDayItem(...a),
+  },
 }));
 jest.mock("../../services/searchHistoryService", () => ({
   __esModule: true,
-  default: {
-    saveSearch: jest.fn().mockResolvedValue(null),
-    updateGeneratedImageUrl: jest.fn().mockResolvedValue(undefined),
-    updateImageForSameFood: jest.fn().mockResolvedValue(undefined),
+  default: { saveSearch: (...a: unknown[]) => mockSaveSearch(...a) },
+}));
+jest.mock("../../services/explanationService", () => ({
+  __esModule: true,
+  default: { explainResult: (...a: unknown[]) => mockExplain(...a) },
+}));
+jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
+jest.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+jest.mock("expo-haptics", () => ({
+  __esModule: true,
+  impactAsync: jest.fn(() => Promise.resolve()),
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
+}));
+jest.mock("@react-navigation/native", () => ({
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const ReactModule = jest.requireActual<typeof import("react")>("react");
+    ReactModule.useEffect(() => cb(), [cb]);
   },
 }));
-jest.mock("../../services/foodLogService", () => ({
-  __esModule: true,
-  default: { addFoodEntry: jest.fn().mockResolvedValue(undefined) },
-}));
-jest.mock("../../services/imageGenerationService", () => ({
-  __esModule: true,
-  getCachedImage: jest.fn().mockResolvedValue(null),
-  generateFoodImage: jest.fn().mockResolvedValue(null),
-}));
-jest.mock("expo-file-system", () => ({
-  __esModule: true,
-  // Minimal fake of the SDK 57 object API: the screen checks size then reads the photo as base64.
-  File: class {
-    readonly uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("");
-    }
-    get exists(): boolean {
-      return false;
-    }
-    get size(): number {
-      return 0;
-    }
-    async base64(): Promise<string> {
-      return "";
-    }
+
+function nutrients(values: Partial<Nutrients>): Nutrients {
+  const out = {} as Nutrients;
+  for (const k of NUTRIENT_KEYS) out[k] = null;
+  return { ...out, ...values };
+}
+
+// Per 100 g; at 80 g: K 157 (medium), P 126 (medium), Na 238 (medium), protein 6.4 g.
+const chapati: Food = {
+  id: "fndds:chapati",
+  nameEn: "Chapati",
+  nameGu: "રોટલી",
+  source: "fndds",
+  sourceId: "1",
+  licence: "CC0",
+  category: null,
+  dataQuality: "reference",
+  per100g: nutrients({
+    kcal: 300,
+    protein_g: 8,
+    potassium_mg: 196,
+    phosphorus_mg: 158,
+    sodium_mg: 298,
+    calcium_mg: 15,
+    magnesium_mg: 20,
+  }),
+  portions: [
+    { labelEn: "1 piece", labelGu: "1 નંગ", grams: 40 },
+    { labelEn: "2 pieces", labelGu: "2 નંગ", grams: 80 },
+  ],
+};
+
+const estimate: ModelEstimate = {
+  dishName: "Handvo",
+  per100g: {
+    kcal: 200,
+    protein_g: 6,
+    carbs_g: 25,
+    fat_g: 8,
+    potassium_mg: 100,
+    phosphorus_mg: 60,
+    sodium_mg: 80,
+    calcium_mg: null,
+    magnesium_mg: null,
   },
-}));
-jest.mock("expo-linear-gradient", () => {
-  const { View: RNView } = jest.requireActual("react-native");
-  return { LinearGradient: RNView };
-});
-jest.mock("react-native-safe-area-context", () => {
-  const { View: RNView } = jest.requireActual("react-native");
+  ingredients: ["rice", "lentils", "baking soda", "sodium phosphate"],
+  portionGrams: 150,
+};
+
+const mummy = { id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00Z" };
+const limits = { calories: 2000, potassium: 2000, phosphorus: 800, sodium: 2000, protein: 40 };
+const usualTotals = { calories: 1500, potassium_mg: 1420, phosphorus_mg: 610, sodium_mg: 1560, protein_g: 34 };
+
+function makeNavigation(routes: { name: string; params?: object }[] = []) {
   return {
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-    SafeAreaView: RNView,
-  };
-});
-
-const macros = { protein: 5, carbs: 20, fat: 2, fiber: 1, sugar: 3 };
-const minerals = {
-  calcium: 10,
-  iron: 1,
-  magnesium: 10,
-  phosphorus: 50,
-  potassium: 200,
-  sodium: 35,
-  zinc: 1,
-  selenium: 1,
-};
-const vitamins = {
-  vitaminA: 0,
-  vitaminC: 0,
-  vitaminD: 0,
-  vitaminE: 0,
-  vitaminK: 0,
-  vitaminB1: 0,
-  vitaminB2: 0,
-  vitaminB3: 0,
-  vitaminB6: 0,
-  vitaminB12: 0,
-  folate: 0,
-};
-const baseRenalDiet = {
-  suitableForKidneyDisease: true,
-  primaryConcerns: [],
-  potassiumLevel: "low",
-  phosphorusLevel: "moderate",
-  sodiumLevel: "low",
-  proteinLevel: "low",
-  recommendation: "Fine in small portions.",
-  warnings: [],
-  modifications: "",
-};
-
-const navigation = { navigate: jest.fn(), goBack: jest.fn(), reset: jest.fn(), canGoBack: () => true } as any;
-
-function resultsElement(params: Record<string, unknown>) {
-  const route = { key: "r", name: "Results", params } as any;
-  return <ResultsScreen navigation={navigation} route={route} />;
+    navigate: jest.fn(),
+    goBack: jest.fn(),
+    popTo: jest.fn(),
+    reset: jest.fn(),
+    getState: () => ({ routes }),
+  } as any;
 }
+const routeOf = (params: object) => ({ key: "r", name: "Results", params }) as any;
 
-function renderResults(params: Record<string, unknown>) {
-  return render(resultsElement(params));
-}
+const v2Params = { source: "camera", weight: 80, grams: 80, foodId: "fndds:chapati", photoUri: "file:///p.jpg" };
 
-/** A history item: the analysis arrives fully formed, calories and confidence inside `nutritionData`. */
-const historyParams = (renalDiet: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-  source: "history",
-  weight: 100,
-  foodName: "Rice",
-  historyId: "h1",
-  nutritionData: { food: "Rice", calories: 120, macros, minerals, vitamins, renalDiet },
-  ...extra,
+beforeEach(async () => {
+  mockOnline = true;
+  mockGetById.mockReset().mockResolvedValue(chapati);
+  mockPeople.getActivePerson.mockReset().mockResolvedValue(mummy);
+  mockPeople.usualDayTotals.mockReset().mockResolvedValue(usualTotals);
+  mockPeople.getLimits.mockReset().mockResolvedValue(limits);
+  mockPeople.listUsualDay.mockReset().mockResolvedValue([{ id: "i1" }]);
+  mockPeople.addUsualDayItem.mockReset().mockResolvedValue({ id: "i2" });
+  mockSaveSearch.mockReset().mockResolvedValue("h1");
+  mockExplain.mockReset().mockResolvedValue({ text: "Chapati has a medium amount of potassium." });
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await i18n.changeLanguage("en");
 });
 
-const analysisResult = {
-  food: "Rice",
-  calories: 120,
-  confidence: 0.9,
-  macros,
-  vitamins,
-  minerals,
-  renalDiet: { ...baseRenalDiet, overallSafetyFlag: "caution" },
-};
-
-describe("<ResultsScreen /> safety rendering", () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  test("renalDiet without overallSafetyFlag renders 'Not assessed', never 'Safe', and does not call Gemini", async () => {
-    const screen = await renderResults(historyParams(baseRenalDiet));
-    expect(screen.getAllByText("Not assessed").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Safe")).toBeNull();
-    expect(gemini.analyzeFood).not.toHaveBeenCalled();
-    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
-  });
-
-  test("overallSafetyFlag 'caution' renders 'Use with caution'", async () => {
-    const screen = await renderResults(historyParams({ ...baseRenalDiet, overallSafetyFlag: "caution" }));
-    expect(screen.getAllByText("Use with caution").length).toBeGreaterThan(0);
-  });
-
-  test("no confidence in the data shows no confidence badge", async () => {
-    const screen = await renderResults(historyParams(baseRenalDiet));
-    expect(screen.queryByText(/\d+% confidence/i)).toBeNull();
-    expect(screen.queryByText(/confidence/i)).toBeNull();
-  });
-
-  test("the medical disclaimer banner is present", async () => {
-    const screen = await renderResults(historyParams(baseRenalDiet));
-    expect(screen.getByText("Not medical advice")).toBeTruthy();
-  });
-
-  test("legacy history item with no renalDiet block still renders as unknown", async () => {
-    const screen = await renderResults({ ...historyParams(baseRenalDiet), nutritionData: { food: "Rice" } });
-    expect(screen.getAllByText("Not assessed").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Safe")).toBeNull();
-    expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
-  });
-
-  test("mineral rows format value and unit through i18n", async () => {
-    const screen = await renderResults(historyParams(baseRenalDiet));
-    expect(screen.getAllByText("35 mg").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("50 mg").length).toBeGreaterThan(0);
-    expect(screen.getByText("120 kcal")).toBeTruthy();
-    expect(screen.getAllByText("100 g").length).toBeGreaterThan(0);
-  });
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
-describe("<ResultsScreen /> add to log", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockOnline = true;
-    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+describe("<ResultsScreen /> verified table dish", () => {
+  test("shows the dish, portion, verified source, verdict, headline numbers and the usual-day fit", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+
+    expect(await screen.findByText("Chapati")).toBeTruthy();
+    expect(screen.getByText("2 pieces · 80 g")).toBeTruthy();
+    expect(screen.getByText("Verified numbers, from USDA FoodData Central")).toBeTruthy();
+    expect(mockGetById).toHaveBeenCalledWith("fndds:chapati");
+    // Verdict from verdict.ts: all three medium → Caution, drivers listed.
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/Caution/);
+    expect(screen.getByLabelText("Potassium, 157 mg, Medium")).toBeTruthy();
+    expect(screen.getByLabelText("Phosphorus, 126 mg, Medium")).toBeTruthy();
+    // Usual day 1,420 + 157 of 2,000 mg.
+    expect(
+      await screen.findByLabelText("Potassium: usual day 1,420 plus this portion 157 makes 1,577 of 2,000 mg")
+    ).toBeTruthy();
+    // Protein: usual 34 g + 6.4 g = 40.4 g, over the 40 g limit (results.html shows the same case).
+    expect(screen.getByText("On top of the usual day, this goes over the daily limit for protein.")).toBeTruthy();
+    expect(screen.getByTestId("gauge-protein-bead")).toBeTruthy();
+    // PRAL line and an unknown additive flag (the table has no ingredient list).
+    expect(screen.getByTestId("results-pral")).toBeTruthy();
+    expect(screen.getByTestId("results-additive-unknown")).toBeTruthy();
+    expect(screen.getByLabelText("Change person. Now: Mummy")).toBeTruthy();
   });
 
-  test("two quick taps add the entry once, dated with the device-local day, with no alert", async () => {
-    const screen = await renderResults(historyParams(baseRenalDiet));
-    const button = screen.getByTestId("results-add-to-log");
-    screen.getByText("Add to Daily Log");
-
-    await fireEvent.press(button);
-    await fireEvent.press(button);
-
-    await waitFor(() => expect(foodLogService.addFoodEntry).toHaveBeenCalledTimes(1));
-    const entry = (foodLogService.addFoodEntry as jest.Mock).mock.calls[0][0];
-    expect(entry.date).toBe(toLocalDateString());
-    expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(entry.foodName).toBe("Rice");
-    // The button is disabled and relabelled: that is the confirmation, no alert.
-    await screen.findByText("Added");
-    expect(screen.getByTestId("results-add-to-log")).toBeDisabled();
-    expect(Alert.alert).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("results-log-error")).toBeNull();
+  test("says the portion fits when every nutrient stays within the limit", async () => {
+    mockPeople.usualDayTotals.mockResolvedValue({ ...usualTotals, protein_g: 20 });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Fits on top of the usual day.")).toBeTruthy();
+    expect(screen.queryByTestId("gauge-protein-bead")).toBeNull();
   });
 
-  test("a storage failure shows an inline notice instead of an alert and keeps the button usable", async () => {
-    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
-    (foodLogService.addFoodEntry as jest.Mock).mockRejectedValueOnce(new Error("disk full"));
-    const screen = await renderResults(historyParams(baseRenalDiet));
-
-    await fireEvent.press(screen.getByTestId("results-add-to-log"));
-
-    const notice = await screen.findByTestId("results-log-error");
-    expect(within(notice).getByText("Failed to add food entry")).toBeTruthy();
-    expect(Alert.alert).not.toHaveBeenCalled();
-    expect(screen.getByText("Add to Daily Log")).toBeTruthy();
-
-    // The next tap clears the notice and succeeds.
-    await fireEvent.press(screen.getByTestId("results-add-to-log"));
-    await screen.findByText("Added");
-    expect(screen.queryByTestId("results-log-error")).toBeNull();
-    expect(foodLogService.addFoodEntry).toHaveBeenCalledTimes(2);
+  test("loads the AI explanation after the numbers and marks it as written by AI", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Chapati has a medium amount of potassium.")).toBeTruthy();
+    expect(screen.getByText("Written by AI")).toBeTruthy();
+    const input = mockExplain.mock.calls[0][0];
+    expect(input).toMatchObject({ dishName: "Chapati", grams: 80, isEstimate: false, language: "en" });
+    expect(input.dayFit.potassium.status).toBe("within");
+    expect(input.dayFit.protein.status).toBe("over");
   });
 
-  test("a legacy item without nutrient values is never logged; the reason shows inline", async () => {
-    const screen = await renderResults({ ...historyParams(baseRenalDiet), nutritionData: { food: "Rice" } });
-
-    await fireEvent.press(screen.getByTestId("results-add-to-log"));
-
-    const notice = await screen.findByTestId("results-log-error");
-    expect(within(notice).getByText("This item has no nutrient values to log. Analyse it again first.")).toBeTruthy();
-    expect(foodLogService.addFoodEntry).not.toHaveBeenCalled();
-    expect(Alert.alert).not.toHaveBeenCalled();
-  });
-});
-
-describe("<ResultsScreen /> analysis flow", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockOnline = true;
-    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  test("an explanation that fails shows nothing", async () => {
+    mockExplain.mockResolvedValue({ text: null });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
+    await waitFor(() => expect(mockExplain).toHaveBeenCalled());
+    expect(screen.queryByText("What this means")).toBeNull();
+    expect(screen.queryByText("Written by AI")).toBeNull();
   });
 
-  test("source 'text' analyses once with (searchText, weight, 'g') and saves history without a summary", async () => {
-    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
+  test("offline: the local numbers render and the explanation is skipped", async () => {
+    mockOnline = false;
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Chapati")).toBeTruthy();
+    expect(screen.getByLabelText("Potassium, 157 mg, Medium")).toBeTruthy();
+    expect(mockExplain).not.toHaveBeenCalled();
+  });
 
-    const screen = await renderResults({ source: "text", weight: 150, searchText: "rice" });
+  test("Save writes the analysis to history and flips to Saved", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
+    await fireEvent.press(screen.getByTestId("results-save"));
 
-    await screen.findAllByText("Use with caution");
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledWith("rice", 150, "g");
-    expect(gemini.analyzeFood).not.toHaveBeenCalled();
-
-    await waitFor(() => expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1));
-    const saved = (searchHistoryService.saveSearch as jest.Mock).mock.calls[0][0];
-    expect("summary" in saved).toBe(false);
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const saved = mockSaveSearch.mock.calls[0][0];
     expect(saved).toMatchObject({
-      foodName: "Rice",
-      calories: 120,
-      confidence: 0.9,
-      weight: 150,
-      searchText: "rice",
-      searchType: "text_search",
-      nutritionData: { macros, vitamins, minerals, renalDiet: analysisResult.renalDiet },
+      foodName: "Chapati",
+      weight: 80,
+      imageUri: "file:///p.jpg",
+      searchType: "food_scan",
+      analysis: { foodId: "fndds:chapati", grams: 80, source: "camera", band: "medium", dishNameGu: "રોટલી" },
     });
-    expect(screen.getByText("90% confidence")).toBeTruthy();
-    // The default mock resolves null (history write failed): the result stays, with a warning.
-    await screen.findByTestId("results-history-warning");
-    expect(screen.getByText("This analysis could not be saved to your history.")).toBeTruthy();
+    expect(saved.nutritionData.minerals.potassium).toBeCloseTo(156.8);
+    expect(saved.nutritionData.renalDiet.overallSafetyFlag).toBe("caution");
   });
 
-  test("a history item that saved shows no history warning", async () => {
-    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
-    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-9");
-
-    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
-
-    await screen.findAllByText("Use with caution");
-    await waitFor(() => expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId("results-history-warning")).toBeNull();
+  test("a failed save says so where the user is looking", async () => {
+    mockSaveSearch.mockResolvedValue(null);
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Couldn’t save this check to history. Try again.")).toBeTruthy();
   });
 
-  test("links the generated hero image to the history item saved for this analysis", async () => {
-    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
-    (searchHistoryService.saveSearch as jest.Mock).mockResolvedValueOnce("hist-1");
-    (generateFoodImage as jest.Mock).mockResolvedValueOnce("file:///x.png");
-
-    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
-
-    await waitFor(() =>
-      expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledWith("hist-1", "file:///x.png")
-    );
-    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledTimes(1);
-    expect(searchHistoryService.saveSearch).toHaveBeenCalledTimes(1);
-    expect((searchHistoryService.saveSearch as jest.Mock).mock.calls[0][0].foodName).toBe("Rice");
-    expect(screen.getAllByText("Use with caution").length).toBeGreaterThan(0);
-    expect(Alert.alert).not.toHaveBeenCalled();
+  test("Add to usual day adds the food for the active person", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
+    await fireEvent.press(await screen.findByTestId("results-add-usual"));
+    expect(mockPeople.addUsualDayItem).toHaveBeenCalledWith("p1", { foodId: "fndds:chapati", grams: 80 });
+    expect(await screen.findByText("Added to usual day")).toBeTruthy();
   });
 
-  test("a history item without an image links its generated hero image by historyId, with no model call", async () => {
-    (generateFoodImage as jest.Mock).mockResolvedValueOnce("file:///y.png");
+  test("Not this dish goes back to the dish confirmation; Scan again restarts at the camera", async () => {
+    const confirmParams = { photoUri: "file:///p.jpg" };
+    const navigation = makeNavigation([
+      { name: "Home" },
+      { name: "Confirm", params: confirmParams },
+      { name: "Portion" },
+      { name: "Results" },
+    ]);
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
 
-    await renderResults(historyParams(baseRenalDiet, { historyId: "h-42" }));
+    await fireEvent.press(screen.getByTestId("results-not-this"));
+    expect(navigation.popTo).toHaveBeenCalledWith("Confirm", confirmParams);
 
-    await waitFor(() =>
-      expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledWith("h-42", "file:///y.png")
-    );
-    expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
-    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
-    expect(gemini.analyzeFood).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId("results-scan-again"));
+    expect(navigation.reset).toHaveBeenCalledWith({ index: 1, routes: [{ name: "Home" }, { name: "Camera" }] });
   });
 
-  test("a failed analysis shows the error state with no alert; Try again re-runs it, Back goes back", async () => {
-    jest.spyOn(console, "error").mockImplementation(() => {}); // logger.error is expected here
-    (gemini.analyzeFoodFromText as jest.Mock)
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValueOnce(analysisResult);
-    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
-
-    await screen.findByText("Try again");
-    expect(screen.getByText("Analysis Failed")).toBeTruthy();
-    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
-    expect(Alert.alert).not.toHaveBeenCalled();
-    expect(searchHistoryService.saveSearch).not.toHaveBeenCalled();
-
-    await fireEvent.press(screen.getByText("Back"));
-    expect(navigation.goBack).toHaveBeenCalledTimes(1);
-
-    await fireEvent.press(screen.getByText("Try again"));
-    await screen.findAllByText("Use with caution");
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(2);
-    expect(Alert.alert).not.toHaveBeenCalled();
-  });
-
-  test("an unreadable photo shows the image-processing title, not an AI error", async () => {
-    jest.spyOn(console, "error").mockImplementation(() => {});
-    const screen = await renderResults({ source: "camera", weight: 100, imageUri: undefined });
-
-    await screen.findByText("Try again");
-    expect(screen.getByText("Image Processing Error")).toBeTruthy();
-    expect(gemini.analyzeFood).not.toHaveBeenCalled();
-    expect(Alert.alert).not.toHaveBeenCalled();
+  test("Gujarati: the table's Gujarati name and translated labels", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("રોટલી")).toBeTruthy();
+    expect(screen.getByText("2 નંગ · 80 ગ્રા")).toBeTruthy();
+    expect(screen.getByText("ચકાસેલા આંકડા, USDA FoodData Central માંથી")).toBeTruthy();
+    expect(screen.getByText("સાચવો")).toBeTruthy();
   });
 });
 
-describe("<ResultsScreen /> offline", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    mockOnline = true;
-  });
+describe("<ResultsScreen /> unknown values are never safe", () => {
+  test("a missing potassium value makes the verdict unknown and the card 'Not available'", async () => {
+    mockGetById.mockResolvedValue({
+      ...chapati,
+      per100g: nutrients({ protein_g: 2, potassium_mg: null, phosphorus_mg: 20, sodium_mg: 10 }),
+    });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    await screen.findByText("Chapati");
 
-  test("offline at mount never calls the model and shows the network error", async () => {
-    mockOnline = false;
-    const screen = await renderResults({ source: "text", weight: 100, searchText: "rice" });
-
-    expect(screen.getByText("Analysis Failed")).toBeTruthy();
-    expect(screen.getByText("No internet connection. Connect and try again.")).toBeTruthy();
-    expect(screen.getByText("Try again")).toBeTruthy();
-    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
-    expect(gemini.analyzeFood).not.toHaveBeenCalled();
-    expect(screen.queryByText("Analyzing your food...")).toBeNull();
-  });
-
-  test("coming back online retries exactly once", async () => {
-    mockOnline = false;
-    (gemini.analyzeFoodFromText as jest.Mock).mockResolvedValueOnce(analysisResult);
-    const params = { source: "text", weight: 100, searchText: "rice" };
-    const screen = await renderResults(params);
-    expect(gemini.analyzeFoodFromText).not.toHaveBeenCalled();
-
-    mockOnline = true;
-    await screen.rerender(resultsElement(params));
-
-    await screen.findAllByText("Use with caution");
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledWith("rice", 100, "g");
-
-    // A further re-render with the same connection state must not analyse again.
-    await screen.rerender(resultsElement(params));
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Not available/);
+    expect(screen.getByLabelText("Potassium. Not available")).toBeTruthy();
+    expect(screen.queryByText("Safe")).toBeNull();
+    // Full nutrition: oxalate and purines are always "Not available"; unknown rows say so too.
+    await fireEvent.press(screen.getByTestId("results-full-toggle"));
+    expect(screen.getByLabelText("Oxalates: Not available")).toBeTruthy();
+    expect(screen.getByLabelText("Purines: Not available")).toBeTruthy();
+    // The full-nutrition row and the potassium gauge both say it.
+    expect(screen.getAllByLabelText("Potassium: Not available").length).toBe(2);
+    expect(screen.getByLabelText("Calories: Not available")).toBeTruthy();
   });
 
-  test("a network failure while online retries by itself only after an offline → online transition", async () => {
-    jest.spyOn(console, "error").mockImplementation(() => {});
-    (gemini.analyzeFoodFromText as jest.Mock)
-      .mockRejectedValueOnce(new AiError("network", "offline"))
-      .mockResolvedValueOnce(analysisResult);
-    const params = { source: "text", weight: 100, searchText: "rice" };
-    const screen = await renderResults(params);
+  test("an empty usual day shows unknown gauges and a set-up action, not a fit", async () => {
+    mockPeople.listUsualDay.mockResolvedValue([]);
+    mockPeople.usualDayTotals.mockResolvedValue({
+      calories: null,
+      potassium_mg: null,
+      phosphorus_mg: null,
+      sodium_mg: null,
+      protein_g: null,
+    });
+    const navigation = makeNavigation();
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Set up the usual day to see whether this fits today.")).toBeTruthy();
+    expect(screen.getByLabelText("Potassium: Not available")).toBeTruthy();
+    expect(screen.queryByText("Fits on top of the usual day.")).toBeNull();
+    await fireEvent.press(screen.getByText("Set up usual day"));
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+  });
 
-    await screen.findByText("No internet connection. Connect and try again.");
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+  test("no active person: asks who the check is for", async () => {
+    mockPeople.getActivePerson.mockResolvedValue(null);
+    const navigation = makeNavigation();
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Choose who this check is for to see the room left today.")).toBeTruthy();
+    expect(screen.queryByTestId("results-add-usual")).toBeNull();
+    await fireEvent.press(screen.getByText("Choose a person"));
+    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+  });
+});
 
-    mockOnline = false;
-    await screen.rerender(resultsElement(params));
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(1);
+describe("<ResultsScreen /> estimates and labels", () => {
+  test("a model estimate is flagged, approximate and checks the ingredients for phosphate additives", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({ source: "camera", weight: 150, grams: 150, foodId: null, modelEstimate: estimate })}
+      />
+    );
+    expect(await screen.findByText("Handvo")).toBeTruthy();
+    expect(mockGetById).not.toHaveBeenCalled();
+    expect(screen.getByText("AI estimate, not verified")).toBeTruthy();
+    expect(screen.getByText(/these numbers are the AI’s guess/)).toBeTruthy();
+    expect(screen.getByText("≈150")).toBeTruthy();
+    expect(screen.getByTestId("results-additive-present")).toBeTruthy();
+    // No food-table row: it cannot be added to the usual day.
+    expect(screen.queryByTestId("results-add-usual")).toBeNull();
+  });
 
-    mockOnline = true;
-    await screen.rerender(resultsElement(params));
-    await screen.findAllByText("Use with caution");
-    expect(gemini.analyzeFoodFromText).toHaveBeenCalledTimes(2);
+  test("a package label reads as label data, never as an AI estimate", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          source: "barcode",
+          weight: 19,
+          grams: 19,
+          foodId: null,
+          modelEstimate: {
+            ...estimate,
+            dishName: "American slices",
+            per100g: { ...estimate.per100g, phosphorus_mg: null },
+          },
+        })}
+      />
+    );
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    expect(screen.getByText("From the package label")).toBeTruthy();
+    expect(screen.queryByText("AI estimate, not verified")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.getByLabelText("Phosphorus. Not available. US labels rarely list phosphorus")).toBeTruthy();
+  });
+});
+
+describe("<ResultsScreen /> states", () => {
+  test("a failed table read shows Try again and Back", async () => {
+    mockGetById.mockRejectedValueOnce(new Error("disk"));
+    const navigation = makeNavigation();
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("The numbers for this dish didn’t load; please try again.")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(await screen.findByText("Chapati")).toBeTruthy();
+    expect(mockGetById).toHaveBeenCalledTimes(2);
+  });
+
+  test("a dish no longer in the table offers Back only", async () => {
+    mockGetById.mockResolvedValue(null);
+    const navigation = makeNavigation();
+    const screen = await render(<ResultsScreen navigation={navigation} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("This dish is no longer in the food table.")).toBeTruthy();
+    expect(screen.queryByText("Try again")).toBeNull();
+    // Header pill and the error state's own Back button.
+    expect(screen.getAllByLabelText("Back")).toHaveLength(2);
+    await fireEvent.press(screen.getAllByLabelText("Back")[1]);
+    expect(navigation.goBack).toHaveBeenCalled();
+  });
+
+  test("params without numbers or a dish cannot be opened", async () => {
+    const screen = await render(
+      <ResultsScreen navigation={makeNavigation()} route={routeOf({ source: "camera", weight: 100 })} />
+    );
+    expect(screen.getByText("This check can’t be opened any more. Check the dish again.")).toBeTruthy();
+  });
+});
+
+describe("<ResultsScreen /> legacy history items", () => {
+  const legacy = {
+    food: "Old dal",
+    calories: 180,
+    macros: { protein: 9, carbs: 20, fat: 4, fiber: 3, sugar: 1 },
+    vitamins: {},
+    minerals: { potassium: 420, phosphorus: 150, sodium: 300, calcium: 30 },
+    renalDiet: { overallSafetyFlag: "safe", potassiumLevel: "low" },
+  } as unknown as NutritionData;
+
+  test("are recomputed by the same verdict functions, flagged as an earlier AI analysis, already saved", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({ source: "history", weight: 200, nutritionData: legacy, foodName: "Old dal", historyId: "h9" })}
+      />
+    );
+    expect(await screen.findByText("Old dal")).toBeTruthy();
+    expect(screen.getByText("Earlier AI analysis, not verified")).toBeTruthy();
+    // The stored "safe" flag is ignored: 420 mg potassium is high → Avoid.
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/Avoid/);
+    expect(screen.queryByText("Safe")).toBeNull();
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(mockGetById).not.toHaveBeenCalled();
+  });
+
+  test("a legacy item without minerals is unknown, not safe", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          source: "history",
+          weight: 100,
+          nutritionData: { food: "Mystery", calories: 100, macros: {} } as unknown as NutritionData,
+          historyId: "h1",
+        })}
+      />
+    );
+    expect(await screen.findByText("Mystery")).toBeTruthy();
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Not available/);
+    expect(screen.queryByText("Safe")).toBeNull();
   });
 });

@@ -1,229 +1,265 @@
 import React from "react";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import "../../i18n/i18n";
+import i18n from "../../i18n/i18n";
 import HomeScreen from "../HomeScreen";
-import searchHistoryService from "../../services/searchHistoryService";
-import { findAnyCachedImage, generateFoodImage } from "../../services/imageGenerationService";
 import type { SearchHistoryItem } from "../../types/searchHistory";
 
-// Flipped per test; the mock factory below only reads it when `useIsOnline()` is called.
 let mockOnline = true;
+const mockPeople = {
+  getActivePerson: jest.fn(),
+  usualDayTotals: jest.fn(),
+  getLimits: jest.fn(),
+  listUsualDay: jest.fn(),
+  createPerson: jest.fn(),
+};
+const mockHistory = jest.fn();
 
-// A stored scan whose nutritionData has no renalDiet block (older or malformed entry).
-const mockItemWithoutRenalDiet = {
-  id: "1",
-  timestamp: Date.now(),
-  imageUri: "file:///scan.jpg",
-  weight: 100,
-  foodName: "Mystery Curry",
-  calories: 250,
-  confidence: 0.8,
-  nutritionData: {
-    macros: { protein: 1, carbs: 1, fat: 1, fiber: 1, sugar: 1 },
-    vitamins: {},
-    minerals: {},
-    // renalDiet deliberately missing
+jest.mock("../../services/peopleService", () => ({
+  __esModule: true,
+  default: {
+    getActivePerson: (...a: unknown[]) => mockPeople.getActivePerson(...a),
+    usualDayTotals: (...a: unknown[]) => mockPeople.usualDayTotals(...a),
+    getLimits: (...a: unknown[]) => mockPeople.getLimits(...a),
+    listUsualDay: (...a: unknown[]) => mockPeople.listUsualDay(...a),
+    createPerson: (...a: unknown[]) => mockPeople.createPerson(...a),
   },
-  summary: {
-    macros: { protein: 1, carbs: 1, fat: 1, fiber: 1, sugar: 1 },
-    vitamins: [],
-    minerals: [],
-    warnings: [],
-    tips: [],
-  },
-} as unknown as SearchHistoryItem;
-
-// Two text searches for the same food, neither with an image: one generation should serve both.
-const mockTextItems = [
-  { ...mockItemWithoutRenalDiet, id: "2", imageUri: "", searchText: "dal", foodName: "Dal" },
-  { ...mockItemWithoutRenalDiet, id: "3", imageUri: "", searchText: "dal 200g", foodName: "Dal 200g" },
-] as unknown as SearchHistoryItem[];
-
+}));
 jest.mock("../../services/searchHistoryService", () => ({
   __esModule: true,
   default: {
-    getSearchHistory: jest.fn(() => Promise.resolve([mockItemWithoutRenalDiet])),
-    getSearchStats: jest.fn(() => Promise.resolve({ totalSearches: 1, thisWeek: 1, thisMonth: 1 })),
-    updateGeneratedImageUrl: jest.fn(() => Promise.resolve()),
-    updateImageForSameFood: jest.fn(() => Promise.resolve()),
-    findGeneratedImageForFood: jest.fn(() => Promise.resolve(null)),
+    getSearchHistory: (...a: unknown[]) => mockHistory(...a),
+    formatTimestamp: () => "12:40",
   },
 }));
-
-jest.mock("../../services/imageGenerationService", () => ({
-  __esModule: true,
-  findAnyCachedImage: jest.fn(() => Promise.resolve(null)),
-  generateFoodImage: jest.fn(() => Promise.resolve(null)),
-}));
-
-jest.mock("../../network/NetworkProvider", () => ({
-  useIsOnline: () => mockOnline,
-}));
-
+jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-
+jest.mock("expo-haptics", () => ({
+  __esModule: true,
+  impactAsync: jest.fn(() => Promise.resolve()),
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
+}));
 jest.mock("@react-navigation/native", () => ({
-  useFocusEffect: (cb: () => void) => {
+  useFocusEffect: (cb: () => void | (() => void)) => {
     const ReactModule = jest.requireActual<typeof import("react")>("react");
-    ReactModule.useEffect(() => {
-      cb();
-    }, [cb]);
+    ReactModule.useEffect(() => cb(), [cb]);
   },
 }));
 
+const mummy = { id: "p1", name: "Mummy", createdAt: "2026-10-01T00:00:00Z" };
+const limits = { calories: 2000, potassium: 2000, phosphorus: 800, sodium: 2000, protein: 40 };
+const totals = { calories: 1500, potassium_mg: 1420, phosphorus_mg: 610, sodium_mg: 1560, protein_g: 34 };
+const unknownTotals = { calories: null, potassium_mg: null, phosphorus_mg: null, sodium_mg: null, protein_g: null };
+
+const newItem = {
+  id: "h1",
+  timestamp: 2,
+  imageUri: "file:///p.jpg",
+  weight: 80,
+  foodName: "Chapati",
+  calories: 240,
+  nutritionData: {},
+  analysis: { foodId: "fndds:chapati", grams: 80, source: "camera", dishNameGu: "રોટલી", band: "medium" },
+} as unknown as SearchHistoryItem;
+
+// An older item: the analysis lives in nutritionData only, and its renalDiet is missing.
+const legacyItem = {
+  id: "h2",
+  timestamp: 1,
+  imageUri: "",
+  weight: 100,
+  foodName: "Mystery Curry",
+  calories: 250,
+  nutritionData: { macros: { protein: 1 }, vitamins: {}, minerals: {} },
+} as unknown as SearchHistoryItem;
+
+function makeNavigation() {
+  return { navigate: jest.fn() } as any;
+}
 const route = { key: "h", name: "Home", params: undefined } as any;
 
-afterEach(() => {
+beforeEach(async () => {
   mockOnline = true;
+  mockPeople.getActivePerson.mockReset().mockResolvedValue(mummy);
+  mockPeople.usualDayTotals.mockReset().mockResolvedValue(totals);
+  mockPeople.getLimits.mockReset().mockResolvedValue(limits);
+  mockPeople.listUsualDay.mockReset().mockResolvedValue([{ id: "i1" }]);
+  mockPeople.createPerson.mockReset().mockResolvedValue(mummy);
+  mockHistory.mockReset().mockResolvedValue([newItem, legacyItem]);
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await i18n.changeLanguage("en");
 });
 
-describe("<HomeScreen /> safety labels", () => {
-  test("a history item without renalDiet is shown as 'Not assessed', never 'Safe'", async () => {
-    const navigation = { navigate: jest.fn() } as any;
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe("<HomeScreen /> usual day", () => {
+  test("shows the active person's usual day as four gauges with what is left", async () => {
+    const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
 
-    await screen.findByText("Mystery Curry");
-    await screen.findByText("Not assessed");
-    // The badge carries the same text as its accessibility label (never colour-only).
-    expect(screen.getAllByLabelText("Not assessed").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+    expect(screen.getByLabelText("Potassium 1,420 of 2,000 mg")).toBeTruthy();
+    expect(screen.getByLabelText("Phosphorus 610 of 800 mg")).toBeTruthy();
+    expect(screen.getByLabelText("Sodium 1,560 of 2,000 mg")).toBeTruthy();
+    expect(screen.getByLabelText("Protein 34 of 40 g")).toBeTruthy();
+    expect(screen.getByText("580 left")).toBeTruthy();
 
-    expect(screen.queryByText("Safe to eat")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Change person. Now: Mummy"));
+    expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");
+    await fireEvent.press(screen.getByText("Edit"));
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+  });
+
+  test("an empty usual day is 'Not set', never zero, with a set-up action", async () => {
+    mockPeople.listUsualDay.mockResolvedValue([]);
+    mockPeople.usualDayTotals.mockResolvedValue(unknownTotals);
+    const navigation = makeNavigation();
+    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
+
+    expect(await screen.findByText(/Not set yet\. Add what Mummy eats/)).toBeTruthy();
+    expect(screen.getAllByText("Not set")).toHaveLength(4);
+    expect(screen.getByLabelText("Potassium: Not set")).toBeTruthy();
+    expect(screen.queryByText(/left$/)).toBeNull();
+    await fireEvent.press(screen.getByText("Set up usual day"));
+    expect(navigation.navigate).toHaveBeenCalledWith("UsualDay", { personId: "p1" });
+  });
+
+  test("first run: no person yet, create one inline", async () => {
+    mockPeople.getActivePerson.mockResolvedValueOnce(null);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("Who is NutriScan for?")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("home-add-person"));
+    expect(screen.getByText("Enter a name.")).toBeTruthy();
+    expect(mockPeople.createPerson).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByLabelText("Name"), " Mummy ");
+    await fireEvent.press(screen.getByTestId("home-add-person"));
+    expect(mockPeople.createPerson).toHaveBeenCalledWith("Mummy");
+    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+  });
+
+  test("a failed read is an error with Try again, not an empty day", async () => {
+    mockPeople.getActivePerson.mockRejectedValueOnce(new Error("db"));
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("Couldn’t load the usual day.")).toBeTruthy();
+    await fireEvent.press(screen.getAllByText("Try again")[0]);
+    expect(await screen.findByText("Mummy’s usual day")).toBeTruthy();
+  });
+
+  test("loading shows skeletons for the gauges and the list", async () => {
+    mockPeople.getActivePerson.mockReturnValue(new Promise(() => {}));
+    mockHistory.mockReturnValue(new Promise(() => {}));
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(screen.getByLabelText("Loading the usual day")).toBeTruthy();
+    expect(screen.getByLabelText("Loading your history...")).toBeTruthy();
+  });
+});
+
+describe("<HomeScreen /> recent checks", () => {
+  test("rows show the dish, grams, the verdict word and time; a legacy item without data is unknown", async () => {
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("Chapati")).toBeTruthy();
+    expect(screen.getByLabelText("Chapati, 80 g, Caution, 12:40")).toBeTruthy();
+    expect(screen.getByLabelText("Mystery Curry, 100 g, Not available, 12:40")).toBeTruthy();
     expect(screen.queryByText("Safe")).toBeNull();
   });
 
-  test("no hardcoded name in the greeting", async () => {
-    const navigation = { navigate: jest.fn() } as any;
+  test("a new item opens Results with the stored analysis to recompute", async () => {
+    const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-    await screen.findByText("Mystery Curry");
-    expect(screen.queryByText(/Nishant/)).toBeNull();
+    await fireEvent.press(await screen.findByText("Chapati"));
+    expect(navigation.navigate).toHaveBeenCalledWith("Results", {
+      source: "camera",
+      weight: 80,
+      grams: 80,
+      foodId: "fndds:chapati",
+      modelEstimate: undefined,
+      barcode: undefined,
+      photoUri: "file:///p.jpg",
+      foodName: "Chapati",
+      historyId: "h1",
+    });
   });
-});
 
-describe("<HomeScreen /> opening a history item", () => {
-  test("navigates to Results with the stored analysis, not display fields", async () => {
-    const navigation = { navigate: jest.fn() } as any;
+  test("an older item opens Results with its stored nutrition data", async () => {
+    const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-
     await fireEvent.press(await screen.findByText("Mystery Curry"));
+    const [name, params] = navigation.navigate.mock.calls[0];
+    expect(name).toBe("Results");
+    expect(params).toMatchObject({ source: "history", weight: 100, foodName: "Mystery Curry", historyId: "h2" });
+    expect(params.nutritionData).toMatchObject({ food: "Mystery Curry", calories: 250 });
+  });
 
-    expect(navigation.navigate).toHaveBeenCalledTimes(1);
-    const [routeName, params] = navigation.navigate.mock.calls[0];
-    expect(routeName).toBe("Results");
-    expect(params).toMatchObject({
-      source: "history",
-      historyId: "1",
-      foodName: "Mystery Curry",
-      weight: 100,
-      imageUri: "file:///scan.jpg",
-      nutritionData: { food: "Mystery Curry", calories: 250, confidence: 0.8, weight: 100 },
-    });
-    expect(params).not.toHaveProperty("calories");
-    expect(params).not.toHaveProperty("confidence");
-    expect(params).not.toHaveProperty("summary");
+  test("no checks yet: one sentence pointing at the dock", async () => {
+    mockHistory.mockResolvedValue([]);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText(/No checks yet/)).toBeTruthy();
+  });
+
+  test("history that fails to load is an error with Try again", async () => {
+    mockHistory.mockRejectedValueOnce(new Error("storage"));
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("Couldn’t load your recent checks.")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(await screen.findByText("Chapati")).toBeTruthy();
   });
 });
 
-describe("<HomeScreen /> history thumbnails", () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  test("generates one image per food and persists it sequentially (same-food first, then the item)", async () => {
-    (searchHistoryService.getSearchHistory as jest.Mock).mockResolvedValueOnce(mockTextItems);
-    (generateFoodImage as jest.Mock).mockResolvedValueOnce("file:///dal.png");
-
-    const navigation = { navigate: jest.fn() } as any;
+describe("<HomeScreen /> dock and tiles", () => {
+  test("dock and tiles go to their screens", async () => {
+    const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-    await screen.findByText("Dal");
-
-    await waitFor(() => expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenCalledTimes(2));
-    expect(generateFoodImage).toHaveBeenCalledTimes(1);
-    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenNthCalledWith(1, "2", "file:///dal.png");
-    expect(searchHistoryService.updateGeneratedImageUrl).toHaveBeenNthCalledWith(2, "3", "file:///dal.png");
-
-    // For each item the same-food write completes before the item write starts.
-    const sameFood = (searchHistoryService.updateImageForSameFood as jest.Mock).mock.invocationCallOrder;
-    const perItem = (searchHistoryService.updateGeneratedImageUrl as jest.Mock).mock.invocationCallOrder;
-    expect(sameFood[0]).toBeLessThan(perItem[0]);
-    expect(perItem[0]).toBeLessThan(sameFood[1]);
-    expect(sameFood[1]).toBeLessThan(perItem[1]);
-  });
-});
-
-describe("<HomeScreen /> loading and load failures", () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  test("renders the dashboard immediately; stats show a spinner (not 0) while history loads", async () => {
-    // A load that never settles keeps the screen in its loading state.
-    (searchHistoryService.getSearchHistory as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
-
-    const navigation = { navigate: jest.fn() } as any;
-    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-
-    screen.getByText("Hello 👋");
-    screen.getByText("Camera Scan");
-    screen.getByText("Text Search");
-    screen.getByText("Loading your history...");
-    expect(screen.queryByText("0")).toBeNull();
-    // One small spinner per stat card plus the inline loading state, each labelled.
-    expect(screen.getAllByLabelText("Loading...").length).toBeGreaterThanOrEqual(3);
-    expect(screen.queryByText("View All")).toBeNull();
+    await screen.findByText("Chapati");
+    await fireEvent.press(screen.getByTestId("dock-shutter"));
+    await fireEvent.press(screen.getByTestId("dock-type"));
+    await fireEvent.press(screen.getByTestId("dock-barcode"));
+    await fireEvent.press(screen.getByTestId("tile-recipes"));
+    await fireEvent.press(screen.getByTestId("tile-reminders"));
+    await fireEvent.press(screen.getByTestId("tile-settings"));
+    expect(navigation.navigate.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      "Camera",
+      "TextSearch",
+      "Barcode",
+      "RecipeSearch",
+      "Reminders",
+      "Settings",
+    ]);
+    expect(screen.getByLabelText("Take a photo")).toBeTruthy();
+    expect(screen.getByLabelText("Check a food")).toBeTruthy();
   });
 
-  test("a rejected history load shows the error with retry; retry reloads and renders the items", async () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    (searchHistoryService.getSearchHistory as jest.Mock).mockRejectedValueOnce(new Error("storage down"));
-
-    const navigation = { navigate: jest.fn() } as any;
-    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-
-    await screen.findByText("Couldn't load your scans.");
-    const retry = screen.getByText("Try again");
-    // Stats never fall back to 0 on a failure.
-    expect(screen.getAllByText("Not available")).toHaveLength(3);
-    expect(screen.queryByText("No scans yet")).toBeNull();
-    expect(screen.queryByText("Mystery Curry")).toBeNull();
-    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalled();
-
-    await fireEvent.press(retry);
-
-    expect(searchHistoryService.getSearchHistory).toHaveBeenCalledTimes(2);
-    await screen.findByText("Mystery Curry");
-    expect(screen.queryByText("Couldn't load your scans.")).toBeNull();
-    expect(screen.queryByText("Not available")).toBeNull();
-    screen.getByText("View All");
-    warn.mockRestore();
-  });
-
-  test("offline: image-less items use the cache only, never the image model", async () => {
+  test("offline: the shutter is off with a note; typing and history still work", async () => {
     mockOnline = false;
-    (searchHistoryService.getSearchHistory as jest.Mock).mockResolvedValueOnce(mockTextItems);
-
-    const navigation = { navigate: jest.fn() } as any;
+    const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-    await screen.findByText("Dal");
-
-    await waitFor(() => expect(findAnyCachedImage).toHaveBeenCalledTimes(2));
-    expect(generateFoodImage).not.toHaveBeenCalled();
-    expect(searchHistoryService.updateGeneratedImageUrl).not.toHaveBeenCalled();
-    screen.getByTestId("offline-banner");
+    expect(await screen.findByText("Chapati")).toBeTruthy();
+    expect(screen.getByTestId("offline-banner")).toBeTruthy();
+    expect(screen.getByText("Photo checks need a connection. Typing a dish still searches the table.")).toBeTruthy();
+    expect(screen.getByTestId("dock-shutter").props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(screen.getByTestId("dock-type"));
+    expect(navigation.navigate).toHaveBeenCalledWith("TextSearch");
   });
+});
 
-  test("the meaningless '+N' badge next to 'This Week' is gone", async () => {
-    (searchHistoryService.getSearchStats as jest.Mock).mockResolvedValueOnce({
-      totalSearches: 12,
-      thisWeek: 5,
-      thisMonth: 9,
-    });
-
-    const navigation = { navigate: jest.fn() } as any;
-    const screen = await render(<HomeScreen navigation={navigation} route={route} />);
-    await screen.findByText("Mystery Curry");
-
-    screen.getByText("12");
-    screen.getByText("5");
-    screen.getByText("9");
-    expect(screen.queryByText(/^\+/)).toBeNull();
+describe("<HomeScreen /> Gujarati", () => {
+  test("Gujarati labels and the table's Gujarati dish name", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByText("Mummyનો સામાન્ય દિવસ")).toBeTruthy();
+    expect(screen.getByText("તાજેતરની તપાસ")).toBeTruthy();
+    expect(screen.getByText("રોટલી")).toBeTruthy();
+    expect(screen.getByText("ફોટો લો")).toBeTruthy();
   });
+});
+
+test("no hardcoded person name or greeting", async () => {
+  mockPeople.getActivePerson.mockResolvedValue({ ...mummy, name: "Ba" });
+  const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+  await waitFor(() => expect(screen.getByText("Ba’s usual day")).toBeTruthy());
+  expect(screen.queryByText(/Mummy|Nishant/)).toBeNull();
 });

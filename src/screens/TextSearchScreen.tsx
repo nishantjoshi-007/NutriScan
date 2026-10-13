@@ -1,195 +1,259 @@
-import React, { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
+import React, { useCallback, useEffect, useState } from "react";
+import { FlatList, View } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
-import { useIsOnline } from "../network/NetworkProvider";
 import type { ScreenProps } from "../types/navigation";
-import { QUICK_WEIGHTS, sanitizeNumericInput, validateWeightInput } from "../utils/weight";
-import { makeStyles } from "../theme/ThemeProvider";
+import type { SearchHistoryItem } from "../types/searchHistory";
+import foodTableService, { type SearchCandidate } from "../services/foodTableService";
+import searchHistoryService from "../services/searchHistoryService";
+import { useIsOnline } from "../network/NetworkProvider";
+import { useActivePerson } from "../hooks/useActivePerson";
+import { appLanguage } from "../utils/dishAnalysis";
+import { logger } from "../utils/logger";
+import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
   Button,
-  Card,
-  Chip,
-  FOOTER_SPACE,
+  ErrorState,
   FooterBar,
+  IconButton,
   Input,
   Notice,
+  PersonChip,
   Screen,
   ScreenHeader,
-  SectionHeader,
+  SourceLine,
 } from "../components/ui";
+import { ListCard, ListRow, SourceTag } from "../components/CheckRows";
 
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+/** Wait this long after the last keystroke before searching the table. */
+export const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_LIMIT = 12;
+const RECENT_LIMIT = 5;
 
-/** Used when the optional weight field is left empty (see `textSearch.weightSubtitle`). */
-const DEFAULT_WEIGHT_G = 100;
-
-/**
- * Quick suggestions. `name` is the English value appended to the description and sent to the
- * model; the visible chip label comes from `textSearch.quick.<slug>`.
- */
-export const QUICK_SUGGESTIONS: readonly { slug: string; name: string; icon: IoniconName }[] = [
-  { slug: "apple", name: "Apple", icon: "nutrition" },
-  { slug: "dal", name: "Dal", icon: "cafe-outline" },
-  { slug: "roti", name: "Roti", icon: "pizza-outline" },
-  { slug: "rice", name: "Rice", icon: "restaurant" },
-  { slug: "yogurt", name: "Yogurt", icon: "water-outline" },
-  { slug: "paneer", name: "Paneer", icon: "cube-outline" },
-];
+type Search = { query: string; hits: SearchCandidate[]; failed: boolean };
 
 const useStyles = makeStyles((t) => ({
-  flex: { flex: 1 },
-  section: { marginTop: t.spacing.xl, gap: t.spacing.md },
-  suggestionRow: { gap: t.spacing.sm, paddingVertical: t.spacing.xxs },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm },
-  tips: { gap: t.spacing.xs },
+  list: { paddingHorizontal: t.spacing.lg },
+  title: { marginTop: 12, marginBottom: 14, marginHorizontal: 2 },
+  section: { marginTop: 26, marginBottom: 10, marginHorizontal: 2 },
+  none: { marginTop: 18 },
+  footerNotice: { marginBottom: 2 },
+  hit: { backgroundColor: t.colors.surface, overflow: "hidden" },
+  hitFirst: { borderTopLeftRadius: t.radii.card, borderTopRightRadius: t.radii.card },
+  hitLast: { borderBottomLeftRadius: t.radii.card, borderBottomRightRadius: t.radii.card },
 }));
 
+function sourceOf(hit: SearchCandidate): { kind: "verified" | "estimate"; key: string } {
+  if (hit.dataQuality === "household") return { kind: "verified", key: "confirm.tagHouse" };
+  if (hit.dataQuality === "reference") return { kind: "verified", key: "confirm.tagTable" };
+  return { kind: "estimate", key: "confirm.tagUncurated" };
+}
+
+/** Distinct recent queries (typed text, or the dish name), newest first. */
+function recentQueries(items: SearchHistoryItem[]): { text: string; item: SearchHistoryItem }[] {
+  const seen = new Set<string>();
+  const out: { text: string; item: SearchHistoryItem }[] = [];
+  for (const item of items) {
+    const text = (item.searchText || item.foodName || "").trim();
+    const key = text.toLocaleLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, item });
+    if (out.length >= RECENT_LIMIT) break;
+  }
+  return out;
+}
+
+/**
+ * Type a dish (text.html): the local food table first, searched as you type; a match goes straight to
+ * the portion picker. "Ask AI" sends the text to recognition (Confirm) and needs a connection (D-036);
+ * the table search and recent dishes work offline.
+ */
 export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch">) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const theme = useAppTheme();
   const styles = useStyles();
   const online = useIsOnline();
-  const [searchText, setSearchText] = useState("");
-  const [weight, setWeight] = useState("");
-  const [descriptionError, setDescriptionError] = useState<string | null>(null);
-  const [weightError, setWeightError] = useState<string | null>(null);
+  const language = appLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const { state: personState } = useActivePerson();
+  const [text, setText] = useState("");
+  const [search, setSearch] = useState<Search>({ query: "", hits: [], failed: false });
+  const [retry, setRetry] = useState(0);
+  const [recent, setRecent] = useState<{ text: string; item: SearchHistoryItem }[]>([]);
+  const query = text.trim();
 
-  const handleDescriptionChange = (text: string) => {
-    setSearchText(text);
-    if (descriptionError) setDescriptionError(null);
-  };
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      const run = async () => {
+        try {
+          const items = await searchHistoryService.getSearchHistory();
+          if (!cancelled) setRecent(recentQueries(items));
+        } catch (error) {
+          // Recent dishes are a shortcut; without them the screen still works.
+          logger.warn("Recent dishes did not load", error instanceof Error ? error.message : "unknown");
+        }
+      };
+      void run();
+      return () => {
+        cancelled = true;
+      };
+    }, [])
+  );
 
-  const handleWeightChange = (text: string) => {
-    setWeight(sanitizeNumericInput(text));
-    if (weightError) setWeightError(null);
-  };
-
-  const handleQuickAdd = (suggestion: string) => {
-    setSearchText((prev) => (prev.trim() ? `${prev}, ${suggestion}` : suggestion));
-    if (descriptionError) setDescriptionError(null);
-  };
-
-  const analyzeFood = () => {
-    const description = searchText.trim();
-    if (!description) {
-      setDescriptionError(t("textSearch.enterFoodDescription"));
-      return;
-    }
-
-    // Weight is optional: empty means the default portion. Anything typed must validate;
-    // invalid input shows the error instead of silently becoming the default.
-    let weightValue = DEFAULT_WEIGHT_G;
-    if (weight.trim() !== "") {
-      const validation = validateWeightInput(weight);
-      if (!validation.ok) {
-        setWeightError(t(validation.errorKey));
-        return;
+  useEffect(() => {
+    if (!query) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const hits = await foodTableService.search(query, { lang: language, limit: SEARCH_LIMIT });
+        if (!cancelled) setSearch({ query, hits, failed: false });
+      } catch (error) {
+        logger.warn("Food table search failed", error instanceof Error ? error.message : "unknown");
+        if (!cancelled) setSearch({ query, hits: [], failed: true });
       }
-      weightValue = validation.grams;
-    }
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // `retry` re-runs a failed search.
+  }, [query, language, retry]);
 
-    // Results runs the analysis; it only needs what to analyse.
-    navigation.navigate("Results", { source: "text", weight: weightValue, searchText: description });
+  const settled = !!query && search.query === query;
+  const hits = query ? search.hits : [];
+  const askAi = () => {
+    if (!query || !online) return;
+    navigation.navigate("Confirm", { query });
   };
+  const choose = (hit: SearchCandidate) =>
+    navigation.navigate("Portion", { foodId: hit.id, dishName: hit.nameEn, source: "text" });
+
+  const person = personState.status === "ready" ? personState.person : null;
+  const header = (
+    <ScreenHeader
+      onBack={() => navigation.goBack()}
+      action={
+        person ? (
+          <PersonChip name={person.name} onPress={() => navigation.navigate("PersonSwitcher")} testID="person-chip" />
+        ) : undefined
+      }
+    />
+  );
+
+  const top = (
+    <View>
+      <AppText variant="screenTitle" accessibilityRole="header" style={styles.title}>
+        {t("textSearch.askH")}
+      </AppText>
+      <Input
+        size="lg"
+        value={text}
+        onChangeText={setText}
+        placeholder={t("textSearch.placeholder")}
+        accessibilityLabel={t("textSearch.askH")}
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
+        onSubmitEditing={() => (settled && hits.length === 0 ? askAi() : undefined)}
+        right={
+          text ? (
+            <IconButton
+              symbol="x"
+              size={20}
+              color={theme.colors.inkMuted}
+              accessibilityLabel={t("textSearch.clear")}
+              onPress={() => setText("")}
+              testID="text-clear"
+            />
+          ) : null
+        }
+        testID="text-input"
+      />
+      {!query && recent.length > 0 ? (
+        <>
+          <AppText variant="section" accessibilityRole="header" style={styles.section}>
+            {t("textSearch.recentH")}
+          </AppText>
+          <ListCard>
+            {recent.map((r, i) => (
+              <ListRow
+                key={r.item.id}
+                first={i === 0}
+                title={r.text}
+                subtitle={`${searchHistoryService.formatTimestamp(r.item.timestamp)}`}
+                onPress={() => setText(r.text)}
+                accessibilityLabel={t("textSearch.useRecent", { text: r.text })}
+                testID={`recent-${i}`}
+              />
+            ))}
+          </ListCard>
+        </>
+      ) : null}
+      {query && search.failed && settled ? (
+        <View style={styles.none}>
+          <ErrorState inline message={t("textSearch.searchFailed")} onRetry={() => setRetry((n) => n + 1)} />
+        </View>
+      ) : null}
+      {hits.length > 0 ? (
+        <AppText variant="section" accessibilityRole="header" style={styles.section}>
+          {t("textSearch.suggH")}
+        </AppText>
+      ) : null}
+      {settled && !search.failed && hits.length === 0 ? (
+        <SourceLine kind="estimate" text={t("textSearch.none", { query })} style={styles.none} testID="text-none" />
+      ) : null}
+    </View>
+  );
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <Screen bottomSpace={FOOTER_SPACE}>
-        <ScreenHeader
-          title={t("textSearch.title")}
-          onBack={() => navigation.goBack()}
-          style={{ paddingHorizontal: 0 }}
+    <View style={{ flex: 1 }}>
+      <Screen header={header} scroll={false}>
+        <FlatList
+          data={hits}
+          keyExtractor={(hit) => hit.id}
+          ListHeaderComponent={top}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.list, { paddingBottom: online ? 140 : 220 }]}
+          renderItem={({ item, index }) => {
+            const src = sourceOf(item);
+            const name = language === "gu" && item.nameGu ? item.nameGu : item.nameEn;
+            const other = language === "gu" ? (item.nameGu ? item.nameEn : null) : item.nameGu;
+            return (
+              <View style={[styles.hit, index === 0 && styles.hitFirst, index === hits.length - 1 && styles.hitLast]}>
+                <ListRow
+                  first={index === 0}
+                  title={name}
+                  subtitle={other}
+                  onPress={() => choose(item)}
+                  side={<SourceTag kind={src.kind} label={t(src.key)} />}
+                  accessibilityLabel={[name, other, t(src.key)].filter(Boolean).join(", ")}
+                  testID={`hit-${index}`}
+                />
+              </View>
+            );
+          }}
         />
-
-        <View style={styles.section}>
-          <Input
-            label={t("textSearch.describeYourMeal")}
-            placeholder={t("textSearch.mealPlaceholder")}
-            value={searchText}
-            onChangeText={handleDescriptionChange}
-            error={descriptionError}
-            multiline
-            testID="food-description-input"
-          />
-          {/* Inputs stay editable offline; only the analysis (a model call) is blocked. */}
-          {!online ? <Notice tone="warning" message={t("common.offlineAction")} testID="text-search-offline" /> : null}
-        </View>
-
-        <View style={styles.section}>
-          <AppText variant="label" color="inkSecondary">
-            {t("textSearch.quickSuggestions")}
-          </AppText>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.suggestionRow}>
-            {QUICK_SUGGESTIONS.map((suggestion) => (
-              <Chip
-                key={suggestion.slug}
-                label={t(`textSearch.quick.${suggestion.slug}`)}
-                icon={suggestion.icon}
-                onPress={() => handleQuickAdd(suggestion.name)}
-                testID={`quick-${suggestion.slug}`}
-              />
-            ))}
-          </ScrollView>
-        </View>
-
-        <View style={styles.section}>
-          <Input
-            label={t("textSearch.estimatedWeight")}
-            placeholder={t("textSearch.weightPlaceholder")}
-            hint={t("textSearch.weightSubtitle")}
-            value={weight}
-            onChangeText={handleWeightChange}
-            error={weightError}
-            keyboardType="numeric"
-            maxLength={6}
-            size="lg"
-            right={
-              <AppText variant="bodyStrong" color="inkSecondary">
-                {t("common.units.g")}
-              </AppText>
-            }
-            testID="weight-input"
-          />
-          <AppText variant="label" color="inkSecondary">
-            {t("textSearch.quickSelect")}
-          </AppText>
-          <View style={styles.chipWrap}>
-            {QUICK_WEIGHTS.map((option) => (
-              <Chip
-                key={option.grams}
-                label={t(option.labelKey)}
-                selected={weight === String(option.grams)}
-                onPress={() => handleWeightChange(String(option.grams))}
-              />
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Card tone="info">
-            <View style={styles.tips}>
-              <SectionHeader title={t("textSearch.tipsTitle")} style={{ marginBottom: 0 }} />
-              {(["tip1", "tip2", "tip3", "tip4"] as const).map((key) => (
-                <AppText key={key} variant="caption" color="inkSecondary">
-                  {t(`textSearch.${key}`)}
-                </AppText>
-              ))}
-            </View>
-          </Card>
-        </View>
       </Screen>
-
-      <FooterBar>
+      <FooterBar variant="attached">
+        {!online ? (
+          <Notice
+            tone="warning"
+            title={t("textSearch.offAnT")}
+            message={t("textSearch.offAnS")}
+            style={styles.footerNotice}
+            testID="text-offline"
+          />
+        ) : null}
         <Button
-          size="lg"
-          icon="analytics"
-          label={t("textSearch.analyzeMeal")}
-          onPress={analyzeFood}
-          disabled={!searchText.trim() || !online}
-          testID="analyze-button"
+          label={query ? t("textSearch.askAi", { query }) : t("textSearch.askAiEmpty")}
+          onPress={askAi}
+          disabled={!query || !online}
+          fullWidth
+          testID="text-ask-ai"
         />
       </FooterBar>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
