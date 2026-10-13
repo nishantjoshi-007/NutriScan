@@ -29,6 +29,9 @@ export interface SegmentedProps<T extends string> {
   testID?: string;
 }
 
+/** Compact pills are 38 px tall; 3 px each side makes the touch target 44. */
+export const COMPACT_HIT_SLOP = { top: 3, bottom: 3, left: 0, right: 0 } as const;
+
 const useStyles = makeStyles((t) => ({
   track: {
     flexDirection: "row",
@@ -86,6 +89,7 @@ export default function Segmented<T extends string>({
             accessibilityLabel={option.accessibilityLabel ?? option.label}
             accessibilityState={{ selected }}
             testID={testID ? `${testID}-${option.value}` : undefined}
+            hitSlop={compact ? COMPACT_HIT_SLOP : undefined}
             style={({ pressed }) => [
               styles.seg,
               compact && styles.compactSeg,

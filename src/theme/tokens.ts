@@ -132,6 +132,19 @@ export const radii = {
   pill: 999,
 } as const;
 
+/**
+ * Fixed brand-mark artwork colours (sprite.html symbol "mark" + gradient "g-mark"). They do not
+ * change with the theme; icons/paths.ts (generated) references these instead of hex literals.
+ */
+export const brandMark = {
+  /** Cream tile behind the mark and the leaf vein drawn on it. */
+  tile: "#FAF8F4",
+  /** Handle stroke and the dark gradient stop. */
+  deep: "#13793B",
+  /** Light gradient stop. */
+  bright: "#1FA34E",
+} as const;
+
 /** Minimum touch target (iOS HIG / Material, DESIGN.md "Touch targets ≥ 44 px"). */
 export const HIT_TARGET = 44;
 

@@ -23,7 +23,7 @@ module.exports = defineConfig([
   },
   {
     // Design tokens only: no raw colour literals in UI code (src/theme is the single source).
-    files: ["src/screens/**/*.tsx", "src/components/**/*.tsx", "App.tsx"],
+    files: ["src/screens/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}", "App.tsx"],
     ignores: ["**/__tests__/**"],
     rules: {
       "no-restricted-syntax": [

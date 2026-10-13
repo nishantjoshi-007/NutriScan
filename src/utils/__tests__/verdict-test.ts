@@ -36,7 +36,7 @@ describe("nutrientBand: AKF / FDA per-serving edges", () => {
     ["potassium", 150.5, "medium"],
     ["potassium", 151, "medium"],
     ["potassium", 250, "medium"],
-    ["potassium", 250.5, "medium"],
+    ["potassium", 250.5, "high"],
     ["potassium", 251, "high"],
     ["phosphorus", 100, "low"],
     ["phosphorus", 101, "medium"],
@@ -247,6 +247,48 @@ describe("pral", () => {
   });
 });
 
+describe("banding at display precision", () => {
+  test("rounds to whole mg before comparing", () => {
+    expect(nutrientBand("potassium", 250.96)).toBe("high");
+    expect(nutrientBand("potassium", 250.4)).toBe("medium");
+    expect(nutrientBand("phosphorus", 199.96)).toBe("high");
+    expect(nutrientBand("sodium", 459.97)).toBe("high");
+  });
+
+  test("K 501 mg/100 g, target medium: 50 g shows 251 mg (high), so 45 g", () => {
+    expect(
+      recommendedPortionGrams({
+        perHundredGrams: { potassium_mg: 501, phosphorus_mg: 0, sodium_mg: 0 },
+        targetBand: "medium",
+      })
+    ).toBe(45);
+  });
+});
+
+describe("phosphate additive codes in lists", () => {
+  test.each([
+    "Raising agents (500(ii), 450(i))",
+    "Stabilizer (452(i))",
+    "INS No. 450",
+    "INS:451",
+    "Emulsifier (541)",
+    "Thickener (1410)",
+    "modified starch (1412, 1413)",
+    "starch, 1414",
+    "Starch (1442)",
+    "Acidity regulator (338)",
+  ])("%p is present", (text) => {
+    expect(phosphateAdditiveFlag(text)).toBe("present");
+  });
+
+  test.each(["E330", "E300", "E3390", "500(ii)", "Raising agent (500(ii))", "citric acid (330)"])(
+    "%p is absent",
+    (text) => {
+      expect(phosphateAdditiveFlag(text)).toBe("absent");
+    }
+  );
+});
+
 describe("phosphateAdditiveFlag", () => {
   test.each([
     "Sodium Phosphate",
@@ -311,8 +353,8 @@ describe("recommendedPortionGrams", () => {
 
   test("banana: high in K, low in P → 40 g for the low band, 70 g for medium", () => {
     expect(recommendedPortionGrams({ perHundredGrams: banana, targetBand: "low" })).toBe(40);
-    // 70 g = 250.6 mg K, still medium (< 251)
-    expect(recommendedPortionGrams({ perHundredGrams: banana, targetBand: "medium" })).toBe(70);
+    // 70 g = 250.6 mg K shows as 251 mg, which is high; 65 g = 232.7 mg
+    expect(recommendedPortionGrams({ perHundredGrams: banana, targetBand: "medium" })).toBe(65);
   });
 
   test("the most restrictive nutrient decides", () => {
@@ -390,6 +432,30 @@ describe("fitsUsualDay", () => {
     expect(fit.protein.status).toBe("within");
     expect(fit.protein.limit).toBe(40);
     expect(fit.protein.left).toBeCloseTo(8.7, 6);
+  });
+
+  test("the usual day alone over the limit is over even with no portion value", () => {
+    const fit = fitsUsualDay({ usual: { ...usual, potassium_mg: 2500 }, portion: { ...portion, potassium_mg: null } });
+    expect(fit.potassium).toMatchObject({ total: null, status: "over", overBy: 500, left: null });
+  });
+
+  test("near-zero overage is compared at display precision", () => {
+    const within = fitsUsualDay({
+      usual: { ...usual, potassium_mg: 1800 },
+      portion: { ...portion, potassium_mg: 200.04 },
+    });
+    expect(within.potassium.status).toBe("within");
+    const over = fitsUsualDay({
+      usual: { ...usual, potassium_mg: 1800 },
+      portion: { ...portion, potassium_mg: 200.6 },
+    });
+    expect(over.potassium).toMatchObject({ status: "over", overBy: 1 });
+    expect(Number.isInteger(over.potassium.overBy)).toBe(true);
+  });
+
+  test("protein is compared to one decimal, so a real 0.4 g overage is not hidden", () => {
+    const fit = fitsUsualDay({ usual: { ...usual, protein_g: 34 }, portion: { ...portion, protein_g: 6.4 } });
+    expect(fit.protein).toMatchObject({ status: "over", overBy: 0.4 });
   });
 
   test("exactly at the limit is within with nothing left", () => {

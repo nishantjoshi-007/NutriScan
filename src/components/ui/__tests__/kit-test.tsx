@@ -167,6 +167,48 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     expect(screen.getByLabelText(t("kitGallery.sample.portion")).props.accessibilityRole).toBe("radiogroup");
   });
 
+  test("Segmented compact: pill is 38 px but the touch target is at least 44", async () => {
+    const screen = await show(
+      <Segmented
+        compact
+        testID="seg"
+        accessibilityLabel="Language"
+        value="a"
+        onChange={jest.fn()}
+        options={[
+          { value: "a", label: "EN" },
+          { value: "b", label: "GU" },
+        ]}
+      />
+    );
+    const pill = screen.getByTestId("seg-a");
+    const height = flat(pill.props.style).height as number;
+    const slop = pill.props.hitSlop as { top: number; bottom: number };
+    expect(height).toBe(38);
+    expect(height + slop.top + slop.bottom).toBeGreaterThanOrEqual(44);
+  });
+
+  test("Gauge numbers use the Latin tabular face in every language", async () => {
+    const fit = fitsUsualDay({ usual: USUAL, portion: NOTHING }).potassium;
+    const screen = await show(<Gauge testID="g" variant="usual" label={t("results.potassium")} unit="mg" fit={fit} />);
+    const g = screen.getByTestId("g");
+    const left = within(g).getByText("580");
+    const of = within(g).getByText("2,000");
+    for (const node of [left, of]) {
+      expect(flat(node.props.style).fontFamily).not.toBe("NotoSansGujarati-Regular");
+      expect(String(flat(node.props.style).fontFamily)).not.toMatch(/Gujarati/);
+    }
+    within(g).getByText(t("kit.gauge.left", { amount: "580" }));
+    within(g).getByText(t("kit.gauge.of", { limit: "2,000", unit: t("common.units.mg") }));
+  });
+
+  test("Gauge over-by number is Latin too", async () => {
+    const fit = fitsUsualDay({ usual: USUAL, portion: PORTION }).protein;
+    const screen = await show(<Gauge testID="g" label={t("results.protein")} unit="g" fit={fit} />);
+    const num = within(screen.getByTestId("g")).getByText("0.4");
+    expect(String(flat(num.props.style).fontFamily)).not.toMatch(/Gujarati/);
+  });
+
   test("Card: 22 px raised card with the shadow scale; tinted and dashed variants", async () => {
     const screen = await show(
       <>

@@ -4,7 +4,7 @@ import Svg, { Defs, Pattern, Rect } from "react-native-svg";
 import { useTranslation } from "react-i18next";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import type { DayFit } from "../../utils/verdict";
-import AppText from "./AppText";
+import AppText, { type AppTextProps } from "./AppText";
 import { Icon } from "./Icon";
 import { APPROX, formatNumber } from "./format";
 
@@ -92,6 +92,33 @@ function pct(share: number): `${number}%` {
 function clamp01(n: number) {
   return Math.max(0, Math.min(1, n));
 }
+
+const NUM_MARK = "\u0001";
+
+/**
+ * A translated sentence with one number in it. The number is a nested Latin tabular run, so digits
+ * never fall back to the Gujarati face; the words around it keep the parent's face. `template`
+ * must be built with `NUM_MARK` standing where the number goes.
+ */
+function WithNumber({
+  template,
+  value,
+  variant,
+  ...rest
+}: { template: string; value: string } & Pick<AppTextProps, "variant" | "color" | "colorValue" | "center">) {
+  const [before, ...after] = template.split(NUM_MARK);
+  return (
+    <AppText variant={variant} {...rest}>
+      {before}
+      <AppText variant={variant} latin style={TABULAR} color={rest.color} colorValue={rest.colorValue}>
+        {value}
+      </AppText>
+      {after.join(NUM_MARK)}
+    </AppText>
+  );
+}
+
+const TABULAR = { fontVariant: ["tabular-nums" as const] };
 
 /** Hatched accent fill for an estimated portion (kit.css `.f-portion.est`: 135°, 5 px on, 4 px off). */
 function Hatch({ color }: { color: string }) {
@@ -211,18 +238,26 @@ export default function Gauge({
           <AppText variant="gaugeValue" style={styles.value} numberOfLines={1}>
             {num(shown)}
           </AppText>
-          <AppText variant="small" color="inkMuted" center>
-            {t("kit.gauge.of", { limit: formatNumber(limit), unit: unitText })}
-          </AppText>
+          <WithNumber
+            variant="small"
+            color="inkMuted"
+            center
+            template={t("kit.gauge.of", { limit: NUM_MARK, unit: unitText })}
+            value={formatNumber(limit)}
+          />
         </>
       )}
 
       {over && fit.overBy !== null ? (
         <View style={[styles.left, styles.over]}>
           <Icon name="avoid" size={16} strokeWidth={2.4} color={theme.colors.dangerInk} />
-          <AppText variant="captionStrong" colorValue={theme.colors.dangerInk} center>
-            {t("verdict.day.overBy", { amount: `${approx}${formatNumber(fit.overBy)} ${unitText}` })}
-          </AppText>
+          <WithNumber
+            variant="captionStrong"
+            colorValue={theme.colors.dangerInk}
+            center
+            template={t("verdict.day.overBy", { amount: `${NUM_MARK} ${unitText}` })}
+            value={`${approx}${formatNumber(fit.overBy)}`}
+          />
         </View>
       ) : atLimit ? (
         <View style={styles.left}>
@@ -232,9 +267,13 @@ export default function Gauge({
         </View>
       ) : fit.status === "within" && fit.left !== null && shown !== null ? (
         <View style={styles.left}>
-          <AppText variant="captionStrong" color="inkSecondary" center>
-            {t("kit.gauge.left", { amount: unit === "mg" ? num(fit.left) : `${num(fit.left)} ${unitText}` })}
-          </AppText>
+          <WithNumber
+            variant="captionStrong"
+            color="inkSecondary"
+            center
+            template={t("kit.gauge.left", { amount: unit === "mg" ? NUM_MARK : `${NUM_MARK} ${unitText}` })}
+            value={num(fit.left)}
+          />
         </View>
       ) : null}
     </View>

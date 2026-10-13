@@ -65,12 +65,17 @@ export function toTone(band: Band): Tone {
 // -------------------------------------------------------------------------------------------------
 // Per-serving bands
 
-/** AKF / FDA per-serving band for one headline nutrient (SERVING_BANDS); unknown for an unusable amount. */
+/**
+ * AKF / FDA per-serving band for one headline nutrient (SERVING_BANDS); unknown for an unusable amount.
+ * Banded at display precision: the amount is rounded to the nearest whole mg first, because the UI
+ * shows whole mg and "251 mg" must never carry the band of 250.4.
+ */
 export function nutrientBand(nutrient: HeadlineNutrient, mg: Amount): Band {
   if (!isUsableAmount(mg)) return "unknown";
+  const shown = Math.round(mg);
   const { lowMax, highMin } = SERVING_BANDS[nutrient];
-  if (mg <= lowMax) return "low";
-  if (mg >= highMin) return "high";
+  if (shown <= lowMax) return "low";
+  if (shown >= highMin) return "high";
   return "medium";
 }
 
@@ -161,6 +166,11 @@ const DAY_FIELD: Record<DailyLimitKey, keyof DayAmounts> = {
   protein: "protein_g",
 };
 
+/** Display precision of a day total: whole mg / kcal, one decimal for protein in g (as the UI shows them). */
+function atDisplayPrecision(key: DailyLimitKey, value: number): number {
+  return key === "protein" ? Math.round(value * 10) / 10 : Math.round(value);
+}
+
 const DAY_KEYS: readonly DailyLimitKey[] = ["calories", "potassium", "phosphorus", "sodium", "protein"];
 
 /** Does this portion fit on top of the usual day? Per nutrient, unknown propagates independently. */
@@ -177,15 +187,43 @@ export function fitsUsualDay(
     const total = usual !== null && portion !== null ? usual + portion : null;
     if (!isUsableAmount(limit) || limit === 0) {
       out[key] = { usual, portion, limit, total, overBy: null, left: null, status: "unknown" };
-    } else if (total === null && portion !== null && portion > limit) {
+    } else if (total === null && portion !== null && atDisplayPrecision(key, portion) > limit) {
       // The portion alone is over the limit; a missing usual-day value cannot bring it back within.
-      out[key] = { usual, portion, limit, total, overBy: portion - limit, left: null, status: "over" };
+      out[key] = {
+        usual,
+        portion,
+        limit,
+        total,
+        overBy: atDisplayPrecision(key, portion - limit),
+        left: null,
+        status: "over",
+      };
+    } else if (total === null && usual !== null && atDisplayPrecision(key, usual) > limit) {
+      // The usual day alone is over the limit; a missing portion value cannot bring it back within.
+      out[key] = {
+        usual,
+        portion,
+        limit,
+        total,
+        overBy: atDisplayPrecision(key, usual - limit),
+        left: null,
+        status: "over",
+      };
     } else if (total === null) {
       out[key] = { usual, portion, limit, total, overBy: null, left: null, status: "unknown" };
-    } else if (total > limit) {
-      out[key] = { usual, portion, limit, total, overBy: total - limit, left: null, status: "over" };
+    } else if (atDisplayPrecision(key, total) > limit) {
+      // Compared at display precision: 2000.04 shows as 2000 and is within; an overage is >= 1 (>= 0.1 for protein) and has no hidden decimals.
+      out[key] = {
+        usual,
+        portion,
+        limit,
+        total,
+        overBy: atDisplayPrecision(key, total - limit),
+        left: null,
+        status: "over",
+      };
     } else {
-      out[key] = { usual, portion, limit, total, overBy: null, left: limit - total, status: "within" };
+      out[key] = { usual, portion, limit, total, overBy: null, left: Math.max(0, limit - total), status: "within" };
     }
   }
   return out;
@@ -332,8 +370,24 @@ export type AdditiveFlag = "present" | "absent" | "unknown";
  */
 export const PHOSPHATE_NAME_PATTERN = /phos/i;
 
-/** E / INS numbers of the phosphate additives: E338–E343 and E450–E452 (NKF; Barreto 2019). */
-export const PHOSPHATE_CODE_PATTERN = /\b(?:E|INS)[\s-]?(?:33[89]|34[0-3]|45[0-2])(?!\d)/i;
+/**
+ * Phosphate additive numbers: 338 phosphoric acid, 339 sodium phosphates, 340 potassium phosphates,
+ * 341 calcium phosphates, 342 ammonium phosphates, 343 magnesium phosphates, 450 diphosphates,
+ * 451 triphosphates, 452 polyphosphates, 541 sodium aluminium phosphate, and the phosphated starches
+ * 1410 monostarch phosphate, 1412 distarch phosphate, 1413 phosphated distarch phosphate,
+ * 1414 acetylated distarch phosphate, 1442 hydroxypropyl distarch phosphate (NKF; Barreto 2019).
+ */
+const PHOSPHATE_CODES = "33[89]|34[0-3]|45[0-2]|541|1410|1412|1413|1414|1442";
+
+/**
+ * "E450", "INS 451", "INS No. 450", "INS:451", and bare numbers that sit in a bracket or list
+ * ("(500(ii), 450(i))", "(452(i))"). Anything longer ("E3390") or a non-phosphate number
+ * ("E330", "500(ii)") does not match. A false "present" is the safe error.
+ */
+export const PHOSPHATE_CODE_PATTERN = new RegExp(
+  `(?:\\b(?:E|INS)[\\s.:-]*(?:No\\.?[\\s.:-]*)?|(?<=[(,;]\\s*))(?<![\\d.])(?:${PHOSPHATE_CODES})(?![\\d\\w])`,
+  "i"
+);
 
 /**
  * Phosphate-additive flag for an ingredient list (additive phosphorus is absorbed ~90% vs ~40–60%
