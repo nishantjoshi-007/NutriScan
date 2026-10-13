@@ -19,6 +19,7 @@ import {
   ScreenHeader,
 } from "../ui";
 import { lightTheme } from "../../theme/theme";
+import { typography } from "../../theme/tokens";
 
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -116,7 +117,7 @@ describe("ui kit", () => {
     expect(flat.backgroundColor).toBe(lightTheme.colors.warningSoft);
     const text = screen.getByText("hint");
     const tflat = Object.assign({}, ...[text.props.style].flat(Infinity).filter(Boolean));
-    expect(tflat.fontSize).toBe(13);
+    expect(tflat.fontSize).toBe(typography.caption.fontSize);
     expect(tflat.color).toBe(lightTheme.colors.inkSecondary);
   });
 });

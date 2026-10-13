@@ -5,22 +5,27 @@ import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { toneColors, type Tone } from "../../theme/tones";
 import AppText from "./AppText";
 import Button from "./Button";
+import { Icon, type IconName } from "./Icon";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
-const DEFAULT_ICON: Record<Tone, IoniconName> = {
-  neutral: "information-circle-outline",
-  accent: "information-circle-outline",
-  success: "checkmark-circle-outline",
-  warning: "alert-circle-outline",
-  danger: "alert-circle-outline",
-  info: "information-circle-outline",
+const DEFAULT_SYMBOL: Record<Tone, IconName> = {
+  neutral: "unknown",
+  info: "unknown",
+  accent: "verified",
+  success: "safe",
+  warning: "caution",
+  danger: "alert",
 };
 
 export interface NoticeProps {
   message: string;
   title?: string;
+  /** info / neutral = sage-grey strip; warning = caution; danger = avoid; success = safe. */
   tone?: Tone;
+  /** Kit icon; defaults per tone. */
+  symbol?: IconName;
+  /** @deprecated Ionicons name. */
   icon?: IoniconName;
   /** Small inline actions (retry, switch to manual, open settings). First one is emphasised. */
   actions?: { label: string; onPress: () => void }[];
@@ -32,27 +37,35 @@ const useStyles = makeStyles((t) => ({
   box: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: t.spacing.md,
-    borderRadius: t.radii.md,
-    borderWidth: 1,
-    padding: t.spacing.md,
+    gap: 10,
+    borderRadius: t.radii.card,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
   },
-  body: { flex: 1, gap: t.spacing.xxs },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm, marginTop: t.spacing.sm },
+  icon: { marginTop: 1 },
+  body: { flex: 1, gap: 2 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: t.spacing.sm, marginTop: 10 },
 }));
 
 /**
- * Inline notice: a toned box with an icon, text and optional actions. Replaces `Alert.alert` for
- * non-blocking problems (offline, a secondary save that failed, an estimate that did not arrive).
+ * Inline notice (kit `.notice` + tone): icon, optional title in the tone colour, message in ink.
+ * A one-line warning / danger / success notice carries the tone colour on the message itself
+ * (`.notice.warn`). Replaces `Alert.alert` for non-blocking problems.
  */
-export default function Notice({ message, title, tone = "info", icon, actions, style, testID }: NoticeProps) {
+export default function Notice({ message, title, tone = "info", symbol, icon, actions, style, testID }: NoticeProps) {
   const theme = useAppTheme();
   const styles = useStyles();
   const colors = toneColors(theme, tone);
   const isAlert = tone === "danger" || tone === "warning";
+  const stateTone = tone === "warning" || tone === "danger" || tone === "success";
+  const messageColor = !title && stateTone ? colors.ink : theme.colors.ink;
   return (
-    <View style={[styles.box, { backgroundColor: colors.bg, borderColor: colors.fg }, style]} testID={testID}>
-      <Ionicons name={icon ?? DEFAULT_ICON[tone]} size={20} color={colors.fg} />
+    <View style={[styles.box, { backgroundColor: colors.bg }, style]} testID={testID}>
+      {icon && !symbol ? (
+        <Ionicons name={icon} size={22} color={colors.fg} style={styles.icon} />
+      ) : (
+        <Icon name={symbol ?? DEFAULT_SYMBOL[tone]} size={22} color={colors.fg} style={styles.icon} />
+      )}
       <View style={styles.body}>
         {/* The text is one announced node; the actions stay separately focusable. */}
         <View accessible accessibilityRole={isAlert ? "alert" : "text"} accessibilityLiveRegion="polite">
@@ -61,7 +74,7 @@ export default function Notice({ message, title, tone = "info", icon, actions, s
               {title}
             </AppText>
           ) : null}
-          <AppText variant="caption" colorValue={colors.ink}>
+          <AppText variant={!title && stateTone ? "label" : "bodySmall"} colorValue={messageColor}>
             {message}
           </AppText>
         </View>
@@ -72,6 +85,7 @@ export default function Notice({ message, title, tone = "info", icon, actions, s
                 key={action.label}
                 label={action.label}
                 onPress={action.onPress}
+                size="sm"
                 variant={index === 0 ? "secondary" : "ghost"}
               />
             ))}

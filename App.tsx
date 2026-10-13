@@ -2,7 +2,7 @@ import "react-native-gesture-handler";
 import React, { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Notifications from "expo-notifications";
-import { NavigationContainer } from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from "@react-navigation/native";
 import { createStackNavigator } from "@react-navigation/stack";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -27,13 +27,22 @@ import { RootStackParamList } from "./src/types/navigation";
 
 const Stack = createStackNavigator<RootStackParamList>();
 
+// Development-only component gallery: required lazily so release bundles never include it.
+// Start Metro with EXPO_PUBLIC_START_SCREEN=KitGallery to open it first.
+const KitGalleryScreen: React.ComponentType<any> | null = __DEV__
+  ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- dev-only, kept out of release bundles
+    require("./src/screens/KitGalleryScreen").default
+  : null;
+const INITIAL_ROUTE: keyof RootStackParamList =
+  KitGalleryScreen && process.env.EXPO_PUBLIC_START_SCREEN === "KitGallery" ? "KitGallery" : "Home";
+
 /** Lives inside ThemeProvider so the native stack header can read theme colours and i18n. */
 function RootNavigator() {
   const theme = useAppTheme();
   const { t } = useTranslation();
   return (
     <Stack.Navigator
-      initialRouteName="Home"
+      initialRouteName={INITIAL_ROUTE}
       screenOptions={{
         headerShown: false,
         headerStyle: { backgroundColor: theme.colors.accent },
@@ -55,7 +64,32 @@ function RootNavigator() {
       <Stack.Screen name="FoodLog" component={FoodLogScreen} />
       <Stack.Screen name="Reminders" component={RemindersScreen} />
       <Stack.Screen name="Results" component={ResultsScreen} />
+      {KitGalleryScreen ? <Stack.Screen name="KitGallery" component={KitGalleryScreen} /> : null}
     </Stack.Navigator>
+  );
+}
+
+/** Navigation container on the app theme, so stack cards and transitions use the canvas colour. */
+function ThemedNavigation() {
+  const theme = useAppTheme();
+  const base = theme.scheme === "dark" ? DarkTheme : DefaultTheme;
+  const navTheme: Theme = {
+    ...base,
+    colors: {
+      ...base.colors,
+      primary: theme.colors.accent,
+      background: theme.colors.canvas,
+      card: theme.colors.surface,
+      text: theme.colors.ink,
+      border: theme.colors.border,
+      notification: theme.colors.danger,
+    },
+  };
+  return (
+    <NavigationContainer theme={navTheme}>
+      <StatusBar style="auto" />
+      <RootNavigator />
+    </NavigationContainer>
   );
 }
 
@@ -80,10 +114,7 @@ export default function App() {
     <SafeAreaProvider>
       <ThemeProvider>
         <NetworkProvider>
-          <NavigationContainer>
-            <StatusBar style="auto" />
-            <RootNavigator />
-          </NavigationContainer>
+          <ThemedNavigation />
         </NetworkProvider>
       </ThemeProvider>
     </SafeAreaProvider>

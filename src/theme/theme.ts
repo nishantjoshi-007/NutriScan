@@ -1,49 +1,114 @@
 /**
- * Semantic theme. Names describe the job, not the colour, so a dark theme is a second object with
- * the same keys (Phase 9). Screens read colours only from here, through `useAppTheme()`.
+ * Semantic theme. Names describe the job, not the colour; light and dark are two objects with the
+ * same keys. Screens read colours only from here, through `useAppTheme()`.
+ *
+ * The Phase 6 keys (canvas, surface, accent, …) are kept and now point at DESIGN.md roles; the
+ * DESIGN.md roles that had no Phase 6 name are added under their own names (sunk, track, dock, …).
  */
-import { palette, radii, shadows, spacing, typography } from "./tokens";
+import {
+  darkPalette,
+  darkShadows,
+  lightPalette,
+  lightShadows,
+  radii,
+  spacing,
+  typography,
+  type Palette,
+  type ShadowSet,
+} from "./tokens";
 
 export interface ThemeColors {
-  /** Page background. */
+  // --- Surfaces
+  /** Screen background (DESIGN.md "screen / canvas"). */
   canvas: string;
-  /** Cards, sheets, inputs. */
+  /** Behind phone frames in the prototype; the gallery's outer background. */
+  page: string;
+  /** Cards, sheets, inputs (DESIGN.md "card"). */
   surface: string;
-  /** Slightly recessed areas inside a surface (chips, rows, progress tracks). */
+  /** Sage surface: pills, tiles, segmented tracks, skeletons (DESIGN.md "sunk"). */
   surfaceAlt: string;
-  /** Primary text. */
+  /** Pressed sage; skeleton blocks inside a card (DESIGN.md "sunk-2"). */
+  surfaceAltStrong: string;
+
+  // --- Text
+  /** Headings, numbers, selected segment fill. */
   ink: string;
-  /** Secondary text, labels. */
+  /** Body, labels (DESIGN.md "ink-2"). */
   inkSecondary: string;
-  /** Muted text and placeholders; still passes 4.5:1 on canvas. */
+  /** Captions, units, disclaimers; ≥ 4.5:1 on canvas and sage (DESIGN.md "mute"). */
   inkMuted: string;
-  /** Inverse text, on accent and on dark overlays. */
+  /** Light text on dark overlays and photos. */
   inkInverse: string;
+  /** Text on an `ink` fill (selected segment, language pill): the screen colour. */
+  onInk: string;
+
+  // --- Lines
+  /** Hairlines (DESIGN.md "line"). */
   border: string;
+  /** Outlines, tube rims, secondary button ring (DESIGN.md "line-strong"). */
   borderStrong: string;
-  /** The one accent: primary actions and emphasis. */
+
+  // --- Accent (one green)
+  /** Primary fills with `onAccent` text: Save, shutter, avatar (DESIGN.md "btn"). */
   accent: string;
+  /** Pressed primary fill. */
   accentPressed: string;
-  /** Tinted background for accent-coloured chips, selected states, hero tints. */
+  /** Bright accent: portion fill, focus ring, brand mark (DESIGN.md "accent"). */
+  accentBright: string;
+  /** Green tint behind accent text and selected chips. */
   accentSoft: string;
-  /** Text on accentSoft. */
+  /** Green text, verified line, tile icons (DESIGN.md "accent-ink"). */
   accentInk: string;
+  /** Text and icons on `accent` (DESIGN.md "on-btn"). */
   onAccent: string;
-  /** State colours; use through SafetyBadge / status helpers, never as decoration. */
+  /** Focus outline (3 px, offset 2). */
+  focus: string;
+  /** Optional lime accent (open call in DESIGN.md); unused until decided. */
+  lime: string;
+  onLime: string;
+
+  // --- Gauges
+  /** Empty gauge. */
+  track: string;
+  /** Usual-day fill, the muted green under the portion. */
+  fillUsual: string;
+  /** Portion fill on gauges (the bright accent). */
+  fillPortion: string;
+
+  // --- Dock
+  dock: string;
+  onDock: string;
+  /** Ring of a disabled shutter: on-dock at 40 %. */
+  dockRing: string;
+
+  // --- State colours: use through tones / SafetyBadge / status helpers, never as decoration.
   success: string;
   successSoft: string;
   successInk: string;
+  /** Caution fill (verdict disc, bars). */
   warning: string;
   warningSoft: string;
+  /** Caution text and icons on `warningSoft` and on the canvas. */
   warningInk: string;
+  /** Icon on the caution fill. */
+  onWarning: string;
   danger: string;
   dangerSoft: string;
   dangerInk: string;
+  /** Text and icons on a `danger` fill (over-limit bead, danger button). */
+  onDanger: string;
+  /** No blue in this system: "info" is the neutral notice (unknown-bg, ink text). */
   info: string;
   infoSoft: string;
   infoInk: string;
-  /** Scrim over images (camera preview, recipe hero). */
+  /** Missing or unverified data. */
+  unknown: string;
+  unknownSoft: string;
+
+  // --- Scrims
+  /** Translucent control background over photos (camera buttons). */
   overlay: string;
+  /** Sheet and modal scrim. */
   overlayStrong: string;
 }
 
@@ -52,50 +117,79 @@ export interface AppTheme {
   colors: ThemeColors;
   spacing: typeof spacing;
   radii: typeof radii;
+  /** Latin type scale; `AppText` swaps in the Gujarati scale by language. */
   typography: typeof typography;
-  shadows: typeof shadows;
+  shadows: ShadowSet;
+}
+
+function colorsFrom(p: Palette): ThemeColors {
+  return {
+    canvas: p.screen,
+    page: p.page,
+    surface: p.card,
+    surfaceAlt: p.sunk,
+    surfaceAltStrong: p.sunk2,
+    ink: p.ink,
+    inkSecondary: p.ink2,
+    inkMuted: p.mute,
+    inkInverse: p.onDock,
+    onInk: p.screen,
+    border: p.line,
+    borderStrong: p.lineStrong,
+    accent: p.btn,
+    accentPressed: p.btn,
+    accentBright: p.accent,
+    accentSoft: p.safeBg,
+    accentInk: p.accentInk,
+    onAccent: p.onBtn,
+    focus: p.accent,
+    lime: p.lime,
+    onLime: p.onLime,
+    track: p.track,
+    fillUsual: p.fillUsual,
+    fillPortion: p.accent,
+    dock: p.dock,
+    onDock: p.onDock,
+    dockRing: p.dockRing,
+    success: p.safe,
+    successSoft: p.safeBg,
+    successInk: p.safe,
+    warning: p.cautionFill,
+    warningSoft: p.cautionBg,
+    warningInk: p.caution,
+    onWarning: p.onCautionFill,
+    danger: p.avoid,
+    dangerSoft: p.avoidBg,
+    dangerInk: p.avoid,
+    onDanger: p.screen,
+    info: p.unknown,
+    infoSoft: p.unknownBg,
+    infoInk: p.ink,
+    unknown: p.unknown,
+    unknownSoft: p.unknownBg,
+    overlay: p.overlay,
+    overlayStrong: p.scrim,
+  };
 }
 
 export const lightTheme: AppTheme = {
   scheme: "light",
-  colors: {
-    canvas: palette.neutral50,
-    surface: palette.white,
-    surfaceAlt: palette.neutral100,
-    ink: palette.ink,
-    inkSecondary: palette.neutral500,
-    inkMuted: palette.neutral400,
-    inkInverse: palette.white,
-    border: palette.neutral200,
-    borderStrong: palette.neutral300,
-    accent: palette.green500,
-    accentPressed: palette.green600,
-    accentSoft: palette.green100,
-    accentInk: palette.green700,
-    onAccent: palette.white,
-    success: palette.success,
-    successSoft: palette.successSoft,
-    successInk: palette.successInk,
-    warning: palette.warning,
-    warningSoft: palette.warningSoft,
-    warningInk: palette.warningInk,
-    danger: palette.danger,
-    dangerSoft: palette.dangerSoft,
-    dangerInk: palette.dangerInk,
-    info: palette.info,
-    infoSoft: palette.infoSoft,
-    infoInk: palette.infoInk,
-    overlay: "rgba(0,0,0,0.3)",
-    overlayStrong: "rgba(0,0,0,0.6)",
-  },
+  colors: colorsFrom(lightPalette),
   spacing,
   radii,
   typography,
-  shadows,
+  shadows: lightShadows,
 };
 
-/**
- * Placeholder until Phase 9 designs the dark theme. Same keys, so `useAppTheme()` consumers
- * compile against it today; values are deliberately the light ones until designed.
- */
-export const darkTheme: AppTheme = { ...lightTheme, scheme: "dark" };
+export const darkTheme: AppTheme = {
+  scheme: "dark",
+  colors: colorsFrom(darkPalette),
+  spacing,
+  radii,
+  typography,
+  shadows: darkShadows,
+};
+
+export function themeFor(scheme: "light" | "dark"): AppTheme {
+  return scheme === "dark" ? darkTheme : lightTheme;
+}

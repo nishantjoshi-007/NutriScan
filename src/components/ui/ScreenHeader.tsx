@@ -1,20 +1,30 @@
 import React from "react";
-import { StyleProp, View, ViewStyle } from "react-native";
+import { Pressable, StyleProp, View, ViewStyle } from "react-native";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
-import { makeStyles } from "../../theme/ThemeProvider";
+import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { HIT_TARGET } from "../../theme/tokens";
 import AppText from "./AppText";
 import IconButton from "./IconButton";
 import Button from "./Button";
+import { Icon, type IconName } from "./Icon";
+import { usePressFeedback } from "./press";
+
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 export interface ScreenHeaderProps {
+  /** Screen title, drawn under the bar in the display face (prototype `.screen-h`). */
   title?: string;
-  /** Called by the back chevron; omit to hide the chevron (title aligns to the left slot). */
+  /** One line under the title (`.screen-sub`). */
+  subtitle?: string;
+  /** Shows the "Back" pill; omit on root screens. */
   onBack?: () => void;
-  /** Right slot: a text action, an icon, or custom content. */
+  /** Right slot: a text action or custom content (PersonChip, LanguageToggle, ThemeToggle). */
   action?: { label: string; onPress: () => void; tone?: "default" | "danger" } | React.ReactNode;
+  /** Right slot: one round icon button. `symbol` is the kit icon; `icon` is the deprecated Ionicons name. */
   rightIcon?: {
-    icon: React.ComponentProps<typeof IconButton>["icon"];
+    symbol?: IconName;
+    icon?: IoniconName;
     label: string;
     onPress: () => void;
     testID?: string;
@@ -23,65 +33,107 @@ export interface ScreenHeaderProps {
 }
 
 const useStyles = makeStyles((t) => ({
-  row: {
+  wrap: { paddingHorizontal: t.spacing.lg, paddingTop: 6, paddingBottom: t.spacing.sm },
+  bar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: t.spacing.lg,
-    paddingTop: t.spacing.lg,
-    paddingBottom: t.spacing.md,
-    minHeight: HIT_TARGET + t.spacing.lg,
+    gap: 10,
+    minHeight: HIT_TARGET,
+    paddingBottom: 4,
   },
-  slot: { width: HIT_TARGET, alignItems: "flex-start" },
-  slotRight: { minWidth: HIT_TARGET, alignItems: "flex-end" },
-  title: { flex: 1, textAlign: "center" },
+  back: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: HIT_TARGET,
+    borderRadius: t.radii.pill,
+    paddingLeft: t.spacing.md,
+    paddingRight: t.spacing.lg,
+    backgroundColor: t.colors.surfaceAlt,
+  },
+  right: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginLeft: "auto" },
+  title: { marginTop: 6, marginHorizontal: 2 },
+  subtitle: { marginTop: 6, marginHorizontal: 2 },
 }));
 
-/** The one screen header: back chevron, centred title, one optional right action. */
-export default function ScreenHeader({ title, onBack, action, rightIcon, style }: ScreenHeaderProps) {
+/** "Back" pill (`.back`): sage pill with the back arrow and the word, never an icon alone. */
+export function BackButton({ onPress, label }: { onPress: () => void; label?: string }) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
+  const styles = useStyles();
+  const press = usePressFeedback();
+  const text = label ?? t("common.back");
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={text}
+      style={({ pressed }) => [styles.back, press(pressed)]}
+    >
+      <Icon name="back" size={24} color={theme.colors.ink} />
+      {/* The pill is one accessible node named by `accessibilityLabel`; the visible word is not read twice. */}
+      <AppText variant="bodyStrong" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {text}
+      </AppText>
+    </Pressable>
+  );
+}
+
+/** The one screen header: back pill and a right slot on a bar, then the screen title. */
+export default function ScreenHeader({ title, subtitle, onBack, action, rightIcon, style }: ScreenHeaderProps) {
   const styles = useStyles();
 
-  let right: React.ReactNode = <View style={styles.slotRight} />;
+  let right: React.ReactNode = null;
   if (rightIcon) {
-    right = (
-      <View style={styles.slotRight}>
-        <IconButton
-          icon={rightIcon.icon}
-          accessibilityLabel={rightIcon.label}
-          onPress={rightIcon.onPress}
-          testID={rightIcon.testID}
-        />
-      </View>
+    right = rightIcon.symbol ? (
+      <IconButton
+        symbol={rightIcon.symbol}
+        variant="surface"
+        accessibilityLabel={rightIcon.label}
+        onPress={rightIcon.onPress}
+        testID={rightIcon.testID}
+      />
+    ) : (
+      <IconButton
+        icon={rightIcon.icon ?? "ellipsis-horizontal"}
+        variant="surface"
+        accessibilityLabel={rightIcon.label}
+        onPress={rightIcon.onPress}
+        testID={rightIcon.testID}
+      />
     );
-  } else if (action && typeof action === "object" && "label" in action) {
+  } else if (action && typeof action === "object" && "label" in action && "onPress" in action) {
     right = (
-      <View style={styles.slotRight}>
-        <Button
-          label={action.label}
-          onPress={action.onPress}
-          variant={action.tone === "danger" ? "danger" : "ghost"}
-          style={action.tone === "danger" ? undefined : { paddingHorizontal: 0 }}
-        />
-      </View>
+      <Button
+        label={action.label}
+        onPress={action.onPress}
+        size="sm"
+        variant={action.tone === "danger" ? "danger" : "secondary"}
+      />
     );
   } else if (action) {
-    right = <View style={styles.slotRight}>{action}</View>;
+    right = action as React.ReactNode;
   }
 
   return (
-    <View style={[styles.row, style]} accessibilityRole="header">
-      <View style={styles.slot}>
-        {onBack ? <IconButton icon="chevron-back" accessibilityLabel={t("common.back")} onPress={onBack} /> : null}
-      </View>
+    <View style={[styles.wrap, style]}>
+      {onBack || right ? (
+        <View style={styles.bar}>
+          {onBack ? <BackButton onPress={onBack} /> : null}
+          {right ? <View style={styles.right}>{right}</View> : null}
+        </View>
+      ) : null}
       {title ? (
-        <AppText variant="heading" style={styles.title} numberOfLines={1}>
+        <AppText variant="screenTitle" accessibilityRole="header" style={styles.title}>
           {title}
         </AppText>
-      ) : (
-        <View style={{ flex: 1 }} />
-      )}
-      {right}
+      ) : null}
+      {subtitle ? (
+        <AppText variant="label" color="inkMuted" style={styles.subtitle}>
+          {subtitle}
+        </AppText>
+      ) : null}
     </View>
   );
 }

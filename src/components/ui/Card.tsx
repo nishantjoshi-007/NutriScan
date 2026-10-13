@@ -2,12 +2,19 @@ import React from "react";
 import { Pressable, StyleProp, View, ViewStyle } from "react-native";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import { toneColors, type Tone } from "../../theme/tones";
+import { usePressFeedback } from "./press";
 
 export interface CardProps {
   children: React.ReactNode;
-  /** Tinted information box (soft background, matching border). Default is a plain surface card. */
+  /**
+   * raised = white card with the shadow scale (default); sunk = sage tile / details container;
+   * dashed = estimate treatment (transparent, dashed line-strong border, no shadow).
+   */
+  variant?: "raised" | "sunk" | "dashed";
+  /** State tint (verdict-style callouts). Overrides the variant's background; no shadow. */
   tone?: Tone;
   padding?: "none" | "sm" | "md" | "lg";
+  /** @deprecated Raised cards always carry the shadow now; kept so current screens compile. */
   elevated?: boolean;
   onPress?: () => void;
   accessibilityLabel?: string;
@@ -16,27 +23,22 @@ export interface CardProps {
 }
 
 const useStyles = makeStyles((t) => ({
-  base: {
-    backgroundColor: t.colors.surface,
-    borderRadius: t.radii.lg,
-    borderWidth: 1,
-    borderColor: t.colors.border,
-    overflow: "hidden",
-  },
+  base: { borderRadius: t.radii.card, overflow: "hidden" },
+  raised: { backgroundColor: t.colors.surface, ...t.shadows.card },
+  sunk: { backgroundColor: t.colors.surfaceAlt },
+  dashed: { backgroundColor: "transparent", borderWidth: 2, borderStyle: "dashed", borderColor: t.colors.borderStrong },
   none: { padding: 0 },
   sm: { padding: t.spacing.md },
-  md: { padding: t.spacing.lg },
-  lg: { padding: t.spacing.xl },
-  elevated: t.shadows.sm,
-  pressed: { opacity: 0.9 },
+  md: { padding: 14 },
+  lg: { padding: t.spacing.lg },
 }));
 
-/** Surface container. Use `tone` for callouts (tips, warnings) instead of ad-hoc tinted boxes. */
+/** Container, 22 px (DESIGN.md "Shape"). Use `tone` for state callouts instead of ad-hoc tinted boxes. */
 export default function Card({
   children,
+  variant = "raised",
   tone,
   padding = "md",
-  elevated,
   onPress,
   accessibilityLabel,
   style,
@@ -44,9 +46,10 @@ export default function Card({
 }: CardProps) {
   const theme = useAppTheme();
   const styles = useStyles();
-  const tint = tone ? toneColors(theme, tone) : null;
-  const toneStyle = tint ? { backgroundColor: tint.bg, borderColor: tint.fg + "33" } : null;
-  const content = [styles.base, styles[padding], elevated && styles.elevated, toneStyle, style];
+  const press = usePressFeedback();
+  // A tinted card is flat: the tint carries it, the shadow scale is for raised white cards.
+  const surface = tone ? { backgroundColor: toneColors(theme, tone).bg } : styles[variant];
+  const content = [styles.base, surface, styles[padding], style];
 
   if (onPress) {
     return (
@@ -55,7 +58,7 @@ export default function Card({
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         testID={testID}
-        style={({ pressed }) => [content, pressed && styles.pressed]}
+        style={({ pressed }) => [content, press(pressed)]}
       >
         {children}
       </Pressable>

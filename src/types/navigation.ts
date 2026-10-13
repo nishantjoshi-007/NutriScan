@@ -24,6 +24,8 @@ export type RootStackParamList = {
   FoodLog: undefined;
   Reminders: undefined;
   Results: ResultsParams;
+  /** Development-only component gallery (registered in App.tsx when `__DEV__`). */
+  KitGallery: undefined;
 };
 
 export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog";

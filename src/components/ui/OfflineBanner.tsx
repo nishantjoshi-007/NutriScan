@@ -1,22 +1,23 @@
 import React from "react";
 import { View } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { useTranslation } from "react-i18next";
 import { useIsOnline } from "../../network/NetworkProvider";
 import { makeStyles, useAppTheme } from "../../theme/ThemeProvider";
 import AppText from "./AppText";
+import { Icon } from "./Icon";
 
 const useStyles = makeStyles((t) => ({
-  bar: {
+  wrap: { paddingHorizontal: t.spacing.lg, paddingTop: 6, paddingBottom: t.spacing.sm },
+  notice: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: t.spacing.md,
-    paddingHorizontal: t.spacing.lg,
-    paddingVertical: t.spacing.sm,
-    backgroundColor: t.colors.warningSoft,
-    borderBottomWidth: 1,
-    borderBottomColor: t.colors.warning,
+    alignItems: "flex-start",
+    gap: 10,
+    paddingVertical: t.spacing.md,
+    paddingHorizontal: 14,
+    borderRadius: t.radii.card,
+    backgroundColor: t.colors.unknownSoft,
   },
+  icon: { marginTop: 1 },
   text: { flex: 1, gap: 2 },
 }));
 
@@ -26,7 +27,10 @@ export interface OfflineBannerProps {
   testID?: string;
 }
 
-/** Shown by <Screen /> whenever the device is offline; says what still works. */
+/**
+ * Shown by <Screen /> whenever the device is offline; says what still works. The neutral notice
+ * strip from home-states.html (connection is not a safety state, so no caution colour).
+ */
 export default function OfflineBanner({ topInset = 0, testID = "offline-banner" }: OfflineBannerProps) {
   const { t } = useTranslation();
   const theme = useAppTheme();
@@ -34,21 +38,13 @@ export default function OfflineBanner({ topInset = 0, testID = "offline-banner" 
   const online = useIsOnline();
   if (online) return null;
   return (
-    <View
-      style={[styles.bar, topInset ? { paddingTop: topInset + theme.spacing.sm } : null]}
-      accessible
-      accessibilityRole="alert"
-      accessibilityLiveRegion="polite"
-      testID={testID}
-    >
-      <Ionicons name="cloud-offline-outline" size={20} color={theme.colors.warningInk} />
-      <View style={styles.text}>
-        <AppText variant="label" colorValue={theme.colors.warningInk}>
-          {t("common.offline")}
-        </AppText>
-        <AppText variant="tiny" colorValue={theme.colors.warningInk}>
-          {t("common.offlineHint")}
-        </AppText>
+    <View style={[styles.wrap, topInset ? { paddingTop: topInset + 6 } : null]}>
+      <View style={styles.notice} accessible accessibilityRole="alert" accessibilityLiveRegion="polite" testID={testID}>
+        <Icon name="offline" size={22} color={theme.colors.unknown} style={styles.icon} />
+        <View style={styles.text}>
+          <AppText variant="label">{t("common.offline")}</AppText>
+          <AppText variant="bodySmall">{t("common.offlineHint")}</AppText>
+        </View>
       </View>
     </View>
   );

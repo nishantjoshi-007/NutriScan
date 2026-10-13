@@ -505,5 +505,153 @@
       "unknown": "Not available",
       "overBy": "Over by {{amount}}"
     }
+  },
+  "kit": {
+    "person": {
+      "change": "Change person. Now: {{name}}"
+    },
+    "gauge": {
+      "of": "of {{limit}} {{unit}}",
+      "left": "{{amount}} left",
+      "atLimit": "At the limit",
+      "notSet": "Not set",
+      "a11yUsual": "{{name}} {{value}} of {{limit}} {{unit}}",
+      "a11yPortion": "{{name}}: usual day {{usual}} plus this portion {{portion}} makes {{total}} of {{limit}} {{unit}}",
+      "a11yEstimate": "{{name}}: about {{total}} of {{limit}} {{unit}}",
+      "legendUsual": "Usual day",
+      "legendPortion": "This portion",
+      "legendEstimate": "This portion, estimated",
+      "legendLimit": "Limit (top)"
+    },
+    "source": {
+      "verified": "Verified numbers",
+      "estimate": "AI estimate, not verified",
+      "label": "From the package label"
+    },
+    "nutrient": {
+      "about": "about {{value}} {{unit}}"
+    },
+    "verdict": {
+      "label": "Verdict",
+      "word": {
+        "low": "Safe",
+        "medium": "Caution",
+        "high": "Avoid",
+        "unknown": "Not available"
+      },
+      "drivers": {
+        "low": "Low in {{list}}",
+        "medium": "Medium in {{list}}",
+        "high": "High in {{list}}",
+        "unknown": "Not available: {{list}}"
+      }
+    },
+    "theme": {
+      "label": "Theme",
+      "dark": "Dark theme",
+      "system": "System",
+      "light": "Light",
+      "darkShort": "Dark"
+    },
+    "language": {
+      "label": "Language",
+      "enShort": "EN",
+      "guShort": "ગુ",
+      "enName": "English",
+      "guName": "ગુજરાતી"
+    }
+  },
+  "kitGallery": {
+    "title": "Component kit",
+    "subtitle": "Every component in every state. Development builds only.",
+    "reviewNote": "Gujarati on this screen is pending a native speaker's check.",
+    "sections": {
+      "type": "Type",
+      "buttons": "Buttons",
+      "chips": "Chips and segments",
+      "cards": "Cards",
+      "notices": "Notices",
+      "states": "Loading, empty, error",
+      "source": "Source lines",
+      "nutrients": "Nutrient cards",
+      "verdict": "Verdict",
+      "gauges": "Gauges",
+      "person": "Person",
+      "controls": "Switches and theme",
+      "header": "Screen header",
+      "dock": "Dock",
+      "icons": "Icons"
+    },
+    "labels": {
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "ghost": "Text only",
+      "danger": "Danger",
+      "small": "Small",
+      "loading": "Loading",
+      "disabled": "Disabled",
+      "raised": "Raised card",
+      "sunk": "Sage tile",
+      "dashed": "Estimate card",
+      "toned": "Tinted card",
+      "usualCard": "Usual day",
+      "usualUnset": "Usual day not set",
+      "room": "Room left today",
+      "roomEstimate": "Room left today, estimate",
+      "skeletonRows": "Skeleton: list",
+      "skeletonGauges": "Skeleton: usual day",
+      "skeletonLines": "Skeleton: text",
+      "spinner": "Spinner",
+      "offlineDock": "Offline",
+      "lastPressed": "Last pressed: {{what}}",
+      "nothingPressed": "Nothing pressed yet",
+      "switchState": "Morning tablets: {{state}}",
+      "on": "On",
+      "off": "Off"
+    },
+    "sample": {
+      "sentence": "Can I eat this, and how much?",
+      "dish": "Rotli",
+      "portionLine": "2 pieces · 80 g",
+      "portion": "Portion",
+      "p1": "1 piece",
+      "p2": "2 pieces",
+      "p3": "3 pieces",
+      "grams": "Grams",
+      "katori": "Katori size",
+      "ml": "ml",
+      "person": "Mummy",
+      "save": "Save",
+      "notThis": "Not this dish?",
+      "edit": "Edit",
+      "use": "Use",
+      "chipLowSodium": "Low sodium",
+      "chipRice": "Rice",
+      "chipDal": "Dal",
+      "tileTitle": "Kidney-friendly recipes",
+      "tileSub": "Medicines, fluids, visits",
+      "verdictText": "Fits on top of your usual day, but potassium is getting close.",
+      "verdictUnknown": "Phosphorus is missing, so the app can't say if this fits.",
+      "basis": "Worked out by the app from the estimate",
+      "basisVerified": "Worked out by NutriScan from the numbers below",
+      "verifiedRecipe": "Verified numbers, from a household recipe",
+      "estNote": "No household recipe matched, so these numbers are the AI's guess from the photo. Treat them as rough.",
+      "labelSource": "From the package label · Open Food Facts",
+      "whyP": "US labels rarely list phosphorus",
+      "flagT": "Contains phosphate additives: sodium phosphate",
+      "flagS": "The body absorbs added phosphate more easily than the phosphorus in fresh food.",
+      "info": "Numbers are for the portion you picked.",
+      "saved": "Saved to today's log.",
+      "saveFailed": "Couldn't save. Try again.",
+      "empty": "No checks yet. Take a photo, type a dish or scan a barcode with the buttons below.",
+      "error": "Couldn't load your recent checks.",
+      "dockNote": "Photo and typing need a connection.",
+      "checkFood": "Check a food",
+      "type": "Type a dish",
+      "photo": "Take a photo",
+      "barcode": "Scan barcode",
+      "reminder": "Morning tablets",
+      "screenSub": "They ring on this phone, even without a connection."
+    }
   }
 }
