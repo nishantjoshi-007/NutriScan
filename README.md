@@ -1,164 +1,123 @@
-# NutriScan - Food Scanner App
+# NutriScan
 
-A React Native Expo app that uses camera and AI to analyze food nutrition information.
+NutriScan is a private Expo / React Native app for one family. It helps a person with chronic kidney disease (CKD, stage 4-5) judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium against the daily limits, keeps a food log and sets health reminders. The interface is in English and Gujarati.
 
-## Features
+There is no backend and no sign-in. Everything is stored on the device (AsyncStorage, with SQLite for the bundled food table). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
 
-- 📷 **Camera Integration**: High-quality food image capture with preview
-- 📝 **Text Search**: Manual food description input for analysis
-- 🍽️ **CKD Recipe Search**: Specialized kidney-friendly recipe discovery
-- ⚖️ **Smart Weight Input**: AI-assisted estimation with manual override options
-- 🤖 **Advanced AI Analysis**: Gemini API integration for comprehensive nutrition analysis
-- 📊 **Complete Nutrition Display**: Detailed vitamins, minerals, macros, and renal diet guidance
-- 🏥 **CKD-Specific Features**: Safety assessments, portion recommendations, and stage-specific advice
-- 🌐 **Multilingual Support**: English and Gujarati language options
-- 📱 **Modern UI/UX**: Professional design with intuitive navigation
+**This is a health app.** Wrong output can hurt someone. It is not medical advice, it has not been clinically validated, and it must not replace the person's dietitian or nephrologist. The rules the code follows are in "Medical safety rules" in `CLAUDE.md`; read them before changing anything that shows a status, a level or a number.
+
+## Requirements
+
+- Node 24 and npm. There is no bun, yarn or pnpm lockfile.
+- An Expo / EAS account, with the EAS project already linked (`extra.eas.projectId` in `app.json`).
+- A development build. Expo Go for SDK 57 is not on the app stores, so the app does not run in the store version of Expo Go. On Android you can install Expo Go for SDK 57 from Expo CLI instead.
+- A Gemini API key from Google AI Studio.
 
 ## Setup
 
-### 1. Install Dependencies
-
 ```bash
 npm install
 ```
 
-### 2. Get Gemini API Key
+Create `.env` in the project root with one line, no quotes:
 
-1. Go to [Google AI Studio](https://makersuite.google.com/app/apikey)
-2. Create a new API key
-3. Copy the API key
+```
+EXPO_PUBLIC_GEMINI_API=your-key-here
+```
 
-### 3. Configure API Key
+`.env` is gitignored. Never commit the key and never put it in `eas.json`. Because it is an `EXPO_PUBLIC_` variable it is embedded in the JS bundle and can be extracted from the APK. That is accepted for a private family app, with the key restricted to the Gemini API and capped on quota (D-022, D-040).
 
-Create `.env` and add this with your actual API key:
+EAS builds read the key from EAS environment variables. One key is shared by all three profiles. Set it once, and use the same command to rotate it:
 
 ```bash
-EXPO_PUBLIC_GEMINI_API = "your_actual_api_key_here";
+eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive
 ```
 
-### 4. Run the App
+Jest gets a dummy key from `jest.setup.js`.
+
+## Commands
 
 ```bash
-# Install all dependcies
-npm install
-
-# Install Expo go app on phone
-
-# Start the server
-npx expo start
+npm install                     # Node 24, npm (no bun/yarn/pnpm lockfiles)
+npx expo start                  # dev server; press a / i for emulator, or scan with Expo Go
+npx expo install <pkg>          # ALWAYS use instead of npm add — resolves SDK-compatible versions
+npx expo install --fix          # fix incompatible package versions
+npm run typecheck               # tsc --noEmit (strict, must stay clean)
+npm run lint                    # expo lint (eslint-config-expo flat + prettier); lint:fix to auto-fix
+npm run format                  # prettier --write . ; format:check in CI
+npm test                        # jest (jest-expo preset, AsyncStorage mocked in jest.setup.js)
+npm run check                   # typecheck + lint + test, what CI runs
+npx expo-doctor                 # dependency / config diagnostics
+npx eas-cli build --profile development   # dev client build
 ```
 
-## App Flow
+Run `npm run check` before calling any change done. Lint is at 0 errors and 0 warnings. `.github/workflows/check.yml` runs typecheck, lint, `format:check` and tests on push and pull request.
 
-### Primary Flows
+## Building
 
-1. **Camera Flow**:
-   - Take a photo of food → AI weight estimation or manual entry → Comprehensive nutrition analysis
-2. **Text Search Flow**:
-   - Enter food description manually → Optional weight input → AI-powered nutrition analysis
-3. **CKD Recipe Search Flow**:
-   - Search for kidney-friendly recipes → View recipe list with nutrition previews → Detailed recipe with full nutrition analysis
+The project is managed (continuous native generation): there are no `ios/` or `android/` folders, and native settings live in `app.json` and config plugins. Icon fonts and text fonts ship in the native build, so adding an icon set or a font means a new build.
 
-### Navigation Structure
+```bash
+npx eas-cli build --profile development   # dev client, internal distribution
+npx eas-cli build --profile preview       # internal distribution
+npx eas-cli build --profile production    # Android APK / iOS internal, not a store build
+```
 
-- **Home Screen**: Recent scan history, statistics, and main navigation options
-- **Camera Screen**: Food photo capture with preview
-- **Weight Input Screen**: AI estimation or manual weight entry
-- **Text Search Screen**: Manual food description input
-- **Recipe Search Screen**: CKD-specific recipe discovery
-- **Recipe Details Screen**: Complete recipe with nutrition analysis
-- **Results Screen**: Comprehensive nutrition breakdown with renal diet assessment
+Each profile in `eas.json` sets its own `environment` and its own EAS Update `channel`, named after the profile (`development`, `preview`, `production`). `runtimeVersion` follows the app version (`policy: appVersion`), so an OTA update only reaches builds with the same version. Keep `package.json` `version` and `app.json` `expo.version` in sync. A build made without `expo-updates` can never receive an update.
 
-## Current Implementation
+Do not push, run `eas submit` or change store or EAS configuration without a deliberate decision.
 
-### Core Features
-
-- ✅ **Multi-input Analysis**: Camera capture, text search, and recipe search
-- ✅ **AI-Powered Weight Estimation**: Computer vision-based food weight estimation
-- ✅ **Manual Weight Input**: Quick select buttons and custom input
-- ✅ **Comprehensive Nutrition Analysis**: Complete vitamin, mineral, and macro breakdown
-- ✅ **Advanced Renal Diet Assessment**: CKD-specific safety analysis with detailed warnings
-- ✅ **Enhanced Kidney Health Features**: Antioxidants, portion recommendations, dialysis compatibility
-
-### Specialized CKD Features
-
-- ✅ **CKD Recipe Search**: Curated kidney-friendly recipes with strict nutritional criteria
-- ✅ **Recipe Details**: Complete cooking instructions with renal diet modifications
-- ✅ **Safety Classification**: Comprehensive safety flags (safe/caution/avoid)
-- ✅ **Primary Concerns**: Specific health warnings for CKD patients
-- ✅ **Additional Minerals**: Oxalates, purines, chloride, and sulfur tracking
-- ✅ **CKD Stage Recommendations**: Tailored advice for different kidney disease stages
-
-### User Experience
-
-- ✅ **Search History**: Persistent storage of all nutrition analyses
-- ✅ **Statistics Dashboard**: Weekly and monthly scan tracking
-- ✅ **Multilingual Support**: English and Gujarati language options
-- ✅ **Professional UI**: Modern design with gradients, cards, and intuitive navigation
-- ✅ **Comprehensive Navigation**: Seamless flow between all features
-
-### Technical Implementation
-
-- ✅ **Gemini AI Integration**: Advanced prompting for accurate nutrition analysis
-- ✅ **Type Safety**: Complete TypeScript implementation with comprehensive interfaces
-- ✅ **Data Persistence**: Local storage for search history and user preferences
-- ✅ **Error Handling**: Robust error management with user-friendly messages
-
-## Future Enhancements (Phase 2+)
-
-- [ ] Volume estimation using computer vision
-- [ ] Offline food database
-- [ ] Barcode scanning
-- [ ] Multiple food items in one image
-
-## Tech Stack
-
-- **React Native** with Expo for cross-platform mobile development
-- **TypeScript** for comprehensive type safety and developer experience
-- **React Navigation** for seamless screen navigation
-- **UI Kitten** for professional UI components and theming
-- **Expo Camera** for high-quality camera functionality
-- **Gemini AI** for advanced food analysis and recipe recommendations
-- **i18next** for internationalization and multilingual support
-- **AsyncStorage** for local data persistence
-- **Axios** for robust API communication
-
-## Project Structure
+## Project layout
 
 ```
+App.tsx                     # providers (SafeArea, Theme, Network, NavigationContainer) + stack
+index.ts                    # registerRootComponent
 src/
-├── screens/              # App screens
-│   ├── HomeScreen.tsx           # Main dashboard with history and navigation
-│   ├── CameraScreen.tsx         # Food photo capture
-│   ├── WeightInputScreen.tsx    # Weight estimation and input
-│   ├── TextSearchScreen.tsx     # Manual food description search
-│   ├── RecipeSearchScreen.tsx   # CKD recipe discovery
-│   ├── RecipeDetailsScreen.tsx  # Detailed recipe view with nutrition
-│   └── ResultsScreen.tsx        # Comprehensive nutrition analysis
-├── services/             # API and data services
-│   ├── geminiService.ts         # Gemini AI integration
-│   └── searchHistoryService.ts  # Local data persistence
-│   └── volumeEstimationService.ts  # Estimate volume using Computer vision
-├── types/                # TypeScript type definitions
-│   ├── nutrition.ts             # Nutrition and recipe interfaces
-│   └── searchHistory.ts         # Search history data structures
-├── components/           # Reusable UI components
-│   └── LanguageSwitcher.tsx     # Language selection component
-├── i18n/                # Internationalization
-│   ├── i18n.ts                  # i18next configuration
-│   └── locales/                 # Translation files
-│       ├── en.json              # English translations
-│       └── gu.json              # Gujarati translations
-└── theme/               # UI theming
-    └── greenTheme.ts            # Custom UI Kitten theme
+  screens/                  # one file per route
+  components/               # modals, SafetyBadge, MedicalDisclaimer
+    ui/                     #   the component kit
+  services/                 # singletons
+    ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
+    geminiService.ts        #   prompts + mapping to app types
+    searchHistoryService.ts, foodLogService.ts, reminderService.ts
+    storage.ts              #   versioned AsyncStorage envelope + migrations
+  network/                  # NetworkProvider + useIsOnline
+  utils/                    # date (local day keys), weight, foodName, safety, logger
+  types/                    # nutrition.ts is the core shape; navigation.ts the param list
+  i18n/                     # i18n.ts + locales/{en,gu}.json (key-complete with each other)
+  theme/                    # tokens, semantic theme, ThemeProvider, tones
+  config/index.ts           # API URLs, model names, limits
+  constants/ckdLimits.ts    # CKD_DAILY_LIMITS, percentOfLimit
+assets/                     # icon, splash, notification icon, fonts/
+scripts/                    # build-fonts.py
+docs/                       # research/ and design/
+eval/                       # evaluation harness
 ```
 
-## Notes
+`CLAUDE.md` holds the full architecture notes, data flow, conventions and the safety rules.
 
-- **Medical Focus**: Specialized for CKD (Chronic Kidney Disease) patients with comprehensive renal diet analysis
-- **Personal Health App**: No authentication required - designed for individual use
-- **Cloud-Powered Analysis**: All nutrition analysis powered by Gemini AI with sophisticated prompting
-- **Local Data Storage**: Search history and preferences stored locally on device
-- **Educational Tool**: Results are estimates and should complement, not replace, medical advice
-- **Multilingual Ready**: Currently supports English and Gujarati with extensible architecture
-- **Privacy-First**: Images processed securely through Google's Gemini API with no permanent storage
+## Fonts
+
+The design uses Bricolage Grotesque (display), Figtree (text) and Noto Sans Gujarati. Expo SDK 57 cannot load variable fonts, so `assets/fonts/` holds static TTFs, registered through the `expo-font` config plugin in `app.json`. Bricolage is cut as two families (`BricolageDisplay`, `BricolageText`) at fixed optical sizes. All three fonts are under the SIL Open Font License; the licence texts sit next to them as `OFL-*.txt`.
+
+To regenerate the files, follow the header of `scripts/build-fonts.py`: it needs a Python venv with `fonttools` and `brotli`, and you download the upstream variable fonts by hand, because the script never uses the network. Variable fonts become usable at SDK 58 (`fontVariationSettings` arrives with React Native 0.88); revisit then.
+
+## Data and attribution
+
+Nutrition values are meant to come from a bundled table, read through `expo-sqlite`, so that the numbers are exact and reviewable. Gemini identifies the food and writes the explanation; it does not supply the figures (D-039).
+
+The table is not built yet. Planned sources, to be completed with exact versions and licence text when it is:
+
+- USDA FNDDS 2021-23: public domain (CC0).
+- Indian Nutrient Databank (INDB, 2024): for Gujarati dishes. No licence is stated upstream, so check before shipping.
+- Household recipes for dishes neither source covers.
+
+## Planning and records
+
+- `plan.md` and `decisions.md` are local and gitignored. `plan.md` lists the phases; `decisions.md` logs each `D-xxx` choice with options and reasons.
+- `docs/research/` is the research record: the AI model choice, the dependency audit, the UI audit and the sources.
+- `docs/design/` is the design record. `DESIGN.md` there is the direction being implemented: an emerald accent, Bricolage Grotesque for headings, Figtree for text, Noto Sans Gujarati for Gujarati, light and dark themes.
+
+## Licence
+
+Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0). See `LICENSE`.

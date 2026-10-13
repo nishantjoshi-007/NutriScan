@@ -5,14 +5,14 @@
     "version": "1.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "version": "1",
       "supportsTablet": true,
       "bundleIdentifier": "com.nishantjoshi.nutriscan",
       "infoPlist": {
         "NSCameraUsageDescription": "This app uses the camera to scan food items for nutrition analysis.",
-        "NSPhotoLibraryUsageDescription": "This app needs access to photo library to save scanned food images.",
+        "NSPhotoLibraryUsageDescription": "NutriScan opens a photo of your meal from your library to analyse it.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -20,12 +20,15 @@
       "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#4CAF50"
+        "monochromeImage": "./assets/adaptive-icon-mono.png",
+        "backgroundColor": "#FAF8F4"
       },
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.VIBRATE",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.CAMERA",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.VIBRATE",
         "android.permission.SCHEDULE_EXACT_ALARM"
@@ -37,30 +40,131 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow NutriScan to access your camera to scan food items."
+          "cameraPermission": "Allow NutriScan to use the camera to photograph your meal.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow NutriScan to open a photo of your meal.",
+          "microphonePermission": false
         }
       ],
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
-          "color": "#4CAF50",
+          "icon": "./assets/notification-icon.png",
+          "color": "#13793B",
           "sounds": []
         }
       ],
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "BricolageDisplay",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/BricolageDisplay-Bold.ttf",
+                    "weight": 700
+                  },
+                  {
+                    "path": "./assets/fonts/BricolageDisplay-ExtraBold.ttf",
+                    "weight": 800
+                  }
+                ]
+              },
+              {
+                "fontFamily": "BricolageText",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/BricolageText-SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/BricolageText-Bold.ttf",
+                    "weight": 700
+                  },
+                  {
+                    "path": "./assets/fonts/BricolageText-ExtraBold.ttf",
+                    "weight": 800
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Figtree",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Figtree-Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./assets/fonts/Figtree-SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/Figtree-Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "NotoSansGujarati",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/NotoSansGujarati-Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./assets/fonts/NotoSansGujarati-SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/NotoSansGujarati-Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/BricolageDisplay-Bold.ttf",
+              "./assets/fonts/BricolageDisplay-ExtraBold.ttf",
+              "./assets/fonts/BricolageText-SemiBold.ttf",
+              "./assets/fonts/BricolageText-Bold.ttf",
+              "./assets/fonts/BricolageText-ExtraBold.ttf",
+              "./assets/fonts/Figtree-Regular.ttf",
+              "./assets/fonts/Figtree-SemiBold.ttf",
+              "./assets/fonts/Figtree-Bold.ttf",
+              "./assets/fonts/NotoSansGujarati-Regular.ttf",
+              "./assets/fonts/NotoSansGujarati-SemiBold.ttf",
+              "./assets/fonts/NotoSansGujarati-Bold.ttf"
+            ]
+          }
+        }
+      ],
       [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#F2FFF5",
-          "imageWidth": 200
+          "backgroundColor": "#FAF8F4",
+          "imageWidth": 120,
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#161613"
+          }
         }
       ],
       "expo-asset",
       "@react-native-vector-icons/ionicons",
-      "@react-native-vector-icons/material-design-icons"
+      "@react-native-vector-icons/material-design-icons",
+      "expo-image",
+      "expo-sqlite"
     ],
     "extra": {
       "eas": {
@@ -69,6 +173,12 @@
     },
     "experiments": {
       "reactCompiler": true
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/f5805458-5daa-40af-9d06-f22f829f4ed3"
     }
   }
 }
