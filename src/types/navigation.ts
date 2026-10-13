@@ -1,4 +1,5 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import type { ModelEstimate } from "./analysis";
 import type { NutritionData } from "./nutrition";
 
 /**
@@ -24,11 +25,38 @@ export type RootStackParamList = {
   FoodLog: undefined;
   Reminders: undefined;
   Results: ResultsParams;
+  // ---- Rebuild routes (D-046 screen inventory). Screens register as their slices land. ----
+  /** Dish confirmation: candidates from a photo, a typed query or a barcode. Exactly one input is set. */
+  Confirm: { photoUri?: string; query?: string; barcode?: string };
+  /** Portion picker for a confirmed dish (or the model's unverified reading when `foodId` is null). */
+  Portion: PortionParams;
+  /** Barcode scanner. */
+  Barcode: undefined;
+  /** Usual-day editor for the active person (or `personId`). */
+  UsualDay: { personId?: string } | undefined;
+  /** Person switcher, presented as a form sheet. */
+  PersonSwitcher: undefined;
+  /** Add or edit a reminder, presented as a form sheet. */
+  AddReminder: { reminderId?: string } | undefined;
+  Settings: undefined;
   /** Development-only component gallery (registered in App.tsx when `__DEV__`). */
   KitGallery: undefined;
 };
 
-export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog";
+export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog" | "barcode";
+
+export interface PortionParams {
+  /** Food-table id, or null when showing the model's unverified reading. */
+  foodId: string | null;
+  /** Display name (EN) for the header; Gujarati comes from the table when present. */
+  dishName: string;
+  photoUri?: string;
+  /** Prefilled grams: the model's portion guess, a table portion, or the barcode serving. */
+  suggestedGrams?: number;
+  /** Present only when `foodId` is null. */
+  modelEstimate?: ModelEstimate;
+  source: ResultsSource;
+}
 
 export interface ResultsParams {
   source: ResultsSource;
@@ -46,6 +74,15 @@ export interface ResultsParams {
   historyId?: string;
   /** AI-generated image to show and persist. */
   generatedImageUrl?: string;
+  // ---- Rebuild fields (Results v2 reads these; the legacy fields above go with the old screens). ----
+  /** Food-table id of the confirmed dish; null for an unverified model estimate. */
+  foodId?: string | null;
+  /** Grams chosen on the Portion screen. */
+  grams?: number;
+  /** Present only when `foodId` is null. */
+  modelEstimate?: ModelEstimate;
+  photoUri?: string;
+  barcode?: string;
 }
 
 /** Props for a screen registered in the stack. */
