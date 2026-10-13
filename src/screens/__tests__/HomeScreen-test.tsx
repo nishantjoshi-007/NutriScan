@@ -109,6 +109,8 @@ describe("<HomeScreen /> usual day", () => {
     expect(screen.getByLabelText("Sodium 1,560 of 2,000 mg")).toBeTruthy();
     expect(screen.getByLabelText("Protein 34 of 40 g")).toBeTruthy();
     expect(screen.getByText("580 left")).toBeTruthy();
+    // Theme is changed in Settings only; Home keeps the language toggle.
+    expect(screen.queryByTestId("theme-toggle")).toBeNull();
 
     await fireEvent.press(screen.getByLabelText("Change person. Now: Mummy"));
     expect(navigation.navigate).toHaveBeenCalledWith("PersonSwitcher");

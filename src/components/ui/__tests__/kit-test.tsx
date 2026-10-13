@@ -38,6 +38,7 @@ import {
   ThemeModePicker,
   Thumb,
   ThemeToggle,
+  BackButton,
   Toggle,
   VerdictBlock,
 } from "../index";
@@ -532,7 +533,7 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     expect(onPress).toHaveBeenCalled();
   });
 
-  test("ScreenHeader: Back pill with the word, display title, right symbol button", async () => {
+  test("ScreenHeader: Back control with the word, display title, right symbol button", async () => {
     const onBack = jest.fn();
     const screen = await show(
       <ScreenHeader
@@ -546,6 +547,21 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     const title = screen.getByRole("header");
     expect(flat(title.props.style).fontSize).toBe(32);
     screen.getByLabelText("add");
+  });
+
+  test("BackButton: no backdrop, 44 px target; onDark keeps light ink and no fill", async () => {
+    const screen = await show(
+      <>
+        <BackButton onPress={() => {}} label="plain" />
+        <BackButton onPress={() => {}} label="dark" onDark />
+      </>
+    );
+    const plain = flat(screen.getByLabelText("plain").props.style);
+    expect(plain.backgroundColor).toBeUndefined();
+    expect(plain.height).toBe(44);
+    const dark = flat(screen.getByLabelText("dark").props.style);
+    expect(dark.backgroundColor).toBeUndefined();
+    expect(dark.height).toBe(44);
   });
 
   test("Toggle: switch role with a checked state that flips", async () => {

@@ -31,7 +31,6 @@ import {
   ListRow,
   LoadingState,
   Screen,
-  ThemeToggle,
   Tile,
   formatNumber,
   useIsGujarati,
@@ -351,7 +350,6 @@ export default function HomeScreen({ navigation }: ScreenProps<"Home">) {
             </AppText>
           </View>
           <LanguageToggle />
-          <ThemeToggle />
         </View>
 
         {renderUsual()}

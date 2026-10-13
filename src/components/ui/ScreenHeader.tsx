@@ -46,21 +46,22 @@ const useStyles = makeStyles((t) => ({
     alignItems: "center",
     gap: 6,
     height: HIT_TARGET,
-    borderRadius: t.radii.pill,
-    paddingLeft: t.spacing.md,
     paddingRight: t.spacing.lg,
-    backgroundColor: t.colors.surfaceAlt,
   },
-  // Over a camera feed (camera.html `.cam-pill`, barcode.html `.back.on-dark`): translucent, light ink.
-  backOnDark: { backgroundColor: t.colors.overlay },
+  // Over a camera feed: no pill, light ink; a soft dark text shadow keeps the word legible on bright video.
+  backOnDarkText: {
+    textShadowColor: t.colors.overlay,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
   right: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginLeft: "auto" },
   title: { marginTop: 6, marginHorizontal: 2 },
   subtitle: { marginTop: 6, marginHorizontal: 2 },
 }));
 
 /**
- * "Back" pill (`.back`): sage pill with the back arrow and the word, never an icon alone.
- * `onDark` is the camera / scanner variant: translucent over the feed, light ink.
+ * "Back" control (`.back`): plain back arrow and the word on the page colour, never an icon alone.
+ * `onDark` is the camera / scanner variant: light ink with a soft text shadow, no backdrop.
  */
 export function BackButton({
   onPress,
@@ -82,13 +83,14 @@ export function BackButton({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={text}
-      style={({ pressed }) => [styles.back, onDark && styles.backOnDark, press(pressed)]}
+      style={({ pressed }) => [styles.back, press(pressed)]}
     >
       <Icon name="back" size={24} color={ink} />
       {/* The pill is one accessible node named by `accessibilityLabel`; the visible word is not read twice. */}
       <AppText
         variant="bodyStrong"
         colorValue={ink}
+        style={onDark ? styles.backOnDarkText : undefined}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
