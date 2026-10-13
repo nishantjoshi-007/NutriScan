@@ -26,14 +26,21 @@ describe("toGeminiResponseSchema", () => {
     );
   });
 
-  test("enum levels and the unit descriptions survive", () => {
+  test("recipe search asks for nullable per-serving mg amounts, no levels; unit descriptions survive", () => {
     const json = toGeminiResponseSchema(RecipeSearchResponseSchema) as never as {
       properties: { recipes: { items: { properties: Record<string, Record<string, unknown>> } } };
     };
     const nutrition = json.properties.recipes.items.properties.estimatedNutrition as {
-      properties: Record<string, { enum?: string[]; description?: string }>;
+      properties: Record<string, { enum?: string[]; description?: string; nullable?: boolean }>;
     };
-    expect(nutrition.properties.potassium.enum).toEqual(["low", "moderate", "high"]);
+    expect(Object.keys(nutrition.properties).sort()).toEqual(
+      ["calories", "phosphorus_mg", "potassium_mg", "sodium_mg"].sort()
+    );
+    for (const key of ["potassium_mg", "phosphorus_mg", "sodium_mg"]) {
+      expect(nutrition.properties[key].nullable).toBe(true);
+      expect(nutrition.properties[key].description).toMatch(/milligrams \(mg\).*ONE serving/);
+      expect(nutrition.properties[key].enum).toBeUndefined();
+    }
     expect(nutrition.properties.calories.description).toMatch(/kcal/);
   });
 });

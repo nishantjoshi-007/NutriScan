@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import ResultsScreen from "../ResultsScreen";
 import { NUTRIENT_KEYS } from "../../services/db/foodSchema";
@@ -50,10 +50,14 @@ jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(() => Promise.resolve()),
   ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
 }));
+/** `refocus()` re-runs focus effects, as when the screen comes back from the person switcher. */
+const mockFocus: { refocus: () => void } = { refocus: () => {} };
 jest.mock("@react-navigation/native", () => ({
   useFocusEffect: (cb: () => void | (() => void)) => {
     const ReactModule = jest.requireActual<typeof import("react")>("react");
-    ReactModule.useEffect(() => cb(), [cb]);
+    const [tick, setTick] = ReactModule.useState(0);
+    mockFocus.refocus = () => setTick((n: number) => n + 1);
+    ReactModule.useEffect(() => cb(), [cb, tick]);
   },
 }));
 
@@ -177,9 +181,37 @@ describe("<ResultsScreen /> verified table dish", () => {
     expect(await screen.findByText("Chapati has a medium amount of potassium.")).toBeTruthy();
     expect(screen.getByText("Written by AI")).toBeTruthy();
     const input = mockExplain.mock.calls[0][0];
-    expect(input).toMatchObject({ dishName: "Chapati", grams: 80, isEstimate: false, language: "en" });
+    expect(input).toMatchObject({ dishName: "Chapati", grams: 80, numbersSource: "reference", language: "en" });
     expect(input.dayFit.potassium.status).toBe("within");
     expect(input.dayFit.protein.status).toBe("over");
+  });
+
+  test.each([
+    ["a different usual day", { ...usualTotals, potassium_mg: 1950, protein_g: 10 }],
+    ["the same usual day", usualTotals],
+  ])("switching person hides the old explanation and fetches a new one (%s)", async (_case, papaTotals) => {
+    const papa = { id: "p2", name: "Papa", createdAt: "2026-10-02T00:00:00Z" };
+    mockPeople.usualDayTotals.mockImplementation(async (id: string) => (id === "p2" ? papaTotals : usualTotals));
+    mockExplain
+      .mockReset()
+      .mockResolvedValueOnce({ text: "Explanation for Mummy." })
+      .mockResolvedValueOnce({ text: "Explanation for Papa." });
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(v2Params)} />);
+    expect(await screen.findByText("Explanation for Mummy.")).toBeTruthy();
+
+    mockPeople.getActivePerson.mockResolvedValue(papa);
+    await act(async () => mockFocus.refocus());
+
+    expect(await screen.findByText("Explanation for Papa.")).toBeTruthy();
+    expect(screen.queryByText("Explanation for Mummy.")).toBeNull();
+    expect(mockExplain).toHaveBeenCalledTimes(2);
+    const second = mockExplain.mock.calls[1][0];
+    expect(mockPeople.usualDayTotals).toHaveBeenLastCalledWith("p2");
+    if (papaTotals !== usualTotals) {
+      // 1,950 + 157 mg goes over; protein 10 + 6.4 g stays within.
+      expect(second.dayFit.potassium.status).toBe("over");
+      expect(second.dayFit.protein.status).toBe("within");
+    }
   });
 
   test("an explanation that fails shows nothing", async () => {
@@ -312,7 +344,7 @@ describe("<ResultsScreen /> unknown values are never safe", () => {
 });
 
 describe("<ResultsScreen /> estimates and labels", () => {
-  test("a model estimate is flagged, approximate and checks the ingredients for phosphate additives", async () => {
+  test("a model estimate is flagged and approximate; its guessed ingredients never set the additive flag", async () => {
     const screen = await render(
       <ResultsScreen
         navigation={makeNavigation()}
@@ -324,7 +356,11 @@ describe("<ResultsScreen /> estimates and labels", () => {
     expect(screen.getByText("AI estimate, not verified")).toBeTruthy();
     expect(screen.getByText(/these numbers are the AI’s guess/)).toBeTruthy();
     expect(screen.getByText("≈150")).toBeTruthy();
-    expect(screen.getByTestId("results-additive-present")).toBeTruthy();
+    // "sodium phosphate" is in the model's guessed ingredients, but only a package label can show it.
+    expect(screen.getByTestId("results-additive-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("results-additive-present")).toBeNull();
+    await waitFor(() => expect(mockExplain).toHaveBeenCalled());
+    expect(mockExplain.mock.calls[0][0]).toMatchObject({ additive: "unknown", numbersSource: "model" });
     // No food-table row: it cannot be added to the usual day.
     expect(screen.queryByTestId("results-add-usual")).toBeNull();
   });
@@ -342,12 +378,17 @@ describe("<ResultsScreen /> estimates and labels", () => {
             ...estimate,
             dishName: "American slices",
             per100g: { ...estimate.per100g, phosphorus_mg: null },
+            ingredients: ["Milk, whey, salt, emulsifier: sodium phosphate"],
           },
         })}
       />
     );
     expect(await screen.findByText("American slices")).toBeTruthy();
     expect(screen.getByText("From the package label")).toBeTruthy();
+    // The label's own ingredient text is the one source the additive flag is read from.
+    expect(screen.getByTestId("results-additive-present")).toBeTruthy();
+    await waitFor(() => expect(mockExplain).toHaveBeenCalled());
+    expect(mockExplain.mock.calls[0][0]).toMatchObject({ additive: "present", numbersSource: "label" });
     expect(screen.queryByText("AI estimate, not verified")).toBeNull();
     expect(screen.queryByText(/≈/)).toBeNull();
     expect(screen.getByLabelText("Phosphorus. Not available. US labels rarely list phosphorus")).toBeTruthy();
@@ -409,6 +450,34 @@ describe("<ResultsScreen /> legacy history items", () => {
     expect(screen.queryByText("Safe")).toBeNull();
     expect(screen.getByText("Saved")).toBeTruthy();
     expect(mockGetById).not.toHaveBeenCalled();
+  });
+
+  test("an old item with backfilled zero minerals reads Not available, never Low or 0 mg", async () => {
+    const screen = await render(
+      <ResultsScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          source: "history",
+          weight: 100,
+          nutritionData: {
+            food: "Old poha",
+            calories: 180,
+            macros: { protein: 4, carbs: 30, fat: 5, fiber: 2, sugar: 1 },
+            vitamins: { vitaminC: 0 },
+            minerals: { potassium: 0, phosphorus: 0, sodium: 0, calcium: 0, iron: 0 },
+            renalDiet: { suitableForKidneyDisease: false, primaryConcerns: [], warnings: [] },
+          } as unknown as NutritionData,
+          historyId: "h3",
+        })}
+      />
+    );
+    expect(await screen.findByText("Old poha")).toBeTruthy();
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Not available/);
+    expect(screen.getByLabelText(/^Potassium\. Not available/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Sodium\. Not available/)).toBeTruthy();
+    expect(screen.queryByText("Low")).toBeNull();
+    expect(screen.queryByText("Safe")).toBeNull();
+    expect(screen.queryByText(/^0 mg$/)).toBeNull();
   });
 
   test("a legacy item without minerals is unknown, not safe", async () => {

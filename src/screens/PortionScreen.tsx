@@ -18,6 +18,7 @@ import {
   type NumbersSource,
   type PortionLimit,
 } from "../utils/dishAnalysis";
+import { isUsableAmount } from "../utils/verdict";
 import { logger } from "../utils/logger";
 import { makeStyles } from "../theme/ThemeProvider";
 import {
@@ -212,15 +213,19 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
     });
   };
 
-  // Where the prefilled amount came from: the model's guess, or the package label's serving.
+  // Where the prefilled amount came from: the model's guess, or the package label's serving. A label
+  // without a serving size gives values per 100 g; nothing is prefilled and no serving is claimed.
+  const labelPortion = modelEstimate?.portionGrams;
+  const labelServingGrams =
+    numbers === "label" && isUsableAmount(labelPortion) && labelPortion > 0 ? labelPortion : null;
   const guessLine =
-    typeof suggestedGrams === "number" && suggestedGrams > 0
-      ? numbers === "label"
-        ? t("portion.labelServing", { grams: formatNumber(suggestedGrams) })
-        : source === "camera" || source === "text"
-          ? t("portion.guessGrams", { grams: formatNumber(suggestedGrams) })
-          : null
-      : null;
+    numbers === "label"
+      ? labelServingGrams !== null
+        ? t("portion.labelServing", { grams: formatNumber(labelServingGrams) })
+        : t("portion.labelPerHundred")
+      : typeof suggestedGrams === "number" && suggestedGrams > 0 && (source === "camera" || source === "text")
+        ? t("portion.guessGrams", { grams: formatNumber(suggestedGrams) })
+        : null;
 
   const guessIsAi = guessLine !== null && numbers !== "label";
 

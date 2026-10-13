@@ -10,7 +10,7 @@ import { useIsOnline } from "../network/NetworkProvider";
 import type { RecipeSearchResult } from "../types/nutrition";
 import type { ScreenProps } from "../types/navigation";
 import { logger } from "../utils/logger";
-import { toTone, type Band } from "../utils/verdict";
+import { servingVerdict, toTone, type Band } from "../utils/verdict";
 import { makeStyles, useAppTheme, useReduceMotion } from "../theme/ThemeProvider";
 import { toneColors } from "../theme/tones";
 import {
@@ -38,25 +38,17 @@ const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 30 };
 const THUMB = 76;
 
 /**
- * The list tag is a preview from the model's own low / moderate / high reading of K, P and Na (the
- * search returns no amounts). It is combined with the same rule as `servingVerdict`: a high wins,
- * then any missing or unrecognised level makes it "Not checked", then the worst known level. The
- * details screen works the verdict out from per-serving amounts. Nothing here falls back to "low".
+ * The list tag is worked out by the app from the model's per-serving K, P and Na amounts with
+ * `servingVerdict` and the SERVING_BANDS thresholds, the same rule as the details screen: a high
+ * wins, then any missing amount makes it "Not checked", then the worst known band. The model's
+ * words are never read, and nothing here falls back to "low".
  */
-const LEVEL_TO_BAND: ReadonlyMap<string, Exclude<Band, "unknown">> = new Map([
-  ["low", "low"],
-  ["moderate", "medium"],
-  ["medium", "medium"],
-  ["high", "high"],
-]);
-
-export function recipeListBand(levels: RecipeSearchResult["estimatedNutrition"] | null | undefined): Band {
-  const bands: Band[] = [levels?.potassium, levels?.phosphorus, levels?.sodium].map((level) =>
-    typeof level === "string" ? (LEVEL_TO_BAND.get(level.trim().toLowerCase()) ?? "unknown") : "unknown"
-  );
-  if (bands.includes("high")) return "high";
-  if (bands.includes("unknown")) return "unknown";
-  return bands.includes("medium") ? "medium" : "low";
+export function recipeListBand(perServing: RecipeSearchResult["estimatedNutrition"] | null | undefined): Band {
+  return servingVerdict({
+    potassium_mg: perServing?.potassium_mg,
+    phosphorus_mg: perServing?.phosphorus_mg,
+    sodium_mg: perServing?.sodium_mg,
+  }).overall;
 }
 
 const TAG_SYMBOL: Readonly<Record<Band, IconName>> = { low: "safe", medium: "caution", high: "avoid", unknown: "help" };

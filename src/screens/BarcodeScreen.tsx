@@ -9,6 +9,7 @@ import type { ScreenProps } from "../types/navigation";
 import barcodeService, { isBarcodeLookupError, type BarcodeProduct } from "../services/barcodeService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { logger } from "../utils/logger";
+import { atDisplayPrecision } from "../utils/dishAnalysis";
 import {
   PHOSPHATE_CODE_PATTERN,
   PHOSPHATE_NAME_PATTERN,
@@ -172,7 +173,8 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
     navigation.navigate("Portion", {
       foodId: null,
       dishName,
-      suggestedGrams: product.servingGrams ?? 100,
+      // Only a real label serving is prefilled; a per-100 g label never claims a 100 g serving.
+      ...(product.servingGrams !== null ? { suggestedGrams: product.servingGrams } : {}),
       modelEstimate: {
         dishName,
         per100g: product.per100g,
@@ -390,6 +392,13 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
     },
     grams
   );
+  // At the precision the cards show (whole mg, one decimal for g), like Portion and Results.
+  const shownAmounts = {
+    potassium: atDisplayPrecision(amounts.potassium, "mg"),
+    phosphorus: atDisplayPrecision(amounts.phosphorus, "mg"),
+    sodium: atDisplayPrecision(amounts.sodium, "mg"),
+    protein: atDisplayPrecision(amounts.protein, "g"),
+  };
   const flag = phosphateAdditiveFlag(product.ingredientsText);
   const additives = phosphateAdditiveNames(product.ingredientsText);
   const portion = [
@@ -420,17 +429,17 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
           <View style={styles.gridRow}>
             <NutrientCard
               label={t("barcode.nutrient.potassium")}
-              value={amounts.potassium}
+              value={shownAmounts.potassium}
               unit="mg"
-              band={nutrientBand("potassium", amounts.potassium)}
+              band={nutrientBand("potassium", shownAmounts.potassium)}
               unavailableReason={notOnLabel}
               testID="barcode-potassium"
             />
             <NutrientCard
               label={t("barcode.nutrient.phosphorus")}
-              value={amounts.phosphorus}
+              value={shownAmounts.phosphorus}
               unit="mg"
-              band={nutrientBand("phosphorus", amounts.phosphorus)}
+              band={nutrientBand("phosphorus", shownAmounts.phosphorus)}
               unavailableReason={t("barcode.whyPhosphorus")}
               testID="barcode-phosphorus"
             />
@@ -438,15 +447,15 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
           <View style={styles.gridRow}>
             <NutrientCard
               label={t("barcode.nutrient.sodium")}
-              value={amounts.sodium}
+              value={shownAmounts.sodium}
               unit="mg"
-              band={nutrientBand("sodium", amounts.sodium)}
+              band={nutrientBand("sodium", shownAmounts.sodium)}
               unavailableReason={notOnLabel}
               testID="barcode-sodium"
             />
             <NutrientCard
               label={t("barcode.nutrient.protein")}
-              value={amounts.protein}
+              value={shownAmounts.protein}
               unit="g"
               unavailableReason={notOnLabel}
               testID="barcode-protein"

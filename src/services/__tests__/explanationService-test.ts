@@ -22,6 +22,7 @@ function input(over: Partial<ExplainInput> = {}): ExplainInput {
     }),
     pral: pral({ ...nutrients, magnesium_mg: 40, calcium_mg: 30 }),
     additive: phosphateAdditiveFlag(["pigeon peas", "salt"]),
+    numbersSource: "reference",
     language: "en",
     ...over,
   };
@@ -74,8 +75,28 @@ describe("buildFacts / buildExplanationPrompt", () => {
     expect(facts).not.toContain("usual day");
   });
 
+  test.each([
+    ["reference", "verified food table (USDA FoodData Central)", false],
+    ["household", "verified household recipe", false],
+    ["uncurated", "estimate from the Indian Nutrient Databank", true],
+    ["model", "unverified AI estimate, not from a food table", true],
+    ["label", "come from the package label", false],
+    ["earlier", "earlier, unverified AI analysis", true],
+  ] as const)("the %s source gets its own accurate line", (numbersSource, line, estimate) => {
+    const facts = buildFacts(input({ numbersSource }));
+    expect(facts.split("\n")[0]).toContain(line);
+    // Label and INDB numbers are never called the food table or an AI estimate.
+    if (numbersSource === "label") expect(facts).not.toMatch(/food table|AI estimate/);
+    if (numbersSource === "uncurated") expect(facts).not.toMatch(/AI estimate/);
+    // No digits in the source line: they would become numbers the answer may use.
+    expect(facts.split("\n")[0].replace("180 g", "")).not.toMatch(/\d/);
+    expect(buildExplanationPrompt(input({ numbersSource })).includes("Say that the numbers are an estimate")).toBe(
+      estimate
+    );
+  });
+
   test("the prompt asks to explain, not judge, and flags an estimate", () => {
-    const prompt = buildExplanationPrompt(input({ isEstimate: true, language: "gu" }));
+    const prompt = buildExplanationPrompt(input({ numbersSource: "model", language: "gu" }));
     expect(prompt).toMatch(/you do not decide anything/);
     expect(prompt).toMatch(/Never contradict the rating/);
     expect(prompt).toMatch(/No medical advice/);
@@ -97,6 +118,13 @@ describe("answer checks", () => {
     expect(rejectReason("That is 15% of your 2000 mg limit.", facts)).toBe("unknown_number");
     expect(rejectReason("It is safe in small amounts.", facts)).toBe("safety_word");
     expect(rejectReason("આ ખોરાક સલામત છે.", facts)).toBe("safety_word");
+    expect(rejectReason("Rice is a safer choice here.", facts)).toBe("safety_word");
+    expect(rejectReason("This is the safest of the dals.", facts)).toBe("safety_word");
+    expect(rejectReason("A safety note: potassium is high.", facts)).toBe("safety_word");
+    expect(rejectReason("It cannot be eaten unsafely.", facts)).toBe("safety_word");
+    expect(rejectReason("It is Unsafe.", facts)).toBe("safety_word");
+    // Words that merely contain the letters are fine.
+    expect(rejectReason("Saffron gives the colour; potassium is high at 310 mg.", facts)).toBeNull();
   });
 });
 

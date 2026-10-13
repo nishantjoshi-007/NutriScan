@@ -218,12 +218,25 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
           currentDay.limits
         )
       : null;
-  const additive: AdditiveFlag = phosphateAdditiveFlag(modelEstimate?.ingredients ?? null);
+  // Only a package label's ingredient list can show an additive. A camera / text / recipe estimate's
+  // ingredients are the model's guess at what is usually in the dish, so the flag stays unknown.
+  const additive: AdditiveFlag =
+    numbers === "label" ? phosphateAdditiveFlag(modelEstimate?.ingredients ?? null) : "unknown";
   const nameEn = food?.nameEn ?? params.foodName ?? modelEstimate?.dishName ?? legacyData?.food ?? "";
   const dishName = food && language === "gu" && food.nameGu ? food.nameGu : nameEn;
   // Ready to explain once the day settled (loaded, failed, or no person to load).
   const daySettled = personState.status !== "loading" && (!personId || currentDay !== null);
-  const explainKey = analysis ? `${foodId ?? "estimate"}|${grams}|${language}` : null;
+  // The explanation describes this person's day fit too, so a person switch or a changed usual day
+  // (status or amount over, per nutrient) gives a new key: the old text is hidden and a new one fetched.
+  const fitSignature = dayFit
+    ? (Object.keys(dayFit) as DailyLimitKey[])
+        .sort()
+        .map((k) => `${k}:${dayFit[k].status}:${dayFit[k].overBy ?? ""}`)
+        .join(",")
+    : "none";
+  const explainKey = analysis
+    ? `${foodId ?? "estimate"}|${grams}|${language}|${personId ?? "nobody"}|${fitSignature}`
+    : null;
 
   // ---- Explanation: optional copy, loaded after the numbers; nothing shows on failure or offline ----
   useEffect(() => {
@@ -239,7 +252,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         dayFit,
         pral: analysis.pral,
         additive,
-        isEstimate: estimate,
+        numbersSource: numbers,
         language,
       });
       if (!cancelled) setExplanation({ key: explainKey, text: result.text });

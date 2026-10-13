@@ -177,8 +177,9 @@ Search for kidney-friendly recipes based on this query: "${searchQuery}"
 ${this.getLanguageInstructions()}
 ${this.getPersonalizedPortionInstructions()}
 
-Only provide recipes that are SPECIFICALLY BENEFICIAL and SAFE for people with Chronic Kidney Disease (CKD):
-- LOW potassium (under 200 mg per serving), LOW phosphorus (under 150 mg per serving), LOW sodium (under 300 mg per serving)
+Only provide recipes that are SPECIFICALLY BENEFICIAL for people with Chronic Kidney Disease (CKD):
+- As low as possible in potassium, phosphorus and sodium per serving. Give your best estimate of each amount for one
+  serving; the app rates every recipe itself from those amounts, so use null when you are not sure instead of guessing
 - Moderate to low protein, appropriate for CKD stages 3–4
 - Avoid high-potassium fruits/vegetables (bananas, oranges, potatoes, tomatoes, spinach), processed foods, and large amounts
   of nuts, seeds or dairy

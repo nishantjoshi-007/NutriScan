@@ -9,7 +9,7 @@
  *
  * Checks on the answer, because the copy sits next to a medical-adjacent verdict:
  * - every number in the text must be one the app passed in (so no invented limits or percentages);
- * - the words safe / unsafe (and the Gujarati equivalents) are rejected: the app never calls a food
+ * - the words safe / unsafe / safer / safety (and the Gujarati equivalents) are rejected: the app never calls a food
  *   safe, and a model that does is contradicting or overriding the computed band.
  *
  * Request: `thinkingLevel: "minimal"`, no temperature (Gemini 3 default 1.0), a short timeout; see
@@ -21,6 +21,7 @@ import { isAiError } from "./ai/errors";
 import { generateJson } from "./ai/geminiClient";
 import { ExplanationResponseSchema } from "./ai/schemas";
 import { logger } from "../utils/logger";
+import { isEstimateSource, type NumbersSource } from "../utils/dishAnalysis";
 import type { AdditiveFlag, Amount, Band, DayFit, PralResult, ServingVerdict } from "../utils/verdict";
 
 export interface ExplainNutrients {
@@ -43,8 +44,8 @@ export interface ExplainInput {
   dayFit?: Partial<Record<DailyLimitKey, DayFit>> | null;
   pral: PralResult | null;
   additive: AdditiveFlag;
-  /** True when the numbers are the model's unverified estimate (no food-table match). */
-  isEstimate?: boolean;
+  /** Where the numbers come from (dishAnalysis `numbersSourceOf`); one accurate source line each. */
+  numbersSource: NumbersSource;
   language: "en" | "gu";
 }
 
@@ -78,16 +79,24 @@ function fmt(value: Amount, digits: number): string | null {
   return String(Math.round(value * f) / f);
 }
 
+/** One accurate line per numbers source. No digits: every number here would become one the answer may use. */
+const SOURCE_LINE: Record<NumbersSource, string> = {
+  reference: "the numbers come from the app's verified food table (USDA FoodData Central)",
+  household: "the numbers come from a verified household recipe in the app's food table",
+  uncurated:
+    "the numbers are an estimate from the Indian Nutrient Databank, worked out from the recipe's ingredients and not yet checked",
+  model: "the numbers are an unverified AI estimate, not from a food table",
+  label: "the numbers come from the package label",
+  earlier: "the numbers come from an earlier, unverified AI analysis",
+};
+
 const BAND_WORD: Record<Band, string> = { low: "LOW", medium: "MEDIUM", high: "HIGH", unknown: "NOT RATED" };
 
 /** The facts block: the only information, and the only numbers, the model may use. */
 export function buildFacts(input: ExplainInput): string {
   const lines: string[] = [];
   const grams = fmt(input.grams, 0);
-  const source = input.isEstimate
-    ? "the numbers are an unverified AI estimate, not from a food table"
-    : "the numbers come from the app's food table";
-  lines.push(`Food: ${input.dishName}${grams ? `, ${grams} g` : ""} (${source}).`);
+  lines.push(`Food: ${input.dishName}${grams ? `, ${grams} g` : ""} (${SOURCE_LINE[input.numbersSource]}).`);
 
   const bands = input.verdict.bands;
   const perPortion = NUTRIENT_LINES.map(({ key, label, unit, digits }) => {
@@ -165,7 +174,7 @@ Rules:
 - Use only the facts above. Do not add any number that is not in them: no other nutrients, no daily limits, no percentages.
 - No medical advice: do not tell the person to eat or avoid the food, to change medicines, or to see anyone; do not mention diagnoses or stages.
 - If a value is not known, say so instead of guessing.
-${input.isEstimate ? "- Say that the numbers are an estimate.\n" : ""}- ${language}`;
+${isEstimateSource(input.numbersSource) ? "- Say that the numbers are an estimate.\n" : ""}- ${language}`;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -180,7 +189,8 @@ export function numbersIn(text: string): number[] {
   return matches.map((m) => Number(m.replace(/,/g, "")));
 }
 
-const SAFETY_WORDS = /\b(?:safe|unsafe|safely)\b|સુરક્ષિત|સલામત|અસુરક્ષિત/i;
+/** safe, unsafe, safer, safest, safely, unsafely, safety (and the Gujarati words). */
+const SAFETY_WORDS = /\b(?:un)?saf(?:e|er|est|ely|ety)\b|સુરક્ષિત|સલામત|અસુરક્ષિત/i;
 
 /** Null when the text passes; otherwise a short reason code for the log. */
 export function rejectReason(text: string, facts: string): string | null {

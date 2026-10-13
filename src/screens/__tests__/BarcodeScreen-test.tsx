@@ -142,9 +142,9 @@ describe("<BarcodeScreen /> found", () => {
     expect(screen.getByText("From the package label · Open Food Facts")).toBeTruthy();
     expect(screen.getByText("In 1 serving (19 g)")).toBeTruthy();
 
-    // 211 mg/100 g × 19 g = 40.1 mg (low); 1210 × 0.19 = 229.9 mg (medium).
-    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40.1 mg, Low");
-    expect(screen.getByTestId("barcode-sodium").props.accessibilityLabel).toBe("Sodium, 229.9 mg, Medium");
+    // 211 mg/100 g × 19 g = 40.1 → 40 mg (low); 1210 × 0.19 = 229.9 → 230 mg (medium): whole mg, as banded.
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(screen.getByTestId("barcode-sodium").props.accessibilityLabel).toBe("Sodium, 230 mg, Medium");
     expect(screen.getByTestId("barcode-protein").props.accessibilityLabel).toBe("Protein, 3 g");
     // Missing phosphorus: "Not available" with the reason, never 0 and never "Low".
     expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
@@ -177,7 +177,25 @@ describe("<BarcodeScreen /> found", () => {
     });
   });
 
-  test("without a serving size it shows 100 g and suggests 100 g; no ingredients → additive unknown", async () => {
+  test("values are shown at display precision: 150.4 mg reads 150 mg, 3.04 g reads 3 g", async () => {
+    mockLookup.mockResolvedValueOnce({
+      ...cheese,
+      servingGrams: null,
+      per100g: { ...cheese.per100g, potassium_mg: 150.4, sodium_mg: 140.6, protein_g: 3.04 },
+    });
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByText("In 100 g")).toBeTruthy();
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 150 mg, Low");
+    expect(screen.getByText("150")).toBeTruthy();
+    expect(screen.queryByText(/150\.4/)).toBeNull();
+    // 140.6 shows as 141, and is banded as 141 (medium), never as the unrounded value.
+    expect(screen.getByTestId("barcode-sodium").props.accessibilityLabel).toBe("Sodium, 141 mg, Medium");
+    expect(screen.getByTestId("barcode-protein").props.accessibilityLabel).toBe("Protein, 3 g");
+  });
+
+  test("without a serving size it shows 100 g and suggests no serving; no ingredients → additive unknown", async () => {
     mockLookup.mockResolvedValueOnce({ ...cheese, name: null, servingGrams: null, ingredientsText: null });
     const navigation = makeNavigation();
     const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
@@ -190,7 +208,9 @@ describe("<BarcodeScreen /> found", () => {
 
     await fireEvent.press(screen.getByText("Use this"));
     const [, params] = navigation.navigate.mock.calls[0];
-    expect(params).toMatchObject({ suggestedGrams: 100, dishName: "Unnamed product" });
+    expect(params).toMatchObject({ dishName: "Unnamed product" });
+    // A per-100 g label is not a 100 g serving: nothing is suggested.
+    expect(params).not.toHaveProperty("suggestedGrams");
     expect(params.modelEstimate).toMatchObject({ ingredients: [], portionGrams: null });
   });
 

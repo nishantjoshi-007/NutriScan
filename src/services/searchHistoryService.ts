@@ -10,8 +10,11 @@ import { clearStore, defineStore, readStore, writeStore } from "./storage";
  *
  * Schema versions
  *  0 → bare array. Very old items only had `summary`; `nutritionData` is synthesised for them
- *      with an *unknown* safety flag (no `overallSafetyFlag`), never "safe".
- *  1 → envelope.
+ *      with an *unknown* safety flag (no `overallSafetyFlag`), never "safe", and unknown (null)
+ *      minerals and vitamins.
+ *  1 → envelope. The v0 → v1 backfill used to write 0 for every mineral and vitamin, which read as
+ *      a measured "Low".
+ *  2 → those synthesised zeros are null (unknown).
  */
 const MAX_ITEMS = 50;
 
@@ -19,25 +22,34 @@ type LegacyItem = Partial<SearchHistoryItem> & {
   summary?: SearchHistoryItem["summary"];
 };
 
+const VITAMIN_KEYS = [
+  "vitaminA",
+  "vitaminC",
+  "vitaminD",
+  "vitaminE",
+  "vitaminK",
+  "vitaminB1",
+  "vitaminB2",
+  "vitaminB3",
+  "vitaminB6",
+  "vitaminB12",
+  "folate",
+] as const;
+const MINERAL_KEYS = ["calcium", "iron", "magnesium", "phosphorus", "potassium", "sodium", "zinc", "selenium"] as const;
+
+/**
+ * Unknown values as null. The legacy type says number; readers (dishAnalysis `amountsFromLegacy`)
+ * treat null as "Not available", never as 0.
+ */
+function unknowns<K extends string>(keys: readonly K[]): Record<K, number> {
+  return Object.fromEntries(keys.map((k) => [k, null])) as unknown as Record<K, number>;
+}
+
 function synthesiseNutrition(item: LegacyItem): StoredNutrition {
-  const zeros = <K extends string>(keys: readonly K[]) =>
-    Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
   return {
-    macros: item.summary?.macros ?? { protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0 },
-    vitamins: zeros([
-      "vitaminA",
-      "vitaminC",
-      "vitaminD",
-      "vitaminE",
-      "vitaminK",
-      "vitaminB1",
-      "vitaminB2",
-      "vitaminB3",
-      "vitaminB6",
-      "vitaminB12",
-      "folate",
-    ] as const),
-    minerals: zeros(["calcium", "iron", "magnesium", "phosphorus", "potassium", "sodium", "zinc", "selenium"] as const),
+    macros: item.summary?.macros ?? unknowns(["protein", "carbs", "fat", "fiber", "sugar"] as const),
+    vitamins: unknowns(VITAMIN_KEYS),
+    minerals: unknowns(MINERAL_KEYS),
     // Deliberately no overallSafetyFlag / levels: the UI renders these as "Not assessed".
     renalDiet: {
       suitableForKidneyDisease: false,
@@ -54,15 +66,33 @@ function synthesiseNutrition(item: LegacyItem): StoredNutrition {
   };
 }
 
+/** A v1 item whose minerals are the v0 → v1 backfill's zeros: summary-only origin, all 0, no flag. */
+function hasBackfilledZeros(item: LegacyItem): boolean {
+  const minerals = item.nutritionData?.minerals as Record<string, unknown> | undefined;
+  if (!item.summary || !minerals) return false;
+  const allZero = MINERAL_KEYS.every((k) => minerals[k] === 0);
+  return allZero && !item.nutritionData?.renalDiet?.overallSafetyFlag;
+}
+
 const HISTORY_STORE = defineStore<SearchHistoryItem>({
   key: "@NutriScan:SearchHistory",
-  version: 1,
+  version: 2,
   migrations: [
     // 0 → 1: backfill nutritionData for summary-only items.
     (items) =>
       items.map((raw) => {
         const item = raw as LegacyItem;
         return item.nutritionData ? item : { ...item, nutritionData: synthesiseNutrition(item) };
+      }),
+    // 1 → 2: the old backfill wrote 0 for minerals and vitamins; those are unknown, not "none".
+    (items) =>
+      items.map((raw) => {
+        const item = raw as LegacyItem;
+        if (!hasBackfilledZeros(item) || !item.nutritionData) return item;
+        return {
+          ...item,
+          nutritionData: { ...item.nutritionData, minerals: unknowns(MINERAL_KEYS), vitamins: unknowns(VITAMIN_KEYS) },
+        };
       }),
   ],
   isValid: (item): item is SearchHistoryItem => {

@@ -172,12 +172,30 @@ function readPath(data: Partial<NutritionData>, path: string): unknown {
   }, data);
 }
 
+/**
+ * Old summary-only history items were backfilled with 0 for every mineral and vitamin (schema v0 → v1).
+ * Those zeros are "never measured", not "none": K, P and Na all exactly 0 with no stored flag means
+ * the numbers were synthesised, so minerals and vitamins are unknown. A real analysis with all three
+ * at 0 would have been banded low and carry a flag.
+ */
+function hasSynthesisedZeros(data: Partial<NutritionData>, partial: PartialAmounts): boolean {
+  const headlineZero = partial.potassium_mg === 0 && partial.phosphorus_mg === 0 && partial.sodium_mg === 0;
+  return headlineZero && !data.renalDiet?.overallSafetyFlag;
+}
+
 /** A legacy analysis (numbers for the whole stored weight) as portion amounts; anything missing is unknown. */
 export function amountsFromLegacy(data: Partial<NutritionData> | null | undefined): NutrientAmounts {
   const partial: PartialAmounts = {};
   if (data) {
     for (const column of NUTRIENT_COLUMNS) {
       if (column.appField) partial[column.key] = readPath(data, column.appField) as Amount;
+    }
+    if (hasSynthesisedZeros(data, partial)) {
+      for (const column of NUTRIENT_COLUMNS) {
+        if (column.appField?.startsWith("minerals.") || column.appField?.startsWith("vitamins.")) {
+          partial[column.key] = null;
+        }
+      }
     }
   }
   return fullAmounts(partial);

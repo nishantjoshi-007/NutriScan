@@ -168,6 +168,28 @@ describe("<HomeScreen /> recent checks", () => {
     expect(screen.queryByText("Safe")).toBeNull();
   });
 
+  test("an old summary-only item with backfilled zero minerals is unknown, never Low", async () => {
+    const backfilled = {
+      ...legacyItem,
+      id: "h3",
+      foodName: "Old poha",
+      summary: { macros: { protein: 1 }, vitamins: [], minerals: [], warnings: [], tips: [] },
+      nutritionData: {
+        macros: { protein: 1 },
+        vitamins: { vitaminC: 0 },
+        minerals: { potassium: 0, phosphorus: 0, sodium: 0, calcium: 0 },
+        renalDiet: { suitableForKidneyDisease: false, primaryConcerns: [], warnings: [] },
+      },
+    } as unknown as SearchHistoryItem;
+    mockHistory.mockResolvedValue([backfilled]);
+    const screen = await render(<HomeScreen navigation={makeNavigation()} route={route} />);
+    expect(await screen.findByLabelText("Old poha, 100 g, Not available, 12:40")).toBeTruthy();
+    expect(screen.getByTestId("recent-band-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("recent-band-low")).toBeNull();
+    expect(screen.queryByText("Low")).toBeNull();
+    expect(screen.queryByText("Safe")).toBeNull();
+  });
+
   test("a new item opens Results with the stored analysis to recompute", async () => {
     const navigation = makeNavigation();
     const screen = await render(<HomeScreen navigation={navigation} route={route} />);

@@ -126,6 +126,10 @@ export const WeightEstimateResponseSchema = z.object({
 });
 export type WeightEstimateResponse = z.infer<typeof WeightEstimateResponseSchema>;
 
+/** A mineral amount in one recipe serving; null when the model is unsure (never a guess dressed as 0). */
+const perServingMg = (mineral: string) =>
+  z.number().min(0).nullable().describe(`milligrams (mg) of ${mineral} in ONE serving, or null when you are not sure`);
+
 export const RecipeSearchResultSchema = z.object({
   name: z.string().min(1),
   description: z.string().describe("One sentence emphasising kidney benefits"),
@@ -136,11 +140,15 @@ export const RecipeSearchResultSchema = z.object({
   renalFriendliness: z.enum(["excellent", "good", "fair"]),
   keyBenefits: z.array(z.string()).max(5),
   mainIngredients: z.array(z.string()).max(10),
+  /**
+   * Amounts for ONE serving. The list tag is worked out by the app from these numbers (verdict.ts
+   * `servingVerdict`); the model gives no level, and a null amount makes the tag "Not checked".
+   */
   estimatedNutrition: z.object({
     calories: kcal.describe("kcal per serving"),
-    potassium: LevelSchema,
-    phosphorus: LevelSchema,
-    sodium: LevelSchema,
+    potassium_mg: perServingMg("potassium"),
+    phosphorus_mg: perServingMg("phosphorus"),
+    sodium_mg: perServingMg("sodium"),
   }),
 });
 export const RecipeSearchResponseSchema = z.object({

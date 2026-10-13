@@ -32,7 +32,11 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-function recipe(name: string, levels: Partial<Record<"potassium" | "phosphorus" | "sodium", string>>, extra = {}) {
+function recipe(
+  name: string,
+  perServing: Partial<Record<"potassium_mg" | "phosphorus_mg" | "sodium_mg", number | null>>,
+  extra = {}
+) {
   return {
     name,
     description: "",
@@ -43,15 +47,16 @@ function recipe(name: string, levels: Partial<Record<"potassium" | "phosphorus" 
     renalFriendliness: "excellent",
     keyBenefits: [],
     mainIngredients: ["Rice", "moong dal", "lauki"],
-    estimatedNutrition: { calories: 200, ...levels },
+    estimatedNutrition: { calories: 200, ...perServing },
     ...extra,
   } as unknown as RecipeSearchResult;
 }
 
-const lauki = recipe("Lauki khichdi", { potassium: "low", phosphorus: "low", sodium: "low" });
-const masala = recipe("Vegetable masala khichdi", { potassium: "moderate", phosphorus: "low", sodium: "low" });
-const bajra = recipe("Bajra khichdi", { potassium: "low", phosphorus: "nonsense", sodium: "low" });
-const papad = recipe("Papad curry", { potassium: "high", sodium: undefined });
+// Per serving, banded by SERVING_BANDS (K ≤150 / P ≤100 / Na ≤140 mg is low).
+const lauki = recipe("Lauki khichdi", { potassium_mg: 120, phosphorus_mg: 80, sodium_mg: 90 });
+const masala = recipe("Vegetable masala khichdi", { potassium_mg: 190, phosphorus_mg: 80, sodium_mg: 90 });
+const bajra = recipe("Bajra khichdi", { potassium_mg: 120, phosphorus_mg: null, sodium_mg: 90 });
+const papad = recipe("Papad curry", { potassium_mg: 300 });
 
 async function renderScreen() {
   const navigation = { navigate: jest.fn(), goBack: jest.fn() };
@@ -86,15 +91,33 @@ beforeEach(async () => {
 });
 
 describe("recipeListBand", () => {
-  test("combines the model's levels with the verdict rule and never falls back to low", () => {
-    expect(recipeListBand({ calories: 1, potassium: "low", phosphorus: "low", sodium: "low" })).toBe("low");
-    expect(recipeListBand({ calories: 1, potassium: "moderate", phosphorus: "low", sodium: "low" })).toBe("medium");
-    expect(recipeListBand({ calories: 1, potassium: "high", phosphorus: "low", sodium: "low" })).toBe("high");
-    // A missing level makes it unknown, but a known high still wins.
-    expect(recipeListBand({ potassium: "low", phosphorus: "low" } as never)).toBe("unknown");
-    expect(recipeListBand({ potassium: "high" } as never)).toBe("high");
-    expect(recipeListBand({ potassium: "constructor", phosphorus: "low", sodium: "low" } as never)).toBe("unknown");
+  const serving = (potassium_mg: number | null, phosphorus_mg: number | null, sodium_mg: number | null) => ({
+    calories: 1,
+    potassium_mg,
+    phosphorus_mg,
+    sodium_mg,
+  });
+
+  test("bands the per-serving amounts with servingVerdict (SERVING_BANDS), never the model's words", () => {
+    expect(recipeListBand(serving(150, 100, 140))).toBe("low");
+    expect(recipeListBand(serving(151, 100, 140))).toBe("medium");
+    expect(recipeListBand(serving(150, 101, 140))).toBe("medium");
+    expect(recipeListBand(serving(150, 100, 141))).toBe("medium");
+    expect(recipeListBand(serving(251, 50, 50))).toBe("high");
+    // The model's old "LOW" (K < 200, P < 150, Na < 300) is medium here: 199 / 149 / 299 mg.
+    expect(recipeListBand(serving(199, 149, 299))).toBe("medium");
+  });
+
+  test("missing numbers are Not checked, a known high still wins, and level words are ignored", () => {
+    expect(recipeListBand(serving(120, null, 90))).toBe("unknown");
+    expect(recipeListBand(serving(300, null, null))).toBe("high");
+    expect(recipeListBand({ calories: 1, potassium: "low", phosphorus: "low", sodium: "low" } as never)).toBe(
+      "unknown"
+    );
+    expect(recipeListBand({ potassium_mg: "120", phosphorus_mg: 50, sodium_mg: 50 } as never)).toBe("unknown");
+    expect(recipeListBand(serving(-1, 50, 50))).toBe("unknown");
     expect(recipeListBand(undefined)).toBe("unknown");
+    expect(recipeListBand(null)).toBe("unknown");
   });
 });
 

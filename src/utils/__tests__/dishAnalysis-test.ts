@@ -50,6 +50,34 @@ describe("dishAnalysis", () => {
     expect(amountsFromLegacy(null).potassium_mg).toBeNull();
   });
 
+  test("synthesised zero minerals (no flag) are unknown, never Low", () => {
+    const backfilled = {
+      macros: { protein: 3 },
+      minerals: { potassium: 0, phosphorus: 0, sodium: 0, calcium: 0 },
+      vitamins: { vitaminC: 0 },
+      renalDiet: { suitableForKidneyDisease: false },
+    };
+    const amounts = amountsFromLegacy(backfilled as unknown as NutritionData);
+    expect(amounts.potassium_mg).toBeNull();
+    expect(amounts.phosphorus_mg).toBeNull();
+    expect(amounts.sodium_mg).toBeNull();
+    expect(amounts.calcium_mg).toBeNull();
+    expect(amounts.vitamin_c_mg).toBeNull();
+    expect(amounts.protein_g).toBe(3);
+    expect(bandOfStored({ nutritionData: backfilled as unknown as NutritionData })).toBe("unknown");
+    expect(bandOfStored({ nutritionData: { minerals: { potassium: 0, phosphorus: 0, sodium: 0 } } as never })).toBe(
+      "unknown"
+    );
+
+    // With a stored flag the zeros were a real reading.
+    const flagged = { ...backfilled, renalDiet: { overallSafetyFlag: "safe" } };
+    expect(amountsFromLegacy(flagged as unknown as NutritionData).potassium_mg).toBe(0);
+    expect(bandOfStored({ nutritionData: flagged as unknown as NutritionData })).toBe("low");
+    // One non-zero headline value: the zeros are kept as they are.
+    const partial = { ...backfilled, minerals: { potassium: 5, phosphorus: 0, sodium: 0 } };
+    expect(amountsFromLegacy(partial as unknown as NutritionData).sodium_mg).toBe(0);
+  });
+
   test("portion limits: grams, any, none, unknown", () => {
     expect(portionLimit(fullAmounts({ potassium_mg: 196, phosphorus_mg: 158, sodium_mg: 298 }), "low")).toEqual({
       kind: "grams",

@@ -252,6 +252,30 @@ describe("<PortionScreen /> estimates and labels", () => {
       expect.objectContaining({ source: "barcode", foodId: null, grams: 19, modelEstimate: label })
     );
   });
+
+  test.each([
+    ["no suggestion", undefined],
+    ["a suggestion that did not come from the label", 100],
+  ])("a label without a serving size never claims one (%s)", async (_case, suggestedGrams) => {
+    const screen = await render(
+      <PortionScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          ...(suggestedGrams !== undefined ? { suggestedGrams } : {}),
+          modelEstimate: { ...label, portionGrams: null },
+          source: "barcode",
+        })}
+      />
+    );
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    expect(screen.queryByText(/One serving on the package label/)).toBeNull();
+    expect(screen.getByTestId("portion-guess")).toHaveTextContent(
+      "The package label gives its values per 100 g. Enter how much you have below."
+    );
+    expect(screen.queryByText(/AI guess/)).toBeNull();
+  });
 });
 
 describe("<PortionScreen /> Gujarati", () => {

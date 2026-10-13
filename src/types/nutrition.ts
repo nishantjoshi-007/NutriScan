@@ -81,11 +81,12 @@ export interface RecipeSearchResult {
   renalFriendliness: "excellent" | "good" | "fair";
   keyBenefits: string[];
   mainIngredients: string[];
+  /** Per serving, from the model (unverified); null = not sure. The list tag is computed from these. */
   estimatedNutrition: {
     calories: number; // kcal per serving
-    potassium: "low" | "moderate" | "high";
-    phosphorus: "low" | "moderate" | "high";
-    sodium: "low" | "moderate" | "high";
+    potassium_mg: number | null;
+    phosphorus_mg: number | null;
+    sodium_mg: number | null;
   };
   imageUrl?: string; // URL to a representative image for this recipe
 }

@@ -696,6 +696,7 @@
     "estimateNote": "No dish in the table matched, so the numbers below are the AI’s guess. Treat them as rough.",
     "guessGrams": "AI guessed about {{grams}} g. Change it below if it looks wrong.",
     "labelServing": "One serving on the package label is {{grams}} g.",
+    "labelPerHundred": "The package label gives its values per 100 g. Enter how much you have below.",
     "noSizes": "{{dish}} has no set sizes in the table yet, so enter grams.",
     "portion": "Portion",
     "grams": "Grams",

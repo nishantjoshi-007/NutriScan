@@ -181,13 +181,68 @@ describe("recipes", () => {
             renalFriendliness: "excellent",
             keyBenefits: ["low K"],
             mainIngredients: ["cabbage"],
-            estimatedNutrition: { calories: 120, potassium: "low", phosphorus: "low", sodium: "moderate" },
+            estimatedNutrition: { calories: 120, potassium_mg: 140, phosphorus_mg: null, sodium_mg: 95 },
           },
         ],
       })
     );
     const recipes = await geminiService.searchRenalFriendlyRecipes("gujarati");
     expect(recipes).toHaveLength(1);
-    expect(recipes[0].estimatedNutrition.sodium).toBe("moderate");
+    expect(recipes[0].estimatedNutrition).toEqual({
+      calories: 120,
+      potassium_mg: 140,
+      phosphorus_mg: null,
+      sodium_mg: 95,
+    });
+  });
+
+  test("the search prompt carries no mg thresholds; the model is asked for amounts, not levels", async () => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse({
+        recipes: [
+          {
+            name: "Cabbage sabzi",
+            description: "",
+            cookingTime: "20",
+            difficulty: "easy",
+            servings: 2,
+            cuisineType: "Gujarati",
+            renalFriendliness: "good",
+            keyBenefits: [],
+            mainIngredients: [],
+            estimatedNutrition: { calories: 120, potassium_mg: 140, phosphorus_mg: 60, sodium_mg: 95 },
+          },
+        ],
+      })
+    );
+    await geminiService.searchRenalFriendlyRecipes("cabbage");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    const prompt: string = body.contents[0].parts.map((p: { text?: string }) => p.text ?? "").join("\n");
+    expect(prompt).not.toMatch(/under \d+ ?mg|< ?\d+ ?mg|\b(200|150|300) mg per serving/);
+    expect(prompt).not.toMatch(/\bLOW potassium/);
+  });
+
+  test("a recipe search answer with level words instead of amounts is rejected", async () => {
+    fetchMock.mockResolvedValue(
+      okResponse({
+        recipes: [
+          {
+            name: "Cabbage sabzi",
+            description: "",
+            cookingTime: "20",
+            difficulty: "easy",
+            servings: 2,
+            cuisineType: "Gujarati",
+            renalFriendliness: "good",
+            keyBenefits: [],
+            mainIngredients: [],
+            estimatedNutrition: { calories: 120, potassium: "low", phosphorus: "low", sodium: "low" },
+          },
+        ],
+      })
+    );
+    await expect(geminiService.searchRenalFriendlyRecipes("cabbage")).rejects.toMatchObject({
+      kind: "invalid_response",
+    });
   });
 });

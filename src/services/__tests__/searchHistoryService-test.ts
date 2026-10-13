@@ -124,4 +124,112 @@ describe("searchHistoryService", () => {
     await expect(searchHistoryService.saveSearch(makeItem("Banana"))).resolves.toBeNull();
     expect((await searchHistoryService.getSearchHistory()).map((item) => item.id)).toEqual([id]);
   });
+  describe("migrations", () => {
+    const summary = {
+      macros: { protein: 1, carbs: 2, fat: 3, fiber: 4, sugar: 5 },
+      vitamins: [],
+      minerals: [],
+      warnings: [],
+      tips: [],
+    };
+    const zeroMinerals = {
+      calcium: 0,
+      iron: 0,
+      magnesium: 0,
+      phosphorus: 0,
+      potassium: 0,
+      sodium: 0,
+      zinc: 0,
+      selenium: 0,
+    };
+
+    it("v0 summary-only items get unknown (null) minerals and vitamins, never 0", async () => {
+      await AsyncStorage.setItem(
+        SEARCH_HISTORY_KEY,
+        JSON.stringify([{ id: "old", timestamp: 1, foodName: "Dal", weight: 100, calories: 120, summary }])
+      );
+      const [item] = await searchHistoryService.getSearchHistory();
+      expect(item.nutritionData.minerals.potassium).toBeNull();
+      expect(item.nutritionData.minerals.calcium).toBeNull();
+      expect(item.nutritionData.vitamins.vitaminC).toBeNull();
+      expect(item.nutritionData.macros.protein).toBe(1);
+      expect(item.nutritionData.renalDiet.overallSafetyFlag).toBeUndefined();
+      expect(JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string).schemaVersion).toBe(2);
+    });
+
+    it("v1 → v2 nulls the backfilled zeros of summary-only items", async () => {
+      const backfilled = {
+        id: "v1",
+        timestamp: 2,
+        foodName: "Dal",
+        weight: 100,
+        calories: 120,
+        summary,
+        nutritionData: {
+          macros: summary.macros,
+          vitamins: { vitaminA: 0, vitaminC: 0, folate: 0 },
+          minerals: zeroMinerals,
+          renalDiet: { suitableForKidneyDisease: false, primaryConcerns: [], warnings: [] },
+        },
+      };
+      await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify({ schemaVersion: 1, items: [backfilled] }));
+
+      const [item] = await searchHistoryService.getSearchHistory();
+      expect(Object.values(item.nutritionData.minerals).every((v) => v === null)).toBe(true);
+      expect(Object.values(item.nutritionData.vitamins).every((v) => v === null)).toBe(true);
+      expect(item.nutritionData.macros.protein).toBe(1);
+      const stored = JSON.parse((await AsyncStorage.getItem(SEARCH_HISTORY_KEY)) as string);
+      expect(stored.schemaVersion).toBe(2);
+      expect(stored.items[0].nutritionData.minerals.potassium).toBeNull();
+    });
+
+    it("v1 → v2 leaves real analyses alone (a flag, non-zero minerals, or no summary)", async () => {
+      const flagged = {
+        id: "flagged",
+        timestamp: 3,
+        foodName: "Cucumber",
+        weight: 100,
+        calories: 15,
+        summary,
+        nutritionData: {
+          macros: summary.macros,
+          vitamins: {},
+          minerals: zeroMinerals,
+          renalDiet: { overallSafetyFlag: "safe" },
+        },
+      };
+      const measured = {
+        id: "measured",
+        timestamp: 4,
+        foodName: "Banana",
+        weight: 100,
+        calories: 90,
+        summary,
+        nutritionData: {
+          macros: summary.macros,
+          vitamins: {},
+          minerals: { ...zeroMinerals, potassium: 358 },
+          renalDiet: {},
+        },
+      };
+      const noSummary = {
+        id: "nosummary",
+        timestamp: 5,
+        foodName: "Water",
+        weight: 100,
+        calories: 0,
+        nutritionData: { macros: summary.macros, vitamins: {}, minerals: zeroMinerals, renalDiet: {} },
+      };
+      await AsyncStorage.setItem(
+        SEARCH_HISTORY_KEY,
+        JSON.stringify({ schemaVersion: 1, items: [flagged, measured, noSummary] })
+      );
+
+      const byId = Object.fromEntries((await searchHistoryService.getSearchHistory()).map((i) => [i.id, i]));
+      expect(byId.flagged.nutritionData.minerals.potassium).toBe(0);
+      expect(byId.measured.nutritionData.minerals.potassium).toBe(358);
+      expect(byId.measured.nutritionData.minerals.sodium).toBe(0);
+      expect(byId.nosummary.nutritionData.minerals.potassium).toBe(0);
+    });
+  });
 });
