@@ -62,9 +62,9 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   mode (system / light / dark, `@NutriScan:Theme`) and takes `forcedScheme` for tests. No UI Kitten.
 - **Icons are SVG** (D-048 reverses D-035): the kit `Icon` (`react-native-svg`) draws the
   prototype's 24-grid stroke symbols from `src/components/ui/icons/paths.ts`, which is **generated**
-  by `node scripts/extract-icons.mjs` from `docs/design/proto/*.html` (sprite.html wins). Kit
+  by `node scripts/extract-icons.mjs` from `scripts/icons/sprite.html` (the only icon source). Kit
   components take `symbol: IconName`; there is no icon font and no `icon` prop. A missing glyph is a
-  new `<symbol id="i-…">` in `sprite.html` drawn on the 24 grid, then regenerate (`gear` was added
+  new `<symbol id="i-…">` in `scripts/icons/sprite.html` drawn on the 24 grid, then regenerate (`gear` was added
   that way).
 - AI: Google Gemini via `src/services/ai/geminiClient.ts` (global `fetch`, `x-goog-api-key` header,
   timeout, retry on 429/5xx, structured output). Models are pinned in `src/config/index.ts`:

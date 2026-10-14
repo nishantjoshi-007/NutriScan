@@ -2,7 +2,7 @@
 
 Scores the app's **current** Gemini prompts against weighed, ground-truth meals, so every later
 prompt or model change can be compared with a baseline (plan: Phase 11 "slice 0.5"; protocol:
-`docs/research/ai-model.md` §10 and `docs/research/sources/D-evidence-eval.md` §C).
+the AI-model research notes (kept outside the repo)).
 
 It calls the real app code (`src/services/geminiService.ts` for the legacy flows,
 `src/services/recognitionService.ts` for the v2 recognize flows: same prompts, zod schemas, `geminiClient`

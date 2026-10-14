@@ -95,7 +95,6 @@ src/
 assets/                     # icon, splash, notification icon, fonts/, db/ (the bundled food table)
 data/                       # food-table sources
 scripts/                    # build-food-table, extract-icons, check-locales, build-fonts
-docs/                       # research/ and design/
 eval/                       # evaluation harness
 ```
 
@@ -120,8 +119,8 @@ The table ships as `assets/db/foods-<version>.db`, built by `npm run data:build`
 ## Planning and records
 
 - `plan.md` and `decisions.md` are local and gitignored. `plan.md` lists the phases; `decisions.md` logs each `D-xxx` choice with options and reasons.
-- `docs/research/` is the research record: the AI model choice, the dependency audit, the UI audit and the sources.
-- `docs/design/` is the design record. `DESIGN.md` there is the direction being implemented: an emerald accent, Bricolage Grotesque for headings, Figtree for text, Noto Sans Gujarati for Gujarati, light and dark themes.
+- Research notes, the design system and the HTML prototypes are kept outside the repo (private working
+  notes); the app's conventions and the medical rules they produced are in `CLAUDE.md`.
 
 ## Licence
 

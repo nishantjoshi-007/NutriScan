@@ -53,3 +53,6 @@ eval/results/
 # food-table build inputs (data/SOURCES.md): downloaded, never committed
 data/raw/
 assets/db/*.tmp
+
+# research, prototypes and design notes live outside the repo (../NutriScan-notes)
+docs/
