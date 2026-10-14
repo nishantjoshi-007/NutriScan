@@ -35,6 +35,13 @@ import {
   type DayFit,
 } from "../utils/verdict";
 import { logger } from "../utils/logger";
+import {
+  estimatedKeys as estimatedKeysOf,
+  isEstimatedSource,
+  sourceTagKeyOf,
+  type Per100gKey,
+  type Per100gSources,
+} from "../utils/nutrientSources";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   APPROX,
@@ -125,7 +132,8 @@ function isV2(params: ResultsParams): boolean {
  * Result (results.html): dish, portion, where the numbers come from, the verdict worked out by
  * verdict.ts, the headline K / P / Na / protein, room left on top of the usual day, acid
  * load, phosphate additives, full nutrition and an optional AI explanation. Numbers come from the
- * food table (verified), a model reading or an INDB row (estimates), or a package label. Older
+ * food table (verified), a model reading or an INDB row (estimates), or a package label (exact, with
+ * any value the label lacks estimated and tagged per value, D-060). Older
  * history and recipe items that carry `nutritionData` go through the same verdict functions.
  */
 export default function ResultsScreen({ navigation, route }: ScreenProps<"Results">) {
@@ -193,6 +201,10 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   // ingredients are the model's guess at what is usually in the dish, so the flag stays unknown.
   const additive: AdditiveFlag =
     numbers === "label" ? phosphateAdditiveFlag(modelEstimate?.ingredients ?? null) : "unknown";
+  // Per-value sources: only a barcode label carries them (D-060); estimated values read "≈" with their tag.
+  const valueSources: Per100gSources | undefined = numbers === "label" ? modelEstimate?.per100gSources : undefined;
+  const estimatedKeys = estimatedKeysOf(valueSources);
+  const isEstimated = (key: string) => estimate || isEstimatedSource(valueSources?.[key as Per100gKey]);
   const nameEn = food?.nameEn ?? params.foodName ?? modelEstimate?.dishName ?? legacyData?.food ?? "";
   const dishName = food && language === "gu" && food.nameGu ? food.nameGu : nameEn;
   // Ready to explain once the day settled (loaded or failed).
@@ -222,6 +234,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         pral: analysis.pral,
         additive,
         numbersSource: numbers,
+        ...(estimatedKeys.length > 0 ? { estimatedKeys } : {}),
         language,
       });
       if (!cancelled) setExplanation({ key: explainKey, text: result.text });
@@ -331,9 +344,26 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     : `${formatNumber(grams)} ${unitG}`;
 
   const sourceKind = sourceKindOf(numbers);
-  const sourceText = t(`results.source.${numbers}`);
+  const sourceText =
+    numbers === "label" && estimatedKeys.length > 0
+      ? t("kit.source.labelMixed", { count: estimatedKeys.length })
+      : t(`results.source.${numbers}`);
   const sourceNote = estimate ? t(`results.sourceNote.${numbers}`) : undefined;
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
+  const basisText =
+    basisKey === "label" && estimatedKeys.length > 0 ? t("results.basis.labelMixed") : t(`results.basis.${basisKey}`);
+  const cardTag = (key: Per100gKey) => {
+    const tagKey = sourceTagKeyOf(valueSources?.[key]);
+    return tagKey ? t(tagKey) : undefined;
+  };
+  const gaugeKey: Record<(typeof GAUGES)[number]["key"], Per100gKey> = {
+    potassium: "potassium_mg",
+    phosphorus: "phosphorus_mg",
+    sodium: "sodium_mg",
+    protein: "protein_g",
+  };
+  const anyGaugeEstimated = GAUGES.some((g) => isEstimated(gaugeKey[g.key]));
+  const phosphorusEstimated = numbers === "label" && isEstimatedSource(valueSources?.phosphorus_mg);
 
   const overGauges = dayFit ? GAUGES.filter((g) => dayFit[g.key].status === "over") : [];
   const overList = overGauges.map((g) => t(g.labelKey).toLocaleLowerCase());
@@ -356,7 +386,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
       unit={g.unit}
       fit={fit}
       variant="portion"
-      estimate={estimate}
+      estimate={isEstimated(gaugeKey[g.key])}
       testID={`gauge-${g.key}`}
     />
   );
@@ -365,7 +395,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     ...FULL_NUTRITION_ROWS.map((row) => ({
       key: row.key,
       label: t(`results.nutrient.${row.key}`),
-      value: shown(analysis.nutrients[row.key], row.unit, estimate),
+      value: shown(analysis.nutrients[row.key], row.unit, isEstimated(row.key)),
       unit: t(`common.units.${row.unit}`),
     })),
     // No sourced data for these (D-041, D-050): always "Not available".
@@ -400,7 +430,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
           drivers={analysis.verdict.drivers}
           dayOver={overGauges.map((g) => g.key)}
           text={verdictText}
-          basis={t(`results.basis.${basisKey}`)}
+          basis={basisText}
           basisKind={basisKey}
           style={styles.verdict}
           testID="results-verdict"
@@ -417,7 +447,8 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
               value={atDisplayPrecision(analysis.nutrients[`${n}_mg`], "mg")}
               unit="mg"
               band={analysis.verdict.bands[n]}
-              estimate={estimate}
+              estimate={isEstimated(`${n}_mg`)}
+              sourceTag={cardTag(`${n}_mg`)}
               unavailableReason={
                 numbers === "label" && n === "phosphorus" && analysis.nutrients.phosphorus_mg === null
                   ? t("barcode.whyPhosphorus")
@@ -431,7 +462,8 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
             label={t("results.protein")}
             value={atDisplayPrecision(analysis.nutrients.protein_g, "g")}
             unit="g"
-            estimate={estimate}
+            estimate={isEstimated("protein_g")}
+            sourceTag={cardTag("protein_g")}
             style={styles.cell}
             testID="results-protein"
           />
@@ -447,7 +479,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
           <ErrorState inline message={t("results.dayFailed")} onRetry={reloadDay} />
         ) : dayFit ? (
           <Card style={styles.room} testID="results-room">
-            <GaugeLegend estimate={estimate} />
+            <GaugeLegend estimate={anyGaugeEstimated} />
             <View style={styles.tubes}>{GAUGES.map((g) => renderGauge(g, dayFit[g.key]))}</View>
             {currentDay?.kind === "ready" && currentDay.empty ? (
               <Button
@@ -469,6 +501,14 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
             message={t("results.additiveWhy")}
             style={styles.notice}
             testID="results-additive-present"
+          />
+        ) : null}
+        {additive === "present" && phosphorusEstimated ? (
+          <Notice
+            tone="warning"
+            message={t("barcode.phosphorusHigher")}
+            style={styles.notice}
+            testID="results-phosphorus-higher"
           />
         ) : null}
 

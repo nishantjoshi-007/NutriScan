@@ -46,6 +46,12 @@ export interface ExplainInput {
   additive: AdditiveFlag;
   /** Where the numbers come from (dishAnalysis `numbersSourceOf`); one accurate source line each. */
   numbersSource: NumbersSource;
+  /**
+   * Barcode only (D-060): per-100 g keys (`potassium_mg`, `protein_g`…) whose value is an estimate
+   * from the ingredient list (Open Food Facts or AI), not printed on the label. Marked per value in
+   * the facts, with one line naming them.
+   */
+  estimatedKeys?: string[];
   language: "en" | "gu";
 }
 
@@ -92,11 +98,27 @@ const SOURCE_LINE: Record<NumbersSource, string> = {
 
 const BAND_WORD: Record<Band, string> = { low: "LOW", medium: "MEDIUM", high: "HIGH", unknown: "NOT RATED" };
 
+/** The headline values among `estimatedKeys`, in fact order ("potassium", "phosphorus"…). */
+function estimatedLabels(input: ExplainInput): string[] {
+  const keys = new Set(input.estimatedKeys ?? []);
+  return NUTRIENT_LINES.filter(({ key }) => keys.has(key)).map(({ label }) => label);
+}
+
+/** "potassium", "potassium and phosphorus", "potassium, phosphorus and sodium". */
+function listWords(words: string[]): string {
+  return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
 /** The facts block: the only information, and the only numbers, the model may use. */
 export function buildFacts(input: ExplainInput): string {
   const lines: string[] = [];
   const grams = fmt(input.grams, 0);
-  lines.push(`Food: ${input.dishName}${grams ? `, ${grams} g` : ""} (${SOURCE_LINE[input.numbersSource]}).`);
+  const estimated = estimatedLabels(input);
+  const source =
+    input.numbersSource === "label" && estimated.length > 0
+      ? "the numbers come from the package label, except the estimated values named below"
+      : SOURCE_LINE[input.numbersSource];
+  lines.push(`Food: ${input.dishName}${grams ? `, ${grams} g` : ""} (${source}).`);
 
   const bands = input.verdict.bands;
   const perPortion = NUTRIENT_LINES.map(({ key, label, unit, digits }) => {
@@ -109,10 +131,17 @@ export function buildFacts(input: ExplainInput): string {
           : key === "sodium_mg"
             ? bands.sodium
             : null;
-    const value = v === null ? "not known" : `${v} ${unit}`;
+    const value = v === null ? "not known" : `${v} ${unit}${estimated.includes(label) ? " (estimated)" : ""}`;
     return band ? `${label} ${value} (per-portion band: ${band})` : `${label} ${value}`;
   });
   lines.push(`In this portion: ${perPortion.join("; ")}.`);
+  if (estimated.length > 0) {
+    const words = listWords(estimated);
+    const sentence = `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+    lines.push(
+      `${sentence} ${estimated.length === 1 ? "is an estimate" : "are estimates"} from the ingredient list, not printed on the label.`
+    );
+  }
 
   const drivers = input.verdict.drivers.join(" and ");
   if (input.verdict.overall === "unknown") {
@@ -174,7 +203,7 @@ Rules:
 - Use only the facts above. Do not add any number that is not in them: no other nutrients, no daily limits, no percentages.
 - No medical advice: do not tell the person to eat or avoid the food, to change medicines, or to see anyone; do not mention diagnoses or stages.
 - If a value is not known, say so instead of guessing.
-${isEstimateSource(input.numbersSource) ? "- Say that the numbers are an estimate.\n" : ""}- ${language}`;
+${isEstimateSource(input.numbersSource) ? "- Say that the numbers are an estimate.\n" : ""}${estimatedLabels(input).length > 0 ? "- Say which values are estimates from the ingredient list.\n" : ""}- ${language}`;
 }
 
 // -------------------------------------------------------------------------------------------------

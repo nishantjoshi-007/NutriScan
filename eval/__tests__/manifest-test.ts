@@ -58,6 +58,94 @@ describe("parseManifest", () => {
   });
 });
 
+const packagedItem = {
+  id: "cheese",
+  name: { en: "Cheese slices", gu: "ચીઝ" },
+  weightG: 21,
+  truth: { per: "100g", potassiumMg: 200, phosphorusMg: 700, sodiumMg: 1400, proteinG: 18, kcal: 320 },
+  source: "synthetic label",
+  truthQuality: "label",
+  packaged: {
+    barcode: "2001234005678",
+    productName: "Cheese slices",
+    ingredientsText: "Cheese, water, sodium phosphate",
+    labelPer100g: {
+      kcal: 320,
+      protein_g: 18,
+      carbs_g: 6,
+      fat_g: 24,
+      potassium_mg: 200,
+      phosphorus_mg: 700,
+      sodium_mg: 1400,
+      calcium_mg: 600,
+      magnesium_mg: 25,
+    },
+  },
+};
+
+describe("parseManifest packaged items", () => {
+  it("accepts a packaged item and defaults hideKeys to K, P and Mg", () => {
+    const [cheese] = parseManifest({ version: 1, items: [packagedItem] });
+    expect(cheese.packaged?.hideKeys).toEqual(["potassium_mg", "phosphorus_mg", "magnesium_mg"]);
+    expect(cheese.packaged?.brand).toBeUndefined();
+  });
+
+  it("keeps explicit hideKeys and rejects empty or unknown ones", () => {
+    const withKeys = (hideKeys: unknown[]) => ({
+      version: 1,
+      items: [{ ...packagedItem, packaged: { ...packagedItem.packaged, hideKeys } }],
+    });
+    expect(parseManifest(withKeys(["sodium_mg"]))[0].packaged?.hideKeys).toEqual(["sodium_mg"]);
+    expect(() => parseManifest(withKeys([]))).toThrow(/hideKeys/);
+    expect(() => parseManifest(withKeys(["iron_mg"]))).toThrow(/hideKeys/);
+  });
+
+  it("rejects a bad barcode", () => {
+    for (const barcode of ["12345", "20012340056789012", "20012A4005678"]) {
+      expect(() =>
+        parseManifest({ version: 1, items: [{ ...packagedItem, packaged: { ...packagedItem.packaged, barcode } }] })
+      ).toThrow(/barcode/);
+    }
+  });
+
+  it("rejects a label with a missing key or a negative value", () => {
+    const { magnesium_mg: _omit, ...partial } = packagedItem.packaged.labelPer100g;
+    expect(() =>
+      parseManifest({
+        version: 1,
+        items: [{ ...packagedItem, packaged: { ...packagedItem.packaged, labelPer100g: partial } }],
+      })
+    ).toThrow(/magnesium_mg/);
+    expect(() =>
+      parseManifest({
+        version: 1,
+        items: [
+          {
+            ...packagedItem,
+            packaged: { ...packagedItem.packaged, labelPer100g: { ...packagedItem.packaged.labelPer100g, fat_g: -1 } },
+          },
+        ],
+      })
+    ).toThrow(/fat_g/);
+  });
+
+  it("reports a truth that disagrees with the label, and a non-label truthQuality", () => {
+    const off = { ...packagedItem, truth: { ...packagedItem.truth, sodiumMg: 900 } };
+    expect(() => parseManifest({ version: 1, items: [off] })).toThrow(/truth sodium/);
+    expect(() => parseManifest({ version: 1, items: [{ ...packagedItem, truthQuality: "database" }] })).toThrow(
+      /truthQuality "label"/
+    );
+  });
+
+  it("accepts truth per portion that matches the scaled label", () => {
+    const portion = {
+      ...packagedItem,
+      truth: { per: "portion", potassiumMg: 42, phosphorusMg: 147, sodiumMg: 294, proteinG: 3.78, kcal: 67.2 },
+    };
+    expect(() => parseManifest({ version: 1, items: [portion] })).not.toThrow();
+  });
+});
+
 describe("parseDotEnv", () => {
   it("reads KEY=value lines, quotes, comments and export", () => {
     const env = parseDotEnv(

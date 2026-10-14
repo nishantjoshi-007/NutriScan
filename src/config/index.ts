@@ -32,6 +32,8 @@ export const config = {
     thinkingLevel: "minimal" as const,
     /** Shorter timeout for the optional explanation text: it is never worth a long wait. */
     explanationTimeoutMs: 20_000,
+    /** Barcode gap estimate (D-060): the label numbers are already on screen, so it is not worth a long wait either. */
+    labelEstimateTimeoutMs: 20_000,
     /** Per-request timeouts. Image requests are slower. */
     timeoutMs: 45_000,
     imageTimeoutMs: 60_000,

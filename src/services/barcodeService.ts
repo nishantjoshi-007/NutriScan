@@ -12,14 +12,42 @@
  *   potassium_mg = potassium_100g × 1000, the same for phosphorus, calcium, magnesium;
  *   sodium_mg    = sodium_100g × 1000, or, when only salt is given, salt_100g / 2.5 × 1000
  *                  (salt = sodium × 2.5, the EU labelling factor OFF itself uses).
- * `nutriments_estimated` (OFF's guesses from the ingredient list) is ignored on purpose: these
- * numbers must come from the label. Anything missing or unreadable is null, never 0.
+ * Anything missing or unreadable is null, never 0.
+ *
+ * Gaps (D-060). Every value is exact where the label has it and estimated where it does not, with
+ * its source kept per value (`SourcedAmount`). This service fills the first estimate layer from OFF's
+ * own ingredient-based estimate; `labelEstimateService` adds the AI layer for what is still missing.
+ * The OFF block, confirmed on a live read-only request on 2026-10-13
+ * (`/api/v2/product/3017620422003.json?fields=nutriments,nutriments_estimated`, the product schema
+ * does not document it):
+ *   `product.nutriments_estimated` is a flat object of `<nutrient>_100g` keys, the same names and
+ *   units as `nutriments` (grams per 100 g; no `_unit`, `_value` or `_serving` keys), e.g.
+ *   `potassium_100g: 0.5063166`, `phosphorus_100g: 0.155896`, `calcium_100g: 0.107269704`,
+ *   `magnesium_100g: 0.06500264` (plus ~50 others: vitamins, fatty acids, `water_100g`…).
+ *   OFF computes it in ProductOpener::NutritionEstimation (`estimate_nutrients_from_ingredients`):
+ *   each top-level ingredient's `percent_estimate` × its CIQUAL row (middle-bound values), summed.
+ *   CIQUAL also has energy, protein, carbohydrate, fat, sodium and salt columns, so
+ *   `energy-kcal_100g`, `proteins_100g`, `carbohydrates_100g`, `fat_100g`, `sodium_100g` and
+ *   `salt_100g` are read too, but the live sample carried none of them (only the minerals); many
+ *   products (e.g. 5449000000996) have no block at all.
+ * The block goes through the same mapping as the label (g → mg, salt → sodium) and fills only the
+ * slots the label leaves empty: an estimate never overrides a label value. A block that is not an
+ * object is ignored, and a value above the physical limit per 100 g (900 kcal, 100 g, 100,000 mg)
+ * is dropped, never the lookup.
  *
  * Failures throw `BarcodeLookupError` (`not_found`, `network`, `invalid_response`); the service
  * never shows UI.
  */
 import { z } from "zod";
 import { logger } from "../utils/logger";
+import {
+  PER100G_KEYS,
+  amountsOf,
+  fillUnknown,
+  sourced,
+  type Per100gAmounts,
+  type SourcedPer100g,
+} from "../utils/nutrientSources";
 
 export const OFF_PRODUCT_URL = "https://world.openfoodfacts.org/api/v2/product";
 /** OFF's required client identification (https://openfoodfacts.github.io/openfoodfacts-server/api/). */
@@ -36,22 +64,14 @@ const OFF_FIELDS = [
   "ingredients_text",
   "ingredients_text_en",
   "nutriments",
+  "nutriments_estimated",
 ].join(",");
 
 /** Salt to sodium: salt (g) = sodium (g) × 2.5. */
 export const SALT_PER_SODIUM = 2.5;
 
-export interface BarcodePer100g {
-  kcal: number | null;
-  protein_g: number | null;
-  carbs_g: number | null;
-  fat_g: number | null;
-  potassium_mg: number | null;
-  phosphorus_mg: number | null;
-  sodium_mg: number | null;
-  calcium_mg: number | null;
-  magnesium_mg: number | null;
-}
+/** Plain per-100 g numbers, null where unknown (same keys and units as `ModelEstimatePer100g`). */
+export type BarcodePer100g = Per100gAmounts;
 
 export interface BarcodeProduct {
   code: string;
@@ -59,7 +79,10 @@ export interface BarcodeProduct {
   name: string | null;
   /** First brand listed. */
   brand: string | null;
-  per100g: BarcodePer100g;
+  /** Every value with its source: label, OFF's estimate, or unknown (the AI layer comes later, D-060). */
+  per100g: SourcedPer100g;
+  /** The same numbers without sources, for callers that only need numbers. */
+  per100gAmounts: BarcodePer100g;
   /** One serving in grams, from the label; null when absent or not given in grams. */
   servingGrams: number | null;
   ingredientsText: string | null;
@@ -101,6 +124,8 @@ const envelopeSchema = z.looseObject({
       ingredients_text: looseValue,
       ingredients_text_en: looseValue,
       nutriments: z.record(z.string(), z.unknown()).optional(),
+      // Read leniently: a malformed estimate block is ignored, never a failed lookup.
+      nutriments_estimated: z.unknown().optional(),
     })
     .optional(),
 });
@@ -136,6 +161,43 @@ export function mapNutriments(n: Record<string, unknown> | undefined): BarcodePe
     calcium_mg: gToMg(get("calcium")),
     magnesium_mg: gToMg(get("magnesium")),
   };
+}
+
+/** Physical limits per 100 g (energy of pure fat, 100 g of anything, 100 g of a mineral). */
+const PER_100G_MAX: Record<keyof BarcodePer100g, number> = {
+  kcal: 900,
+  protein_g: 100,
+  carbs_g: 100,
+  fat_g: 100,
+  potassium_mg: 100_000,
+  phosphorus_mg: 100_000,
+  sodium_mg: 100_000,
+  calcium_mg: 100_000,
+  magnesium_mg: 100_000,
+};
+
+/**
+ * OFF's ingredient-based estimate (`nutriments_estimated`) in the app's shape: the label mapping,
+ * then any value beyond the physical limit dropped. Anything that is not an object maps to all null.
+ */
+export function mapEstimatedNutriments(block: unknown): BarcodePer100g {
+  const record =
+    block !== null && typeof block === "object" && !Array.isArray(block)
+      ? (block as Record<string, unknown>)
+      : undefined;
+  const mapped = mapNutriments(record);
+  for (const key of PER100G_KEYS) {
+    const v = mapped[key];
+    if (v !== null && v > PER_100G_MAX[key]) mapped[key] = null;
+  }
+  return mapped;
+}
+
+/** Label values first, then OFF's estimate in the slots the label leaves empty. */
+export function combineLabelAndEstimate(label: BarcodePer100g, estimated: BarcodePer100g): SourcedPer100g {
+  const fromLabel = {} as SourcedPer100g;
+  for (const key of PER100G_KEYS) fromLabel[key] = sourced(label[key], "label");
+  return fillUnknown(fromLabel, estimated, "off_estimate");
 }
 
 function servingGrams(quantity: unknown, unit: unknown): number | null {
@@ -220,11 +282,16 @@ class BarcodeService {
       throw new BarcodeLookupError("invalid_response", "Open Food Facts response has no product");
     }
 
+    const per100g = combineLabelAndEstimate(
+      mapNutriments(product.nutriments),
+      mapEstimatedNutriments(product.nutriments_estimated)
+    );
     return {
       code,
       name: text(product.product_name_en) ?? text(product.product_name),
       brand: firstBrand(product.brands),
-      per100g: mapNutriments(product.nutriments),
+      per100g,
+      per100gAmounts: amountsOf(per100g),
       servingGrams: servingGrams(product.serving_quantity, product.serving_quantity_unit),
       ingredientsText: text(product.ingredients_text_en) ?? text(product.ingredients_text),
       source: "openfoodfacts",

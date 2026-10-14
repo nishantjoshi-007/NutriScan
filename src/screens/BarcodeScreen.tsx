@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
 import { AppState, Linking, StyleSheet, View, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult, type BarcodeType } from "expo-camera";
 import * as Haptics from "expo-haptics";
@@ -7,7 +8,9 @@ import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
 import barcodeService, { isBarcodeLookupError, type BarcodeProduct } from "../services/barcodeService";
+import labelEstimateService, { needsAiEstimate } from "../services/labelEstimateService";
 import { useIsOnline } from "../network/NetworkProvider";
+import { useCameraZoom } from "../hooks/useCameraZoom";
 import { logger } from "../utils/logger";
 import { atDisplayPrecision } from "../utils/dishAnalysis";
 import {
@@ -17,6 +20,15 @@ import {
   phosphateAdditiveFlag,
   scaleNutrients,
 } from "../utils/verdict";
+import {
+  amountsOf,
+  estimatedKeys,
+  isEstimatedSource,
+  sourceTagKeyOf,
+  sourcesOf,
+  type Per100gKey,
+  type SourcedPer100g,
+} from "../utils/nutrientSources";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
@@ -34,6 +46,7 @@ import {
   ScreenHeader,
   Skeleton,
   SourceLine,
+  Spinner,
   formatNumber,
 } from "../components/ui";
 
@@ -79,6 +92,8 @@ const useStyles = makeStyles((t) => ({
   footNotice: { alignSelf: "stretch" },
   // result / lookup
   busy: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginTop: 2, marginBottom: 18 },
+  estimating: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginBottom: 10, marginHorizontal: 2 },
+  cardSlot: { flex: 1 },
   skGap8: { marginTop: t.spacing.sm },
   skGap14: { marginTop: 14 },
   skGap20: { marginTop: 20 },
@@ -108,8 +123,9 @@ export function phosphateAdditiveNames(ingredients: string | null): string[] {
 
 /**
  * Barcode scan + packaged-food result (barcode.html, D-046). Scans EAN / UPC / Code 128, looks the
- * code up once in Open Food Facts, and shows the label's K / P / Na per serving with the
- * phosphate-additive flag. A missing label value is "Not available", never a default.
+ * code up once in Open Food Facts, and shows K / P / Na per serving with the phosphate-additive flag:
+ * exact where the label has a value, estimated (≈, with its source) where it does not (D-060). A value
+ * no layer can give is "Not available", never a default.
  * Lookups need the network (D-036): offline, scanning pauses with a notice.
  */
 export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
@@ -124,6 +140,13 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   const [torch, setTorch] = useState(false);
   const [ready, setReady] = useState(false);
   const [mountFailed, setMountFailed] = useState(false);
+  // Two fingers anywhere on the viewfinder pinch to zoom (D-060); the zoom resets when the screen opens.
+  const { zoom, touchHandlers, reset: resetZoom } = useCameraZoom();
+  useFocusEffect(
+    useCallback(() => {
+      resetZoom();
+    }, [resetZoom])
+  );
   const [attempt, setAttempt] = useState(0);
   /** The code being handled; the scanner fires many times per second for the same code. */
   const handled = useRef<string | null>(null);
@@ -169,7 +192,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
     setPhase({ kind: "scanning" });
   };
 
-  const useProduct = (product: BarcodeProduct) => {
+  const useProduct = (product: BarcodeProduct, per100g: SourcedPer100g) => {
     const dishName = product.name ?? t("barcode.unnamed");
     navigation.navigate("Portion", {
       foodId: null,
@@ -178,7 +201,9 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
       ...(product.servingGrams !== null ? { suggestedGrams: product.servingGrams } : {}),
       modelEstimate: {
         dishName,
-        per100g: product.per100g,
+        per100g: amountsOf(per100g),
+        // Per-value sources (D-060): Portion and Results show "≈" and the tag for estimated values.
+        per100gSources: sourcesOf(per100g),
         ingredients: product.ingredientsText ? [product.ingredientsText] : [],
         portionGrams: product.servingGrams,
       },
@@ -297,77 +322,80 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   return (
     <Screen scroll={false} safeTop={false} offlineBanner="none" style={styles.root} testID="barcode-scanner">
       <StatusBar style="light" />
-      {permission?.granted ? (
-        <CameraView
-          key={attempt}
-          style={StyleSheet.absoluteFill}
-          facing="back"
-          enableTorch={torch}
-          barcodeScannerSettings={{ barcodeTypes: BARCODE_TYPES }}
-          // Unset while offline or busy: the native scanner stops calling back (expo-camera docs).
-          onBarcodeScanned={online ? onScanned : undefined}
-          onCameraReady={() => setReady(true)}
-          onMountError={(event) => {
-            logger.warn("Camera did not start", event.message);
-            setMountFailed(true);
-          }}
-        />
-      ) : null}
-
-      <View style={[styles.center, { top: windowTop }]} pointerEvents="none">
-        <View
-          style={[styles.window, { width: windowW, height: WINDOW_H }, !online && styles.paused]}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel={t("barcode.scanWindow")}
-        >
-          <View style={[styles.bracket, styles.tl]} />
-          <View style={[styles.bracket, styles.tr]} />
-          <View style={[styles.bracket, styles.bl]} />
-          <View style={[styles.bracket, styles.br]} />
-        </View>
-        {online ? (
-          <View style={styles.hint} accessibilityLiveRegion="polite">
-            <AppText variant="personName" colorValue={theme.colors.onDock} center>
-              {starting ? t("barcode.starting") : t("barcode.hint")}
-            </AppText>
-            {!starting ? (
-              <AppText variant="bodySmall" colorValue={theme.colors.onDock} center style={styles.hintSub}>
-                {t("barcode.hintSub")}
-              </AppText>
-            ) : null}
-          </View>
-        ) : null}
-      </View>
-
-      <View style={[styles.top, { top: insets.top + 6 }]}>
-        <BackButton onPress={goBack} onDark />
-        <IconButton
-          symbol="torch"
-          variant="overlay"
-          color={torch ? theme.colors.dock : theme.colors.onDock}
-          accessibilityLabel={t("barcode.torch")}
-          checked={torch}
-          disabled={starting}
-          onPress={() => setTorch((on) => !on)}
-          style={torch ? styles.torchOn : undefined}
-          testID="barcode-torch"
-        />
-      </View>
-
-      <View style={[styles.foot, { bottom: insets.bottom + 30 }]}>
-        {online ? (
-          <Button label={t("barcode.typeInstead")} symbol="type" variant="secondary" size="sm" onPress={typeName} />
-        ) : (
-          <Notice
-            tone="warning"
-            symbol="offline"
-            title={t("barcode.pausedTitle")}
-            message={t("barcode.pausedText")}
-            style={styles.footNotice}
-            testID="barcode-offline"
+      <View style={StyleSheet.absoluteFill} pointerEvents="auto" {...touchHandlers} testID="barcode-viewfinder">
+        {permission?.granted ? (
+          <CameraView
+            key={attempt}
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            zoom={zoom}
+            enableTorch={torch}
+            barcodeScannerSettings={{ barcodeTypes: BARCODE_TYPES }}
+            // Unset while offline or busy: the native scanner stops calling back (expo-camera docs).
+            onBarcodeScanned={online ? onScanned : undefined}
+            onCameraReady={() => setReady(true)}
+            onMountError={(event) => {
+              logger.warn("Camera did not start", event.message);
+              setMountFailed(true);
+            }}
           />
-        )}
+        ) : null}
+
+        <View style={[styles.center, { top: windowTop }]} pointerEvents="none">
+          <View
+            style={[styles.window, { width: windowW, height: WINDOW_H }, !online && styles.paused]}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={t("barcode.scanWindow")}
+          >
+            <View style={[styles.bracket, styles.tl]} />
+            <View style={[styles.bracket, styles.tr]} />
+            <View style={[styles.bracket, styles.bl]} />
+            <View style={[styles.bracket, styles.br]} />
+          </View>
+          {online ? (
+            <View style={styles.hint} accessibilityLiveRegion="polite">
+              <AppText variant="personName" colorValue={theme.colors.onDock} center>
+                {starting ? t("barcode.starting") : t("barcode.hint")}
+              </AppText>
+              {!starting ? (
+                <AppText variant="bodySmall" colorValue={theme.colors.onDock} center style={styles.hintSub}>
+                  {t("barcode.hintSub")}
+                </AppText>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        <View style={[styles.top, { top: insets.top + 6 }]}>
+          <BackButton onPress={goBack} onDark />
+          <IconButton
+            symbol="torch"
+            variant="overlay"
+            color={torch ? theme.colors.dock : theme.colors.onDock}
+            accessibilityLabel={t("barcode.torch")}
+            checked={torch}
+            disabled={starting}
+            onPress={() => setTorch((on) => !on)}
+            style={torch ? styles.torchOn : undefined}
+            testID="barcode-torch"
+          />
+        </View>
+
+        <View style={[styles.foot, { bottom: insets.bottom + 30 }]}>
+          {online ? (
+            <Button label={t("barcode.typeInstead")} symbol="type" variant="secondary" size="sm" onPress={typeName} />
+          ) : (
+            <Notice
+              tone="warning"
+              symbol="offline"
+              title={t("barcode.pausedTitle")}
+              message={t("barcode.pausedText")}
+              style={styles.footNotice}
+              testID="barcode-offline"
+            />
+          )}
+        </View>
       </View>
     </Screen>
   );
@@ -377,20 +405,70 @@ interface FoundViewProps {
   product: BarcodeProduct;
   onBack: () => void;
   onScanAgain: () => void;
-  onUse: (product: BarcodeProduct) => void;
+  /** With the values as shown: label, OFF estimate, AI estimate or unknown (D-060). */
+  onUse: (product: BarcodeProduct, per100g: SourcedPer100g) => void;
 }
 
-/** Packaged-food result: name, brand, label source, K / P / Na / protein per serving, additive flag. */
+type CardSpec = {
+  key: Per100gKey;
+  nutrient: "potassium" | "phosphorus" | "sodium" | "protein";
+  unit: "mg" | "g";
+  testID: string;
+};
+const CARD_ROWS: CardSpec[][] = [
+  [
+    { key: "potassium_mg", nutrient: "potassium", unit: "mg", testID: "barcode-potassium" },
+    { key: "phosphorus_mg", nutrient: "phosphorus", unit: "mg", testID: "barcode-phosphorus" },
+  ],
+  [
+    { key: "sodium_mg", nutrient: "sodium", unit: "mg", testID: "barcode-sodium" },
+    { key: "protein_g", nutrient: "protein", unit: "g", testID: "barcode-protein" },
+  ],
+];
+
+/**
+ * Packaged-food result: name, brand, source, K / P / Na / protein per serving, additive flag.
+ * Values are exact where the label has them and estimated where it does not (D-060): OFF's
+ * ingredient-based estimate from the lookup, then, online, one AI estimate for what is still missing,
+ * shown as a skeleton on those cards while it runs. Estimated cards read "≈" with their source; a
+ * value no layer can give stays "Not available". A failed or offline estimate is never an error.
+ */
 function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   const { t } = useTranslation();
+  const theme = useAppTheme();
   const styles = useStyles();
+  const online = useIsOnline();
+  const [estimated, setEstimated] = useState<SourcedPer100g | null>(null);
+  const wantsEstimate = online && estimated === null && needsAiEstimate(product);
+
+  useEffect(() => {
+    if (!wantsEstimate) return;
+    let cancelled = false;
+    const run = async () => {
+      const result = await labelEstimateService.fillGaps({
+        productName: product.name,
+        brand: product.brand,
+        ingredientsText: product.ingredientsText,
+        per100g: product.per100g,
+      });
+      if (!cancelled) setEstimated(result.per100g);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsEstimate, product]);
+
+  const estimating = wantsEstimate;
+  const per100g = estimated ?? product.per100g;
+  const values = amountsOf(per100g);
   const grams = product.servingGrams ?? 100;
   const amounts = scaleNutrients(
     {
-      potassium: product.per100g.potassium_mg,
-      phosphorus: product.per100g.phosphorus_mg,
-      sodium: product.per100g.sodium_mg,
-      protein: product.per100g.protein_g,
+      potassium: values.potassium_mg,
+      phosphorus: values.phosphorus_mg,
+      sodium: values.sodium_mg,
+      protein: values.protein_g,
     },
     grams
   );
@@ -410,6 +488,35 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
     .filter(Boolean)
     .join(" · ");
   const notOnLabel = t("barcode.notOnLabel");
+  const estimatedCount = estimatedKeys(sourcesOf(per100g)).length;
+  const phosphorusEstimated = isEstimatedSource(per100g.phosphorus_mg.source);
+
+  const card = (spec: CardSpec) => {
+    const { key, nutrient, unit, testID } = spec;
+    const source = per100g[key].source;
+    if (estimating && source === "unknown") {
+      return (
+        <View key={key} style={styles.cardSlot} testID={`${testID}-estimating`}>
+          <Skeleton height={124} radius={theme.radii.card} />
+        </View>
+      );
+    }
+    const tagKey = sourceTagKeyOf(source);
+    const value = shownAmounts[nutrient];
+    return (
+      <NutrientCard
+        key={key}
+        label={t(`barcode.nutrient.${nutrient}`)}
+        value={value}
+        unit={unit}
+        band={nutrient === "protein" ? undefined : nutrientBand(nutrient, value)}
+        estimate={isEstimatedSource(source)}
+        sourceTag={tagKey ? t(tagKey) : undefined}
+        unavailableReason={nutrient === "phosphorus" ? t("barcode.whyPhosphorus") : notOnLabel}
+        testID={testID}
+      />
+    );
+  };
 
   return (
     <View style={styles.fill}>
@@ -422,50 +529,48 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
             {portion}
           </AppText>
         ) : null}
-        <SourceLine kind="label" text={t("barcode.sourceLabel")} />
+        <SourceLine
+          kind="label"
+          text={estimatedCount > 0 ? t("kit.source.labelMixed", { count: estimatedCount }) : t("barcode.sourceLabel")}
+          testID="barcode-source"
+        />
 
         <AppText variant="section" accessibilityRole="header" style={styles.sectionHead}>
           {product.servingGrams !== null
             ? t("barcode.inServing", { grams: formatNumber(grams) })
             : t("barcode.inHundred")}
         </AppText>
+        {estimating ? (
+          <View
+            style={styles.estimating}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityState={{ busy: true }}
+            accessibilityLiveRegion="polite"
+            testID="barcode-estimating"
+          >
+            <Spinner size="small" />
+            <AppText variant="bodySmall" color="inkMuted">
+              {t("barcode.estimating")}
+            </AppText>
+          </View>
+        ) : null}
         <View style={styles.grid}>
-          <View style={styles.gridRow}>
-            <NutrientCard
-              label={t("barcode.nutrient.potassium")}
-              value={shownAmounts.potassium}
-              unit="mg"
-              band={nutrientBand("potassium", shownAmounts.potassium)}
-              unavailableReason={notOnLabel}
-              testID="barcode-potassium"
-            />
-            <NutrientCard
-              label={t("barcode.nutrient.phosphorus")}
-              value={shownAmounts.phosphorus}
-              unit="mg"
-              band={nutrientBand("phosphorus", shownAmounts.phosphorus)}
-              unavailableReason={t("barcode.whyPhosphorus")}
-              testID="barcode-phosphorus"
-            />
-          </View>
-          <View style={styles.gridRow}>
-            <NutrientCard
-              label={t("barcode.nutrient.sodium")}
-              value={shownAmounts.sodium}
-              unit="mg"
-              band={nutrientBand("sodium", shownAmounts.sodium)}
-              unavailableReason={notOnLabel}
-              testID="barcode-sodium"
-            />
-            <NutrientCard
-              label={t("barcode.nutrient.protein")}
-              value={shownAmounts.protein}
-              unit="g"
-              unavailableReason={notOnLabel}
-              testID="barcode-protein"
-            />
-          </View>
+          {CARD_ROWS.map((row, i) => (
+            <View key={i} style={styles.gridRow}>
+              {row.map(card)}
+            </View>
+          ))}
         </View>
+
+        {flag === "present" && phosphorusEstimated ? (
+          <Notice
+            tone="warning"
+            message={t("barcode.phosphorusHigher")}
+            style={styles.notice}
+            testID="barcode-phosphorus-higher"
+          />
+        ) : null}
 
         {flag === "present" ? (
           <Notice
@@ -521,7 +626,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
         <Button
           label={t("barcode.useThis")}
           symbol="next"
-          onPress={() => onUse(product)}
+          onPress={() => onUse(product, per100g)}
           style={styles.footerButton}
           testID="barcode-use"
         />

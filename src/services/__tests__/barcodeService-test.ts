@@ -1,4 +1,10 @@
-import barcodeService, { BarcodeLookupError, OFF_PRODUCT_URL, OFF_USER_AGENT, mapNutriments } from "../barcodeService";
+import barcodeService, {
+  BarcodeLookupError,
+  OFF_PRODUCT_URL,
+  OFF_USER_AGENT,
+  mapEstimatedNutriments,
+  mapNutriments,
+} from "../barcodeService";
 
 const realFetch = global.fetch;
 const mockFetch = jest.fn();
@@ -32,10 +38,25 @@ const cheese = {
       calcium_100g: 1.368,
       // phosphorus and magnesium deliberately missing (US labels rarely list them)
     },
-    // OFF's guesses from the ingredient list must never be used as label numbers.
-    nutriments_estimated: { phosphorus_100g: 0.5 },
   },
 };
+
+/** The label numbers of `cheese` with their sources: label where printed, unknown elsewhere. */
+const cheeseLabel = {
+  kcal: { amount: 316, source: "label" },
+  protein_g: { amount: 15.8, source: "label" },
+  carbs_g: { amount: 10.5, source: "label" },
+  fat_g: { amount: 21, source: "label" },
+  potassium_mg: { amount: 211, source: "label" },
+  phosphorus_mg: { amount: null, source: "unknown" },
+  sodium_mg: { amount: 1210, source: "label" },
+  calcium_mg: { amount: 1368, source: "label" },
+  magnesium_mg: { amount: null, source: "unknown" },
+};
+
+function withEstimate(estimate: unknown) {
+  return { ...cheese, product: { ...cheese.product, nutriments_estimated: estimate } };
+}
 
 beforeEach(() => {
   mockFetch.mockReset();
@@ -58,7 +79,7 @@ async function lookupError(code: string, timeoutMs?: number): Promise<BarcodeLoo
 }
 
 describe("barcodeService.lookup", () => {
-  test("found: maps OFF fields to the app shape, minerals g → mg, missing values null", async () => {
+  test("found, label only: maps OFF fields to the app shape, minerals g → mg, missing values unknown", async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse(cheese));
     const product = await barcodeService.lookup("0021000604113");
 
@@ -66,7 +87,8 @@ describe("barcodeService.lookup", () => {
       code: "0021000604113",
       name: "American slices",
       brand: "Kraft Singles",
-      per100g: {
+      per100g: cheeseLabel,
+      per100gAmounts: {
         kcal: 316,
         protein_g: 15.8,
         carbs_g: 10.5,
@@ -90,6 +112,7 @@ describe("barcodeService.lookup", () => {
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url.startsWith(`${OFF_PRODUCT_URL}/0021000604113.json?fields=`)).toBe(true);
     expect(url).toContain("nutriments");
+    expect(url).toContain("nutriments_estimated");
     expect((init.headers as Record<string, string>)["User-Agent"]).toBe(OFF_USER_AGENT);
     expect(init.signal).toBeDefined();
   });
@@ -112,7 +135,8 @@ describe("barcodeService.lookup", () => {
     expect(product.ingredientsText).toBe("Sugar, palm oil");
     expect(product.brand).toBeNull();
     expect(product.servingGrams).toBeNull();
-    expect(Object.values(product.per100g).every((v) => v === null)).toBe(true);
+    expect(Object.values(product.per100gAmounts).every((v) => v === null)).toBe(true);
+    expect(Object.values(product.per100g).every((v) => v.source === "unknown" && v.amount === null)).toBe(true);
   });
 
   test("not found: HTTP 404", async () => {
@@ -136,7 +160,70 @@ describe("barcodeService.lookup", () => {
   test("salt only: sodium_mg = salt_100g / 2.5 × 1000", async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({ status: 1, product: { nutriments: { salt_100g: 1.25 } } }));
     const product = await barcodeService.lookup("5000159484695");
-    expect(product.per100g.sodium_mg).toBe(500);
+    expect(product.per100g.sodium_mg).toEqual({ amount: 500, source: "label" });
+  });
+
+  test("label + OFF estimate: the estimate fills the gaps (g → mg), sourced off_estimate", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(withEstimate({ phosphorus_100g: 0.155896, magnesium_100g: 0.065, water_100g: 1.4 }))
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g).toEqual({
+      ...cheeseLabel,
+      phosphorus_mg: { amount: 155.896, source: "off_estimate" },
+      magnesium_mg: { amount: 65, source: "off_estimate" },
+    });
+    expect(product.per100gAmounts.phosphorus_mg).toBe(155.896);
+    expect(product.per100gAmounts.magnesium_mg).toBe(65);
+  });
+
+  test("an OFF estimate never overrides a label value", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(
+        withEstimate({
+          "energy-kcal_100g": 400,
+          proteins_100g: 30,
+          potassium_100g: 0.9,
+          sodium_100g: 0.2,
+          calcium_100g: 0.1,
+        })
+      )
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    // Every printed value stays the label's; nothing printed was missing except P and Mg, and the estimate has neither.
+    expect(product.per100g).toEqual(cheeseLabel);
+  });
+
+  test("estimate sodium from salt follows the label rule (salt / 2.5), only when the label has neither", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({ status: 1, product: { nutriments: { proteins_100g: 2 }, nutriments_estimated: { salt_100g: 1 } } })
+    );
+    const product = await barcodeService.lookup("5000159484695");
+    expect(product.per100g.sodium_mg).toEqual({ amount: 400, source: "off_estimate" });
+    expect(product.per100g.protein_g).toEqual({ amount: 2, source: "label" });
+  });
+
+  test("a malformed estimate block is ignored, never a failed lookup", async () => {
+    for (const block of ["none", 42, ["phosphorus_100g", 0.2], null]) {
+      mockFetch.mockResolvedValueOnce(jsonResponse(withEstimate(block)));
+      const product = await barcodeService.lookup("0021000604113");
+      expect(product.per100g).toEqual(cheeseLabel);
+    }
+    // Unreadable or impossible values inside a well-formed block are dropped one by one.
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(withEstimate({ phosphorus_100g: "lots", magnesium_100g: 250, potassium_100g: -1 }))
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.phosphorus_mg).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100g.magnesium_mg).toEqual({ amount: null, source: "unknown" });
+  });
+
+  test("mapEstimatedNutriments drops values beyond the physical limit per 100 g", () => {
+    const mapped = mapEstimatedNutriments({ "energy-kcal_100g": 950, proteins_100g: 101, phosphorus_100g: 0.3 });
+    expect(mapped.kcal).toBeNull();
+    expect(mapped.protein_g).toBeNull();
+    expect(mapped.phosphorus_mg).toBe(300);
+    expect(Object.values(mapEstimatedNutriments(undefined)).every((v) => v === null)).toBe(true);
   });
 
   test("sodium wins over salt when both are given", () => {

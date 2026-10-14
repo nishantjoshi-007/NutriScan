@@ -3,12 +3,14 @@
  * Eval runner: calls the app's real Gemini flows (src/services/geminiService.ts, unchanged prompts,
  * schemas and client) for every manifest item and writes eval/results/<timestamp>.json, then scores it.
  *
- *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--recognize-only] [--runs N] [--lang en|gu]
+ *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--recognize-only] [--barcode-only] [--runs N] [--lang en|gu]
  *
  * --dry-run   replaces global fetch with a fake that returns one fixed answer; no network, no key.
  * --limit N   first N manifest items only.
  * --text-only skip the photo flows (weight estimate, analyzeFood, photo recognition).
  * --recognize-only  only the v2 flows (recognizeDish from the photo and from the dish name).
+ * --barcode-only  only the barcode_estimate flow (packaged items; the AI layer that fills label gaps).
+ *             Packaged items run only that flow; --text-only / --recognize-only skip it.
  * --runs N    repeats per photo / text query (default 1; the protocol uses 3 for repeatability).
  * --lang      prompt language, as if the app were set to English or Gujarati (default en).
  * --manifest  another manifest file (default eval/manifest.json), e.g. an empty one for a smoke test.
@@ -26,6 +28,7 @@ import { parseArgs } from "node:util";
 import { isAiError } from "../src/services/ai/errors";
 import { parseDotEnv } from "./env";
 import { parseManifest, ResolvedItem } from "./manifest";
+import type { Per100gKey, SourcedPer100g } from "../src/utils/nutrientSources";
 import { scoreResultsFile } from "./score";
 import type { CallMeta, EvalRecord, EvalRun, Flow, RecordError } from "./types";
 
@@ -154,13 +157,33 @@ const DRY_RUN_WEIGHT = {
   volume: null,
 };
 
+/** Fixed estimates per key for the barcode_estimate schema; the fake answers every key the request asks for. */
+const DRY_RUN_LABEL_ESTIMATE: Record<string, number> = {
+  kcal: 300,
+  protein_g: 15,
+  carbs_g: 8,
+  fat_g: 22,
+  potassium_mg: 120,
+  phosphorus_mg: 600,
+  sodium_mg: 1200,
+  calcium_mg: 500,
+  magnesium_mg: 25,
+};
+
 const fakeFetch: typeof fetch = async (_input, init) => {
   const body = JSON.parse(String(init?.body ?? "{}")) as {
     generationConfig?: { responseFormat?: { text?: { schema?: { properties?: Record<string, unknown> } } } };
   };
   const props = body.generationConfig?.responseFormat?.text?.schema?.properties ?? {};
-  const payload =
-    "foodType" in props ? DRY_RUN_WEIGHT : "dishNameEn" in props ? DRY_RUN_RECOGNITION : DRY_RUN_NUTRITION;
+  let payload: unknown;
+  if ("estimatedPer100g" in props) {
+    const asked = (props.estimatedPer100g as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+    payload = {
+      estimatedPer100g: Object.fromEntries(Object.keys(asked).map((k) => [k, DRY_RUN_LABEL_ESTIMATE[k] ?? null])),
+    };
+  } else {
+    payload = "foodType" in props ? DRY_RUN_WEIGHT : "dishNameEn" in props ? DRY_RUN_RECOGNITION : DRY_RUN_NUTRITION;
+  }
   const response = { candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: "STOP" }] };
   return new Response(JSON.stringify(response), { status: 200, headers: { "Content-Type": "application/json" } });
 };
@@ -173,6 +196,7 @@ interface Args {
   limit: number | null;
   textOnly: boolean;
   recognizeOnly: boolean;
+  barcodeOnly: boolean;
   runs: number;
   lang: "en" | "gu";
   manifest: string;
@@ -186,6 +210,7 @@ function parseCli(argv: string[]): Args {
       limit: { type: "string" },
       "text-only": { type: "boolean", default: false },
       "recognize-only": { type: "boolean", default: false },
+      "barcode-only": { type: "boolean", default: false },
       runs: { type: "string", default: "1" },
       lang: { type: "string", default: "en" },
       manifest: { type: "string", default: join(EVAL_DIR, "manifest.json") },
@@ -204,6 +229,7 @@ function parseCli(argv: string[]): Args {
     limit: positiveInt("limit", values.limit),
     textOnly: values["text-only"] ?? false,
     recognizeOnly: values["recognize-only"] ?? false,
+    barcodeOnly: values["barcode-only"] ?? false,
     runs: positiveInt("runs", values.runs) ?? 1,
     lang,
     manifest: values.manifest ?? join(EVAL_DIR, "manifest.json"),
@@ -222,7 +248,17 @@ function stamp(d: Date): string {
     .replace(/:/g, "-");
 }
 
+/** The label-estimate service reported `failed` (it never throws; the eval treats that as an error). */
+class EstimateFailedError extends Error {
+  constructor(readonly requestedKeys: string[]) {
+    super("estimate_failed");
+  }
+}
+
 function toRecordError(error: unknown): RecordError {
+  if (error instanceof EstimateFailedError) {
+    return { kind: "estimate_failed", detail: `requested: ${error.requestedKeys.join(", ")}`, status: null };
+  }
   if (isAiError(error)) return { kind: error.kind, detail: error.detail ?? null, status: error.status ?? null };
   const e = error as { name?: string; message?: string } | null;
   return {
@@ -282,6 +318,8 @@ async function main(): Promise<void> {
   // The real recognition service: production prompt, schema, client and the bundled food table
   // (node:sqlite through the expoSqlite stub; the photo is not resized under Node, see README).
   const { default: recognition } = await import("../src/services/recognitionService");
+  // The AI layer that fills label gaps on the barcode flow (D-060): production prompt, schema and client.
+  const { default: labelEstimate } = await import("../src/services/labelEstimateService");
 
   const scratch = args.dryRun ? mkdtempSync(join(tmpdir(), "nutriscan-eval-")) : null;
   const placeholderPhoto = (): string => {
@@ -293,7 +331,7 @@ async function main(): Promise<void> {
 
   const timed = async (
     base: Pick<EvalRecord, "itemId" | "flow" | "photo" | "photoSha256" | "run" | "requestedWeightG">,
-    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate" | "recognition">>
+    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate" | "recognition" | "labelEstimate">>
   ): Promise<EvalRecord> => {
     const calls: CallMeta[] = [];
     const started = Date.now();
@@ -301,6 +339,7 @@ async function main(): Promise<void> {
       const out = await callStore.run(calls, fn);
       return {
         recognition: null,
+        labelEstimate: null,
         ...base,
         ...out,
         durationMs: Date.now() - started,
@@ -314,6 +353,7 @@ async function main(): Promise<void> {
         nutrition: null,
         weightEstimate: null,
         recognition: null,
+        labelEstimate: null,
         durationMs: Date.now() - started,
         calls,
         error: toRecordError(error),
@@ -340,6 +380,7 @@ async function main(): Promise<void> {
     nutrition: null,
     weightEstimate: null,
     recognition: null,
+    labelEstimate: null,
     error: null,
     skipped: reason,
   });
@@ -420,9 +461,52 @@ async function main(): Promise<void> {
       return [weightRec, estRec, photoRec, recognizeRec];
     };
 
+  /** Packaged item: the label with `hideKeys` blanked, as a US label leaves them; the AI layer fills the gaps. */
+  const barcodeTask = (item: ResolvedItem, run: number) => async (): Promise<EvalRecord[]> => {
+    const packaged = item.packaged as NonNullable<ResolvedItem["packaged"]>;
+    const hidden = new Set<string>(packaged.hideKeys);
+    const per100g = Object.fromEntries(
+      (Object.keys(packaged.labelPer100g) as Per100gKey[]).map((key) => [
+        key,
+        hidden.has(key) ? { amount: null, source: "unknown" } : { amount: packaged.labelPer100g[key], source: "label" },
+      ])
+    ) as SourcedPer100g;
+    return [
+      await timed(
+        { itemId: item.id, flow: "barcode_estimate", photo: null, photoSha256: null, run, requestedWeightG: null },
+        async () => {
+          const result = await labelEstimate.fillGaps({
+            productName: packaged.productName,
+            brand: packaged.brand ?? null,
+            ingredientsText: packaged.ingredientsText,
+            per100g,
+          });
+          if (result.status === "failed") throw new EstimateFailedError(result.requestedKeys);
+          return {
+            nutrition: null,
+            weightEstimate: null,
+            labelEstimate: {
+              requestedKeys: result.requestedKeys,
+              status: result.status,
+              estimated: Object.fromEntries(
+                result.requestedKeys.map((key) => [key, result.per100g[key].amount ?? null])
+              ),
+            },
+          };
+        }
+      ),
+    ];
+  };
+
   const tasks: { label: string; fn: () => Promise<EvalRecord[]> }[] = [];
   for (const item of items) {
     for (let run = 1; run <= args.runs; run++) {
+      if (item.packaged) {
+        if (!args.textOnly && !args.recognizeOnly)
+          tasks.push({ label: `${item.id} barcode #${run}`, fn: barcodeTask(item, run) });
+        continue;
+      }
+      if (args.barcodeOnly) continue;
       if (!args.textOnly) {
         for (const photo of item.photos)
           tasks.push({ label: `${item.id} ${photo.file} #${run}`, fn: photoTask(item, photo, run) });
@@ -457,6 +541,7 @@ async function main(): Promise<void> {
       limit: args.limit,
       textOnly: args.textOnly,
       recognizeOnly: args.recognizeOnly,
+      barcodeOnly: args.barcodeOnly,
       runs: args.runs,
       concurrency: CONCURRENCY,
     },

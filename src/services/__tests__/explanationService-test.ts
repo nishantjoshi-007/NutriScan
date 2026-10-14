@@ -50,6 +50,36 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+describe("buildFacts: per-value estimates on a label (D-060)", () => {
+  test("marks each estimated value and names them in one line; the prompt asks to say so", () => {
+    const facts = buildFacts(
+      input({ numbersSource: "label", estimatedKeys: ["potassium_mg", "phosphorus_mg", "magnesium_mg"] })
+    );
+    expect(facts).toContain("the numbers come from the package label, except the estimated values named below");
+    expect(facts).toContain("potassium 310 mg (estimated) (per-portion band: high)");
+    expect(facts).toContain("phosphorus 120 mg (estimated) (per-portion band: medium)");
+    expect(facts).toContain("sodium 420 mg (per-portion band: medium)");
+    expect(facts).toContain(
+      "Potassium and phosphorus are estimates from the ingredient list, not printed on the label."
+    );
+    // Magnesium is not one of the facts' values, so it is not named.
+    expect(facts).not.toMatch(/magnesium/i);
+    expect(buildExplanationPrompt(input({ numbersSource: "label", estimatedKeys: ["phosphorus_mg"] }))).toContain(
+      "- Say which values are estimates from the ingredient list."
+    );
+  });
+
+  test("one estimated value reads 'is an estimate'; none leaves the label line unchanged", () => {
+    expect(buildFacts(input({ numbersSource: "label", estimatedKeys: ["phosphorus_mg"] }))).toContain(
+      "Phosphorus is an estimate from the ingredient list, not printed on the label."
+    );
+    const plain = buildFacts(input({ numbersSource: "label", estimatedKeys: [] }));
+    expect(plain).toContain("(the numbers come from the package label)");
+    expect(plain).not.toContain("(estimated)");
+    expect(buildExplanationPrompt(input({ numbersSource: "label" }))).not.toContain("Say which values");
+  });
+});
+
 describe("buildFacts / buildExplanationPrompt", () => {
   test("states the computed verdict, rounded numbers and day fit; nothing the app did not compute", () => {
     const facts = buildFacts(input());

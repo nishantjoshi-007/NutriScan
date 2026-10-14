@@ -483,6 +483,28 @@ describe.each(CASES)("kit in $scheme / $lang", ({ scheme, lang, theme }) => {
     expect(flat(p.props.style).backgroundColor).toBe(theme.colors.unknownSoft);
   });
 
+  test("NutrientCard sourceTag: a caption and part of the spoken label, only with a value (D-060)", async () => {
+    const screen = await show(
+      <>
+        <NutrientCard
+          testID="p"
+          label={t("results.phosphorus")}
+          value={156}
+          unit="mg"
+          band="medium"
+          estimate
+          sourceTag={t("kit.source.offEstimate")}
+        />
+        <NutrientCard testID="mg" label="Mg" value={null} unit="mg" sourceTag={t("kit.source.aiEstimate")} />
+      </>
+    );
+    expect(screen.getByTestId("p-source").props.children).toBe(t("kit.source.offEstimate"));
+    expect(screen.getByTestId("p").props.accessibilityLabel).toBe(
+      `${t("results.phosphorus")}, ${t("kit.nutrient.about", { value: "156", unit: t("common.units.mg") })}, ${t("verdict.band.medium")}, ${t("kit.source.offEstimate")}`
+    );
+    expect(screen.queryByTestId("mg-source")).toBeNull();
+  });
+
   test.each(["low", "medium", "high", "unknown"] as const)("VerdictBlock %s: tint, disc icon, word", async (band) => {
     const screen = await show(
       <VerdictBlock testID="vb" band={band} drivers={["potassium"]} text="sentence" basis="basis" />

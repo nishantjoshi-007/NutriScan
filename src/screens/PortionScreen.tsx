@@ -19,6 +19,7 @@ import {
   type PortionLimit,
 } from "../utils/dishAnalysis";
 import { isUsableAmount } from "../utils/verdict";
+import { estimatedKeys, isEstimatedSource, sourceTagKeyOf, type Per100gKey } from "../utils/nutrientSources";
 import { makeStyles } from "../theme/ThemeProvider";
 import {
   AppText,
@@ -80,7 +81,8 @@ function initialChoice(portions: Portion[], suggested: number | undefined): { ch
 /**
  * Portion picker (portion.html): table portions as segments or rows, typed grams, and a live preview
  * of K / P / Na for the chosen amount with the verdict from verdict.ts. A model reading stays flagged
- * as an unverified estimate; a package label reads as the label's numbers.
+ * as an unverified estimate; a package label reads as the label's numbers, and a label value that was
+ * estimated (D-060: from OFF or the AI, `modelEstimate.per100gSources`) reads "≈" with its source.
  */
 export default function PortionScreen({ navigation, route }: ScreenProps<"Portion">) {
   const { t } = useTranslation();
@@ -210,6 +212,16 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   const mediumLimit = portionLimit(perHundred, "medium");
 
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
+  // Per-value sources: only a barcode label carries them (D-060).
+  const valueSources = numbers === "label" ? modelEstimate?.per100gSources : undefined;
+  const mixedCount = estimatedKeys(valueSources).length;
+  const cardEstimate = (key: Per100gKey) => estimate || isEstimatedSource(valueSources?.[key]);
+  const cardTag = (key: Per100gKey) => {
+    const tagKey = sourceTagKeyOf(valueSources?.[key]);
+    return tagKey ? t(tagKey) : undefined;
+  };
+  const basisText =
+    basisKey === "label" && mixedCount > 0 ? t("results.basis.labelMixed") : t(`results.basis.${basisKey}`);
 
   return (
     <View style={{ flex: 1 }}>
@@ -227,7 +239,11 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
         {numbers === "model" ? (
           <SourceLine kind="estimate" note={t("portion.estimateNote")} testID="portion-source" />
         ) : numbers === "label" ? (
-          <SourceLine kind="label" testID="portion-source" />
+          <SourceLine
+            kind="label"
+            text={mixedCount > 0 ? t("kit.source.labelMixed", { count: mixedCount }) : undefined}
+            testID="portion-source"
+          />
         ) : null}
         {guessLine ? (
           <AppText variant="bodySmall" color="inkMuted" style={styles.note} testID="portion-guess">
@@ -319,7 +335,8 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
                   value={atDisplayPrecision(analysis.nutrients[`${n}_mg`], "mg")}
                   unit="mg"
                   band={analysis.verdict.bands[n]}
-                  estimate={estimate}
+                  estimate={cardEstimate(`${n}_mg`)}
+                  sourceTag={cardTag(`${n}_mg`)}
                   style={styles.cell}
                   testID={`portion-${n}`}
                 />
@@ -328,7 +345,8 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
                 label={t("results.protein")}
                 value={atDisplayPrecision(analysis.nutrients.protein_g, "g")}
                 unit="g"
-                estimate={estimate}
+                estimate={cardEstimate("protein_g")}
+                sourceTag={cardTag("protein_g")}
                 style={styles.cell}
                 testID="portion-protein"
               />
@@ -336,7 +354,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
             <VerdictBlock
               band={analysis.verdict.overall}
               drivers={analysis.verdict.drivers}
-              basis={t(`results.basis.${basisKey}`)}
+              basis={basisText}
               basisKind={basisKey}
               style={styles.verdict}
               testID="portion-verdict"

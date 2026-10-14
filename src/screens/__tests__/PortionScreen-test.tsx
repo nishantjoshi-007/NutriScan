@@ -256,6 +256,75 @@ describe("<PortionScreen /> estimates and labels", () => {
     );
   });
 
+  test("a label with estimated values (D-060): ≈ and the source tag on those cards only, mixed source line", async () => {
+    const mixed: ModelEstimate = {
+      ...label,
+      per100g: { ...label.per100g, phosphorus_mg: 820, magnesium_mg: 20 },
+      per100gSources: {
+        kcal: "label",
+        protein_g: "label",
+        carbs_g: "label",
+        fat_g: "label",
+        potassium_mg: "label",
+        phosphorus_mg: "ai_estimate",
+        sodium_mg: "label",
+        calcium_mg: "label",
+        magnesium_mg: "off_estimate",
+      },
+    };
+    const navigation = makeNavigation();
+    const screen = await render(
+      <PortionScreen
+        navigation={navigation}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          suggestedGrams: 19,
+          modelEstimate: mixed,
+          source: "barcode",
+          barcode: "0021000604113",
+        })}
+      />
+    );
+    expect(await screen.findByText("From the label · 2 values estimated")).toBeTruthy();
+    // 820 × 0.19 = 155.8 → ≈156 mg, medium, with its tag; the label's own values stay plain.
+    expect(screen.getByTestId("portion-phosphorus").props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, AI estimate"
+    );
+    expect(screen.getByTestId("portion-phosphorus-source").props.children).toBe("AI estimate");
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(screen.queryByTestId("portion-potassium-source")).toBeNull();
+    expect(screen.getAllByText(/≈/)).toHaveLength(1);
+    // The verdict runs on the mixed set: phosphorus medium sets it.
+    expect(screen.getByTestId("portion-verdict").props.accessibilityLabel).toMatch(/label and the estimated values/);
+
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith("Results", expect.objectContaining({ modelEstimate: mixed }));
+  });
+
+  test("label sources with nothing estimated read like a plain label", async () => {
+    const exact: ModelEstimate = {
+      ...label,
+      per100gSources: { potassium_mg: "label", phosphorus_mg: "unknown", sodium_mg: "label", protein_g: "label" },
+    };
+    const screen = await render(
+      <PortionScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          suggestedGrams: 19,
+          modelEstimate: exact,
+          source: "barcode",
+        })}
+      />
+    );
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    expect(screen.queryByText(/values? estimated/)).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.getByTestId("portion-phosphorus").props.accessibilityLabel).toMatch(/Not available/);
+  });
+
   test.each([
     ["no suggestion", undefined],
     ["a suggestion that did not come from the label", 100],

@@ -29,6 +29,49 @@ export const PhotoSchema = z.object({
   view: z.string().optional(),
 });
 
+/** The nine per-100 g keys the barcode flow works with (same names as src/utils/nutrientSources.ts). */
+export const PACKAGED_KEYS = [
+  "kcal",
+  "protein_g",
+  "carbs_g",
+  "fat_g",
+  "potassium_mg",
+  "phosphorus_mg",
+  "sodium_mg",
+  "calcium_mg",
+  "magnesium_mg",
+] as const;
+export type PackagedKey = (typeof PACKAGED_KEYS)[number];
+export const DEFAULT_HIDE_KEYS: readonly PackagedKey[] = ["potassium_mg", "phosphorus_mg", "magnesium_mg"];
+
+/**
+ * A packaged food for the barcode_estimate flow: the full label (truth) and which values to hide from
+ * the AI layer to simulate the gaps a US label leaves.
+ */
+export const PackagedSchema = z.object({
+  barcode: z.string().regex(/^\d{8,14}$/, "8 to 14 digits"),
+  productName: z.string().min(1),
+  brand: z.string().min(1).optional(),
+  ingredientsText: z.string().min(1),
+  /** Every key is required: this is the full label truth, per 100 g (kcal, g, mg). */
+  labelPer100g: z.object({
+    kcal: nonNeg,
+    protein_g: nonNeg,
+    carbs_g: nonNeg,
+    fat_g: nonNeg,
+    potassium_mg: nonNeg,
+    phosphorus_mg: nonNeg,
+    sodium_mg: nonNeg,
+    calcium_mg: nonNeg,
+    magnesium_mg: nonNeg,
+  }),
+  hideKeys: z
+    .array(z.enum(PACKAGED_KEYS))
+    .min(1)
+    .default([...DEFAULT_HIDE_KEYS]),
+});
+export type Packaged = z.infer<typeof PackagedSchema>;
+
 export const ItemSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes"),
   name: z.object({ en: z.string().min(1), gu: z.string().min(1) }),
@@ -56,6 +99,8 @@ export const ItemSchema = z.object({
   expectedBand: z
     .object({ potassium: BandSchema, phosphorus: BandSchema, sodium: BandSchema, overall: BandSchema })
     .optional(),
+  /** Packaged food: runs only the barcode_estimate flow (see README). Use truthQuality "label". */
+  packaged: PackagedSchema.optional(),
   photos: z.array(PhotoSchema).default([]),
   tags: z.array(z.string()).default([]),
   notes: z.string().optional(),
@@ -107,6 +152,25 @@ export function parseManifest(json: unknown): ResolvedItem[] {
   for (const item of items) {
     if (seen.has(item.id)) problems.push(`  ${item.id}: duplicate id`);
     seen.add(item.id);
+    if (item.packaged) {
+      if (item.truthQuality !== "label") problems.push(`  ${item.id}: a packaged item needs truthQuality "label"`);
+      const f = item.weightG / 100;
+      const label = item.packaged.labelPer100g;
+      const pairs: [string, number, number][] = [
+        ["potassium", item.portion.potassiumMg, label.potassium_mg * f],
+        ["phosphorus", item.portion.phosphorusMg, label.phosphorus_mg * f],
+        ["sodium", item.portion.sodiumMg, label.sodium_mg * f],
+        ["protein", item.portion.proteinG, label.protein_g * f],
+        ["kcal", item.portion.kcal, label.kcal * f],
+      ];
+      for (const [name, truth, fromLabel] of pairs) {
+        if (Math.abs(truth - fromLabel) > Math.max(0.51, 0.02 * fromLabel)) {
+          problems.push(
+            `  ${item.id}: truth ${name} (${truth}) disagrees with packaged.labelPer100g scaled to ${item.weightG} g (${fromLabel})`
+          );
+        }
+      }
+    }
     if (item.expectedBand) {
       for (const key of ["potassium", "phosphorus", "sodium", "overall"] as const) {
         if (item.expectedBand[key] !== item.bands[key]) {

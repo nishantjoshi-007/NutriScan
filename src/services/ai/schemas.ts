@@ -212,6 +212,47 @@ export const ModelEstimatePer100gSchema = z.object({
   magnesium_mg: per100("milligrams (mg) of magnesium", 100_000),
 });
 
+/**
+ * Barcode gaps (D-060): the model's estimate, per 100 g of the product as sold, of the values the
+ * label and Open Food Facts left empty. Same keys, units and physical limits as the recognition
+ * estimate; every value may be null ("the ingredients do not support an estimate").
+ */
+const labelPer100 = (unit: string, max: number) =>
+  z
+    .number()
+    .min(0)
+    .max(max)
+    .nullable()
+    .describe(
+      `${unit} per 100 g of the product as sold, estimated from its ingredient list; null when the ingredients do not support an estimate`
+    );
+
+export const LabelEstimatePer100gSchema = z.object({
+  kcal: labelPer100("kilocalories (kcal)", 900),
+  protein_g: labelPer100("grams (g) of protein", 100),
+  carbs_g: labelPer100("grams (g) of carbohydrate", 100),
+  fat_g: labelPer100("grams (g) of fat", 100),
+  potassium_mg: labelPer100("milligrams (mg) of potassium", 100_000),
+  phosphorus_mg: labelPer100("milligrams (mg) of phosphorus", 100_000),
+  sodium_mg: labelPer100("milligrams (mg) of sodium", 100_000),
+  calcium_mg: labelPer100("milligrams (mg) of calcium", 100_000),
+  magnesium_mg: labelPer100("milligrams (mg) of magnesium", 100_000),
+});
+export type LabelEstimateKey = keyof z.infer<typeof LabelEstimatePer100gSchema>;
+
+/**
+ * The response for one barcode with gaps: only the missing keys are asked for, so the schema sent to
+ * Gemini (and the one that validates the answer) has exactly those keys. Label values are not in it,
+ * so the model cannot return, or change, them; zod strips any key it adds.
+ */
+export function labelEstimateResponseSchema(keys: readonly LabelEstimateKey[]) {
+  const mask = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<LabelEstimateKey, true>>;
+  return z.object({ estimatedPer100g: LabelEstimatePer100gSchema.pick(mask) });
+}
+/** The full schema (every key), for fixtures and the eval. */
+export const LabelEstimateResponseSchema = z.object({ estimatedPer100g: LabelEstimatePer100gSchema });
+export type LabelEstimateResponse = { estimatedPer100g: Partial<Record<LabelEstimateKey, number | null>> };
+
 /** What the model sees in a photo or reads in a description. Field order puts the reasoning before the numbers. */
 export const RecognitionResponseSchema = z.object({
   dishNameEn: z.string().trim().min(1).max(80).describe("Most likely dish, as a short common English name"),

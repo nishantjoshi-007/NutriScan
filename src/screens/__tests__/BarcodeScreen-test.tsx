@@ -4,6 +4,8 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import BarcodeScreen, { BARCODE_TYPES, phosphateAdditiveNames } from "../BarcodeScreen";
 import { BarcodeLookupError, type BarcodeProduct } from "../../services/barcodeService";
+import type { LabelEstimateInput } from "../../services/labelEstimateService";
+import { amountsOf, type SourcedPer100g } from "../../utils/nutrientSources";
 
 let mockOnline = true;
 const mockCamera: {
@@ -11,6 +13,14 @@ const mockCamera: {
   props: Record<string, any>;
 } = { permission: null, props: {} };
 const mockLookup = jest.fn();
+const mockFillGaps = jest.fn();
+
+jest.mock("@react-navigation/native", () => {
+  const ReactActual = jest.requireActual("react");
+  return {
+    useFocusEffect: (cb: () => void | (() => void)) => ReactActual.useEffect(() => cb(), [cb]),
+  };
+});
 
 jest.mock("expo-camera", () => {
   const ReactModule = jest.requireActual<typeof import("react")>("react");
@@ -34,6 +44,11 @@ jest.mock("../../services/barcodeService", () => {
   return { ...actual, __esModule: true, default: { lookup: (...args: unknown[]) => mockLookup(...args) } };
 });
 
+jest.mock("../../services/labelEstimateService", () => {
+  const actual = jest.requireActual("../../services/labelEstimateService");
+  return { ...actual, __esModule: true, default: { fillGaps: (...args: unknown[]) => mockFillGaps(...args) } };
+});
+
 jest.mock("expo-haptics", () => ({
   __esModule: true,
   impactAsync: jest.fn(() => Promise.resolve()),
@@ -50,21 +65,29 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const route = { key: "b", name: "Barcode", params: undefined } as any;
 
+const cheeseValues: SourcedPer100g = {
+  kcal: { amount: 316, source: "label" },
+  protein_g: { amount: 15.8, source: "label" },
+  carbs_g: { amount: 10.5, source: "label" },
+  fat_g: { amount: 21, source: "label" },
+  potassium_mg: { amount: 211, source: "label" },
+  phosphorus_mg: { amount: null, source: "unknown" },
+  sodium_mg: { amount: 1210, source: "label" },
+  calcium_mg: { amount: 1368, source: "label" },
+  magnesium_mg: { amount: null, source: "unknown" },
+};
+
+/** A product with these values (amounts derived, as barcodeService does). */
+function product(values: SourcedPer100g, over: Partial<BarcodeProduct> = {}): BarcodeProduct {
+  return { ...cheese, per100g: values, per100gAmounts: amountsOf(values), ...over };
+}
+
 const cheese: BarcodeProduct = {
   code: "0021000604113",
   name: "American slices",
   brand: "Kraft Singles",
-  per100g: {
-    kcal: 316,
-    protein_g: 15.8,
-    carbs_g: 10.5,
-    fat_g: 21,
-    potassium_mg: 211,
-    phosphorus_mg: null,
-    sodium_mg: 1210,
-    calcium_mg: 1368,
-    magnesium_mg: null,
-  },
+  per100g: cheeseValues,
+  per100gAmounts: amountsOf(cheeseValues),
   servingGrams: 19,
   ingredientsText: "Milk, whey, salt, emulsifier: sodium phosphate, lactic acid",
   source: "openfoodfacts",
@@ -83,6 +106,12 @@ beforeEach(async () => {
   mockCamera.permission = { granted: true, canAskAgain: true, status: "granted" };
   mockCamera.props = {};
   mockLookup.mockReset();
+  // Default: the AI layer answers nothing usable, so gaps stay unknown (tests that need an estimate set one).
+  mockFillGaps.mockReset().mockImplementation(async (input: LabelEstimateInput) => ({
+    per100g: input.per100g,
+    status: "failed",
+    requestedKeys: [],
+  }));
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
@@ -139,7 +168,7 @@ describe("<BarcodeScreen /> found", () => {
 
     expect(await screen.findByText("American slices")).toBeTruthy();
     expect(screen.getByText("Kraft Singles · 1 serving · 19 g")).toBeTruthy();
-    expect(screen.getByText("From the package label · Open Food Facts")).toBeTruthy();
+    expect(await screen.findByText("From the package label")).toBeTruthy();
     expect(screen.getByText("In 1 serving (19 g)")).toBeTruthy();
 
     // 211 mg/100 g × 19 g = 40.1 → 40 mg (low); 1210 × 0.19 = 229.9 → 230 mg (medium): whole mg, as banded.
@@ -169,7 +198,18 @@ describe("<BarcodeScreen /> found", () => {
       suggestedGrams: 19,
       modelEstimate: {
         dishName: "American slices",
-        per100g: cheese.per100g,
+        per100g: cheese.per100gAmounts,
+        per100gSources: {
+          kcal: "label",
+          protein_g: "label",
+          carbs_g: "label",
+          fat_g: "label",
+          potassium_mg: "label",
+          phosphorus_mg: "unknown",
+          sodium_mg: "label",
+          calcium_mg: "label",
+          magnesium_mg: "unknown",
+        },
         ingredients: [cheese.ingredientsText],
         portionGrams: 19,
       },
@@ -179,11 +219,17 @@ describe("<BarcodeScreen /> found", () => {
   });
 
   test("values are shown at display precision: 150.4 mg reads 150 mg, 3.04 g reads 3 g", async () => {
-    mockLookup.mockResolvedValueOnce({
-      ...cheese,
-      servingGrams: null,
-      per100g: { ...cheese.per100g, potassium_mg: 150.4, sodium_mg: 140.6, protein_g: 3.04 },
-    });
+    mockLookup.mockResolvedValueOnce(
+      product(
+        {
+          ...cheeseValues,
+          potassium_mg: { amount: 150.4, source: "label" },
+          sodium_mg: { amount: 140.6, source: "label" },
+          protein_g: { amount: 3.04, source: "label" },
+        },
+        { servingGrams: null }
+      )
+    );
     const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
     await scan("0021000604113");
 
@@ -224,6 +270,163 @@ describe("<BarcodeScreen /> found", () => {
     expect(screen.getByTestId("camera-view")).toBeTruthy();
     await scan("0021000604113");
     expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
+  const allLabel: SourcedPer100g = {
+    ...cheeseValues,
+    phosphorus_mg: { amount: 420, source: "label" },
+    magnesium_mg: { amount: 25, source: "label" },
+  };
+
+  test("every value on the label: plain cards, 'From the package label', no AI call", async () => {
+    mockLookup.mockResolvedValueOnce(product(allLabel));
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByText("From the package label")).toBeTruthy();
+    expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe("Phosphorus, 80 mg, Low");
+    expect(screen.queryByTestId("barcode-phosphorus-source")).toBeNull();
+    expect(screen.queryByTestId("barcode-estimating")).toBeNull();
+    expect(mockFillGaps).not.toHaveBeenCalled();
+  });
+
+  test("OFF's estimate fills a gap: ≈ with 'Estimated from ingredients'; no AI call when only minor values are left", async () => {
+    mockLookup.mockResolvedValueOnce(
+      product({ ...cheeseValues, phosphorus_mg: { amount: 500, source: "off_estimate" } })
+    );
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    // 500 mg/100 g × 19 g = 95 mg.
+    const p = await screen.findByTestId("barcode-phosphorus");
+    expect(p.props.accessibilityLabel).toBe("Phosphorus, about 95 mg, Low, Estimated from ingredients");
+    expect(screen.getByText("≈95")).toBeTruthy();
+    expect(screen.getByTestId("barcode-phosphorus-source").props.children).toBe("Estimated from ingredients");
+    // Label values stay plain.
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(screen.getByText("From the label · 1 value estimated")).toBeTruthy();
+    // Only magnesium is still missing: not worth a call.
+    expect(mockFillGaps).not.toHaveBeenCalled();
+    // Phosphate additive + estimated phosphorus: the "may be higher" note.
+    expect(screen.getByTestId("barcode-phosphorus-higher")).toBeTruthy();
+    expect(screen.getByText("Phosphorus may be higher: phosphate additives are absorbed more.")).toBeTruthy();
+  });
+
+  test("online with a headline gap: skeleton on that card while the AI estimates, then ≈ with 'AI estimate'", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockFillGaps.mockImplementationOnce(
+      (input: LabelEstimateInput) =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              per100g: {
+                ...input.per100g,
+                phosphorus_mg: { amount: 820, source: "ai_estimate" },
+                magnesium_mg: { amount: 20, source: "ai_estimate" },
+              },
+              status: "estimated",
+              requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+            });
+        })
+    );
+    mockLookup.mockResolvedValueOnce(cheese);
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByText("Estimating missing values…")).toBeTruthy();
+    expect(screen.getByTestId("barcode-phosphorus-estimating")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-phosphorus")).toBeNull();
+    // The known values show at once.
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+    expect(mockFillGaps.mock.calls[0][0]).toEqual({
+      productName: "American slices",
+      brand: "Kraft Singles",
+      ingredientsText: cheese.ingredientsText,
+      per100g: cheeseValues,
+    });
+
+    await act(async () => answer(undefined));
+
+    // 820 × 0.19 = 155.8 → 156 mg (medium).
+    expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, AI estimate"
+    );
+    expect(screen.getByTestId("barcode-phosphorus-source").props.children).toBe("AI estimate");
+    expect(screen.queryByText("Estimating missing values…")).toBeNull();
+    // Phosphorus and magnesium estimated.
+    expect(screen.getByText("From the label · 2 values estimated")).toBeTruthy();
+    expect(screen.getByTestId("barcode-phosphorus-higher")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Use this"));
+    const [, params] = navigation.navigate.mock.calls[0];
+    expect(params.modelEstimate.per100g).toMatchObject({ phosphorus_mg: 820, magnesium_mg: 20, potassium_mg: 211 });
+    expect(params.modelEstimate.per100gSources).toMatchObject({
+      phosphorus_mg: "ai_estimate",
+      magnesium_mg: "ai_estimate",
+      potassium_mg: "label",
+    });
+  });
+
+  test("no phosphate additive: an estimated phosphorus has no 'may be higher' note", async () => {
+    mockLookup.mockResolvedValueOnce(
+      product(
+        { ...cheeseValues, phosphorus_mg: { amount: 500, source: "off_estimate" } },
+        { ingredientsText: "Milk, salt, cultures" }
+      )
+    );
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+    expect(await screen.findByTestId("barcode-additive-absent")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-phosphorus-higher")).toBeNull();
+  });
+
+  test("the AI estimate fails: the gap stays 'Not available' with the label wording, never an error", async () => {
+    mockLookup.mockResolvedValueOnce(cheese);
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
+        "Phosphorus. Not available. US labels rarely list phosphorus"
+      )
+    );
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("barcode-error")).toBeNull();
+    expect(screen.queryByText("Estimating missing values…")).toBeNull();
+    expect(screen.getByText("From the package label")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-phosphorus-higher")).toBeNull();
+  });
+
+  test("offline when the result shows: no AI call, gaps stay 'Not available'", async () => {
+    let found: (value: BarcodeProduct) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise<BarcodeProduct>((resolve) => (found = resolve)));
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+    mockOnline = false;
+    await act(async () => found(cheese));
+
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    expect(mockFillGaps).not.toHaveBeenCalled();
+    expect(screen.queryByText("Estimating missing values…")).toBeNull();
+    expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
+      "Phosphorus. Not available. US labels rarely list phosphorus"
+    );
+  });
+
+  test("Gujarati: estimate tag and mixed source line", async () => {
+    await i18n.changeLanguage("gu");
+    mockLookup.mockResolvedValueOnce(
+      product({ ...cheeseValues, phosphorus_mg: { amount: 500, source: "off_estimate" } })
+    );
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+    expect(await screen.findByText("લેબલ પરથી · 1 આંકડો અંદાજે")).toBeTruthy();
+    expect(screen.getByTestId("barcode-phosphorus-source").props.children).toBe("સામગ્રી પરથી અંદાજ");
+    await act(() => i18n.changeLanguage("en"));
   });
 });
 

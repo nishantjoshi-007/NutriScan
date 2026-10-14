@@ -3,17 +3,82 @@
   "items": [
     {
       "id": "smoke-banana",
-      "name": { "en": "Banana", "gu": "કેળું" },
+      "name": {
+        "en": "Banana",
+        "gu": "કેળું"
+      },
       "synonyms": ["banana raw", "ripe banana", "kela"],
       "foodIds": ["fndds:2709224"],
       "weightG": 118,
-      "truth": { "per": "100g", "potassiumMg": 358, "phosphorusMg": 22, "sodiumMg": 1, "proteinG": 1.09, "kcal": 89 },
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 358,
+        "phosphorusMg": 22,
+        "sodiumMg": 1,
+        "proteinG": 1.09,
+        "kcal": 89
+      },
       "source": "USDA FoodData Central SR Legacy 173944 (NDB 09040, Bananas, raw), per 100 g, scaled to 118 g (USDA '1 medium')",
       "truthQuality": "database",
-      "expectedBand": { "potassium": "high", "phosphorus": "low", "sodium": "low", "overall": "high" },
-      "photos": [{ "file": "smoke-banana-1.jpg", "view": "overhead daylight" }],
+      "expectedBand": {
+        "potassium": "high",
+        "phosphorus": "low",
+        "sodium": "low",
+        "overall": "high"
+      },
+      "photos": [
+        {
+          "file": "smoke-banana-1.jpg",
+          "view": "overhead daylight"
+        }
+      ],
       "tags": ["smoke"],
       "notes": "Synthetic smoke item: standard USDA portion, not weighed by the family. A high-K trap (422 mg), so any \"safe\" verdict on it is a false-safe. Drop a banana photo at eval/photos/smoke-banana-1.jpg to exercise the photo flows."
+    },
+    {
+      "id": "smoke-cheese-slices",
+      "name": {
+        "en": "Processed cheese slices",
+        "gu": "પ્રોસેસ્ડ ચીઝ સ્લાઇસ"
+      },
+      "synonyms": ["american cheese", "cheese slice"],
+      "weightG": 21,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 200,
+        "phosphorusMg": 700,
+        "sodiumMg": 1400,
+        "proteinG": 18,
+        "kcal": 320
+      },
+      "source": "Synthetic label for a made-up processed cheese slice (one 21 g slice), plausible per-100 g values modelled on typical US pasteurized process American cheese; not a real product",
+      "truthQuality": "label",
+      "expectedBand": {
+        "potassium": "low",
+        "phosphorus": "medium",
+        "sodium": "medium",
+        "overall": "medium"
+      },
+      "packaged": {
+        "barcode": "2001234005678",
+        "productName": "Smoke Test Cheese Slices",
+        "brand": "Eval Dairy",
+        "ingredientsText": "Cheddar cheese (milk, cheese culture, salt, enzymes), water, cream, sodium phosphate, salt, sorbic acid (preservative), annatto and paprika extract (color), soy lecithin.",
+        "labelPer100g": {
+          "kcal": 320,
+          "protein_g": 18,
+          "carbs_g": 6,
+          "fat_g": 24,
+          "potassium_mg": 200,
+          "phosphorus_mg": 700,
+          "sodium_mg": 1400,
+          "calcium_mg": 600,
+          "magnesium_mg": 25
+        }
+      },
+      "photos": [],
+      "tags": ["smoke"],
+      "notes": "Synthetic smoke item for the barcode_estimate flow. The barcode is in the GS1 restricted-circulation range (200-299, in-store use) with a valid EAN-13 check digit, so it is never a real product. Default hideKeys hide potassium, phosphorus and magnesium from the AI layer; the label values are the truth. High-sodium, phosphate-additive trap."
     }
   ]
 }

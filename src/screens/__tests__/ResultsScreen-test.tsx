@@ -503,9 +503,81 @@ describe("<ResultsScreen /> estimates and labels", () => {
     expect(screen.getByTestId("results-additive-present")).toBeTruthy();
     await waitFor(() => expect(mockExplain).toHaveBeenCalled());
     expect(mockExplain.mock.calls[0][0]).toMatchObject({ additive: "present", numbersSource: "label" });
+    expect(mockExplain.mock.calls[0][0]).not.toHaveProperty("estimatedKeys");
     expect(screen.queryByText("AI estimate, not verified")).toBeNull();
     expect(screen.queryByText(/≈/)).toBeNull();
     expect(screen.getByLabelText("Phosphorus. Not available. US labels rarely list phosphorus")).toBeTruthy();
+  });
+});
+
+describe("<ResultsScreen /> label with estimated values (D-060)", () => {
+  const mixed: ModelEstimate = {
+    ...estimate,
+    dishName: "American slices",
+    per100g: { ...estimate.per100g, phosphorus_mg: 820, magnesium_mg: 20, calcium_mg: 600 },
+    per100gSources: {
+      kcal: "label",
+      protein_g: "label",
+      carbs_g: "label",
+      fat_g: "label",
+      potassium_mg: "label",
+      phosphorus_mg: "ai_estimate",
+      sodium_mg: "label",
+      calcium_mg: "label",
+      magnesium_mg: "off_estimate",
+    },
+    ingredients: ["Milk, whey, salt, emulsifier: sodium phosphate"],
+  };
+  const params = {
+    source: "barcode",
+    weight: 19,
+    grams: 19,
+    foodId: null,
+    modelEstimate: mixed,
+    barcode: "0021000604113",
+  };
+
+  test("estimated values read ≈ with their source; label values stay plain; the verdict runs on the mixed set", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    expect(screen.getByText("From the label · 2 values estimated")).toBeTruthy();
+    // 820 × 0.19 = 155.8 → ≈156 mg, medium: it sets the verdict.
+    expect(screen.getByTestId("results-phosphorus").props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, AI estimate"
+    );
+    expect(screen.getByTestId("results-phosphorus-source").props.children).toBe("AI estimate");
+    expect(screen.getByTestId("results-potassium").props.accessibilityLabel).toBe("Potassium, 19 mg, Low");
+    expect(screen.queryByTestId("results-potassium-source")).toBeNull();
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/Medium/);
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/label and the estimated values/);
+    // Phosphate additive + estimated phosphorus: phosphorus may be higher.
+    expect(screen.getByTestId("results-additive-present")).toBeTruthy();
+    expect(screen.getByTestId("results-phosphorus-higher")).toBeTruthy();
+    // Only the estimated gauge is hatched.
+    expect(await screen.findByTestId("gauge-phosphorus-portion-est")).toBeTruthy();
+    expect(screen.getByTestId("gauge-potassium-portion")).toBeTruthy();
+
+    // Full nutrition: magnesium (OFF estimate) is ≈, calcium (label) is not.
+    await fireEvent.press(screen.getByTestId("results-full-toggle"));
+    expect(screen.getByLabelText("Magnesium: ≈4 mg")).toBeTruthy();
+    expect(screen.getByLabelText("Calcium: 114 mg")).toBeTruthy();
+  });
+
+  test("the explanation is told which values are estimates", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    expect(await screen.findByText("American slices")).toBeTruthy();
+    await waitFor(() => expect(mockExplain).toHaveBeenCalled());
+    expect(mockExplain.mock.calls[0][0]).toMatchObject({
+      numbersSource: "label",
+      estimatedKeys: ["phosphorus_mg", "magnesium_mg"],
+    });
+  });
+
+  test("the history item keeps the per-value sources", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    await fireEvent.press(await screen.findByTestId("results-save"));
+    await waitFor(() => expect(mockSaveSearch).toHaveBeenCalled());
+    expect(mockSaveSearch.mock.calls[0][0].analysis.modelEstimate.per100gSources).toEqual(mixed.per100gSources);
   });
 });
 

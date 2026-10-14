@@ -69,6 +69,52 @@ schema checks every field when the harness starts.
 | `photos`       | file names inside `eval/photos/`, JPEG; optional `sha256` (warned on mismatch) and `view`                             |
 | `tags`         | free labels; `smoke` marks items not weighed by the family                                                            |
 
+### Packaged food (barcode_estimate)
+
+A packaged item adds a `packaged` block and runs **only** the `barcode_estimate` flow (no photo, text or
+recognize flows: the barcode flow never sees a photo or a dish name). It tests the AI layer of D-060,
+`labelEstimateService.fillGaps`, which estimates the per-100 g values a label does not print.
+
+```json
+{
+  "id": "smoke-cheese-slices",
+  "weightG": 21,
+  "truth": { "per": "100g", "potassiumMg": 200, "phosphorusMg": 700, "sodiumMg": 1400, "proteinG": 18, "kcal": 320 },
+  "truthQuality": "label",
+  "packaged": {
+    "barcode": "2001234005678",
+    "productName": "Smoke Test Cheese Slices",
+    "brand": "Eval Dairy",
+    "ingredientsText": "Cheddar cheese (...), water, cream, sodium phosphate, salt, ...",
+    "labelPer100g": {
+      "kcal": 320,
+      "protein_g": 18,
+      "carbs_g": 6,
+      "fat_g": 24,
+      "potassium_mg": 200,
+      "phosphorus_mg": 700,
+      "sodium_mg": 1400,
+      "calcium_mg": 600,
+      "magnesium_mg": 25
+    },
+    "hideKeys": ["potassium_mg", "phosphorus_mg", "magnesium_mg"]
+  }
+}
+```
+
+| Field                   | Meaning                                                                                                                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packaged.barcode`      | 8 to 14 digits. Record only; the flow never calls Open Food Facts. Synthetic items use GS1 range 200-299 (never real)                                                                    |
+| `productName`, `brand?` | as Open Food Facts would give them                                                                                                                                                       |
+| `ingredientsText`       | the ingredient list the model estimates from (the service makes no call without one)                                                                                                     |
+| `labelPer100g`          | the **full** label, per 100 g: `kcal`, `protein_g`, `carbs_g`, `fat_g`, `potassium_mg`, `phosphorus_mg`, `sodium_mg`, `calcium_mg`, `magnesium_mg`. All nine required; this is the truth |
+| `hideKeys`              | keys blanked before the call (default `potassium_mg`, `phosphorus_mg`, `magnesium_mg`); min 1. Simulates the gaps a US label leaves. The rest go in as `label` values (anchors)          |
+
+Use `truthQuality: "label"`. The item's `truth` (K, P, Na, protein, kcal, scaled by `weightG`) must agree with
+`labelPer100g` within rounding, or the harness refuses to start. Only the hidden keys that the service
+asks for are scored, against the label value. A U.S. label that prints sodium but not potassium or
+phosphorus is the case this models; hide `sodium_mg` too to test the other direction.
+
 **Ground truth** (protocol §C): home dishes = sum of weighed raw ingredients × per-100 g values
 (USDA FoodData Central for US foods, IFCT 2017 for Indian staples) × USDA R6 retention factors for
 the cooking method, then × portion g ÷ cooked dish g. Packaged food: the label. Single foods (fruit,
@@ -91,6 +137,7 @@ npm run eval:run -- --limit 3            # live: first 3 items
 npm run eval:run                         # live: everything (costs money: ~5 calls per photo, 2 per item for text)
 npm run eval:run -- --text-only          # live: only the text flows (TextSearch and recognize_text)
 npm run eval:run -- --recognize-only     # live: only the v2 recognize flows (photo and dish name)
+npm run eval:run -- --barcode-only       # live: only the barcode_estimate flow (packaged items; 1 call per run)
 npm run eval:run -- --runs 3 --lang gu   # 3 repeats each, prompts as if the app were in Gujarati
 npm run eval:score                       # re-score the newest results file
 npm run eval:score -- eval/results/2026-10-18T09-12-00Z.json
@@ -101,14 +148,15 @@ stored. Concurrency is 2; retries on 429 / 5xx / network come from the app's own
 
 Per photo the runner does what the app does:
 
-| Flow              | Service call                                | App path                                  |
-| ----------------- | ------------------------------------------- | ----------------------------------------- |
-| `weight`          | `estimateWeightFromImage(photo)`            | the removed WeightInput screen's estimate |
-| `photo_estimated` | `analyzeFood(photo, estimated g)`           | user accepted the estimate                |
-| `photo`           | `analyzeFood(photo, weighed g)`             | user typed the scale weight               |
-| `text`            | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo)     |
-| `recognize`       | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion     |
-| `recognize_text`  | `recognizeDish({ text: name })`             | v2: typed dish → candidates               |
+| Flow               | Service call                                | App path                                                         |
+| ------------------ | ------------------------------------------- | ---------------------------------------------------------------- |
+| `weight`           | `estimateWeightFromImage(photo)`            | the removed WeightInput screen's estimate                        |
+| `photo_estimated`  | `analyzeFood(photo, estimated g)`           | user accepted the estimate                                       |
+| `photo`            | `analyzeFood(photo, weighed g)`             | user typed the scale weight                                      |
+| `text`             | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo)                            |
+| `recognize`        | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion                            |
+| `recognize_text`   | `recognizeDish({ text: name })`             | v2: typed dish → candidates                                      |
+| `barcode_estimate` | `labelEstimateService.fillGaps(label)`      | barcode: AI fills label gaps (packaged items only, once per run) |
 
 No prompt carries the person's intake any more (Phase 11 slice 5): the legacy prompts carry the daily
 limits only, the v2 recognition prompt carries neither. A missing photo is recorded as skipped, not as
@@ -146,6 +194,14 @@ you can tell whether two runs used the same prompt). `results/<timestamp>-report
   matrix follows (rows = truth, columns = model).
 - **Nutrient error** per flow: MAE, MAPE, share within ±20% / ±30%, median signed bias (model −
   truth; negative = underestimate). MAPE skips truths below 20 mg (K, P, Na), 1 g protein, 20 kcal.
+- **Barcode gap estimate (AI layer)**: for the packaged items. A per-key table (the hidden keys that were
+  asked for): n, "no estimate" (the model answered null; counted separately, never as an error of 0),
+  MAE and MAPE against the label per 100 g (MAPE skips label values below 20 mg, 1 g, 20 kcal),
+  share within ±20% / ±30%, median signed bias (negative = underestimate). Then a per-item table:
+  label value → mean estimate (signed %) for each hidden key, and the run status. A `failed` service
+  status (offline, bad answer) is recorded as an `estimate_failed` error and appears under "Failed or
+  skipped"; a `skipped` status (no trigger key hidden, or no ingredients) shows in the status cell.
+  These records carry no verdict, so they are not part of the false-safe headline.
 - **Portion**: weight-estimate error in grams and %.
 - **Per item**: truth → mean model value (signed %), and every verdict the model gave.
 - **Failed or skipped**: calls that errored (not counted as false-safe: the app shows an error) and

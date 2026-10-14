@@ -11,10 +11,13 @@ import type { ResolvedItem } from "./manifest";
  * text:            analyzeFoodFromText(dish name, true grams, "g") (TextSearch screen)
  * recognize:       recognizeDish({ photoUri }) (v2: candidates from the food table + portion guess)
  * recognize_text:  recognizeDish({ text: dish name }) (v2 typed dish)
+ * barcode_estimate: labelEstimateService.fillGaps(label with hidden keys) (D-060; packaged items only)
  */
-export type Flow = "weight" | "photo" | "photo_estimated" | "text" | "recognize" | "recognize_text";
+export type Flow =
+  "weight" | "photo" | "photo_estimated" | "text" | "recognize" | "recognize_text" | "barcode_estimate";
 export const NUTRITION_FLOWS: readonly Flow[] = ["photo", "photo_estimated", "text"];
 export const RECOGNITION_FLOWS: readonly Flow[] = ["recognize", "recognize_text"];
+export const BARCODE_FLOWS: readonly Flow[] = ["barcode_estimate"];
 
 /** One HTTP attempt as seen by the fetch wrapper. No prompt text, no image, no key. */
 export interface CallMeta {
@@ -45,6 +48,8 @@ export interface EvalRecord {
   weightEstimate: WeightEstimate | null;
   /** Recognition flows only (absent in results written before slice 5). */
   recognition?: Recognition | null;
+  /** barcode_estimate only: the keys asked for, the service status and the amounts estimated (per 100 g). */
+  labelEstimate?: { requestedKeys: string[]; status: string; estimated: Record<string, number | null> } | null;
   error: RecordError | null;
   /** Set when the flow could not run (missing photo, failed weight estimate). */
   skipped: string | null;
@@ -62,7 +67,14 @@ export interface EvalRun {
   /** thinkingLevel sent by the recognize flows (absent in results written before slice 5). */
   thinkingLevel?: string;
   lang: "en" | "gu";
-  options: { limit: number | null; textOnly: boolean; recognizeOnly?: boolean; runs: number; concurrency: number };
+  options: {
+    limit: number | null;
+    textOnly: boolean;
+    recognizeOnly?: boolean;
+    barcodeOnly?: boolean;
+    runs: number;
+    concurrency: number;
+  };
   manifestSha256: string;
   /** Snapshot of the manifest items used, so a report can be re-scored after the manifest changes. */
   items: ResolvedItem[];

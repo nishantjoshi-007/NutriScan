@@ -19,6 +19,12 @@ export interface NutrientCardProps {
   estimate?: boolean;
   /** Why the value is missing (`.nt-why`), e.g. "US labels rarely list phosphorus". */
   unavailableReason?: string;
+  /**
+   * Where this one value comes from when it differs from the rest of the screen (D-060: a barcode
+   * value estimated from the ingredients), e.g. "AI estimate". A caption under the level row, and
+   * part of the spoken label. Shown only with a value.
+   */
+  sourceTag?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -48,6 +54,7 @@ const useStyles = makeStyles((t) => ({
   band: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   na: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 },
   why: { marginTop: 6 },
+  tag: { marginTop: 6 },
 }));
 
 /** Three-step level glyph (`.lvl`) in ink-2: the word next to it carries the meaning. */
@@ -88,6 +95,7 @@ export default function NutrientCard({
   band,
   estimate = false,
   unavailableReason,
+  sourceTag,
   style,
   testID,
 }: NutrientCardProps) {
@@ -135,7 +143,7 @@ export default function NutrientCard({
       style={[styles.card, estimate && styles.estimate, style]}
       testID={testID}
       accessible
-      accessibilityLabel={[label, spokenValue, bandWord].filter(Boolean).join(", ")}
+      accessibilityLabel={[label, spokenValue, bandWord, sourceTag].filter(Boolean).join(", ")}
     >
       <AppText variant="label" color="inkSecondary" numberOfLines={1}>
         {label}
@@ -159,6 +167,17 @@ export default function NutrientCard({
             {bandWord}
           </AppText>
         </View>
+      ) : null}
+      {sourceTag ? (
+        <AppText
+          variant="caption"
+          color="inkSecondary"
+          numberOfLines={2}
+          style={styles.tag}
+          testID={testID ? `${testID}-source` : undefined}
+        >
+          {sourceTag}
+        </AppText>
       ) : null}
     </View>
   );

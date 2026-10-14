@@ -21,8 +21,8 @@ import {
   HEADLINE_NUTRIENTS,
   HeadlineNutrient,
 } from "./bands";
-import type { Nutrients, ResolvedItem } from "./manifest";
-import { EvalRecord, EvalRun, Flow, NUTRITION_FLOWS, RECOGNITION_FLOWS } from "./types";
+import { PACKAGED_KEYS, type Nutrients, type PackagedKey, type ResolvedItem } from "./manifest";
+import { BARCODE_FLOWS, EvalRecord, EvalRun, Flow, NUTRITION_FLOWS, RECOGNITION_FLOWS } from "./types";
 import type { DishCandidate } from "../src/types/analysis";
 
 export const NUTRIENT_KEYS = ["potassiumMg", "phosphorusMg", "sodiumMg", "proteinG", "kcal"] as const;
@@ -46,7 +46,39 @@ export const PCT_MIN_TRUTH: Record<NutrientKey, number> = {
 };
 const WEIGHT_PCT_MIN_G = 1;
 
-export const ALL_FLOWS: readonly Flow[] = ["weight", "photo", "photo_estimated", "text", "recognize", "recognize_text"];
+export const ALL_FLOWS: readonly Flow[] = [
+  "weight",
+  "photo",
+  "photo_estimated",
+  "text",
+  "recognize",
+  "recognize_text",
+  "barcode_estimate",
+];
+
+/** Barcode flow: % error is computed only when the label truth is at least this much (mg minerals, g macros, kcal). */
+export const BARCODE_PCT_MIN_TRUTH: Record<PackagedKey, number> = {
+  kcal: 20,
+  protein_g: 1,
+  carbs_g: 1,
+  fat_g: 1,
+  potassium_mg: 20,
+  phosphorus_mg: 20,
+  sodium_mg: 20,
+  calcium_mg: 20,
+  magnesium_mg: 20,
+};
+export const BARCODE_LABELS: Record<PackagedKey, string> = {
+  kcal: "Energy (kcal)",
+  protein_g: "Protein (g)",
+  carbs_g: "Carbs (g)",
+  fat_g: "Fat (g)",
+  potassium_mg: "Potassium (mg)",
+  phosphorus_mg: "Phosphorus (mg)",
+  sodium_mg: "Sodium (mg)",
+  calcium_mg: "Calcium (mg)",
+  magnesium_mg: "Magnesium (mg)",
+};
 const BANDS: readonly Band[] = ["low", "medium", "high"];
 
 // ---------------------------------------------------------------------------------------------
@@ -188,6 +220,13 @@ export interface RecognitionScore {
   hasEstimate: boolean;
 }
 
+/** One barcode_estimate record: per requested key, the error against the label, or null when the model gave no number. */
+export interface BarcodeScore {
+  status: string;
+  requestedKeys: PackagedKey[];
+  perKey: Partial<Record<PackagedKey, { truth: number; model: number | null; stat: ErrorStat | null }>>;
+}
+
 export interface ScoredRecord {
   itemId: string;
   flow: Flow;
@@ -216,6 +255,7 @@ export interface ScoredRecord {
   nameMatch: boolean | null;
   weight: ErrorStat | null;
   recognition: RecognitionScore | null;
+  barcode: BarcodeScore | null;
 }
 
 const NO_FALSE_LOW: Record<HeadlineNutrient, boolean> = { potassium: false, phosphorus: false, sodium: false };
@@ -244,8 +284,25 @@ export function scoreRecord(record: EvalRecord, item: ResolvedItem): ScoredRecor
     nameMatch: null,
     weight: null,
     recognition: null,
+    barcode: null,
   };
   if (base.status !== "ok") return base;
+
+  if (BARCODE_FLOWS.includes(record.flow)) {
+    const est = record.labelEstimate;
+    if (!est || !item.packaged) return { ...base, status: "error", errorKind: "missing_output" };
+    const requestedKeys = est.requestedKeys.filter((k): k is PackagedKey =>
+      (PACKAGED_KEYS as readonly string[]).includes(k)
+    );
+    const perKey: BarcodeScore["perKey"] = {};
+    for (const key of requestedKeys) {
+      const truth = item.packaged.labelPer100g[key];
+      const value = est.estimated[key];
+      const model = typeof value === "number" && Number.isFinite(value) ? value : null;
+      perKey[key] = { truth, model, stat: model === null ? null : errorStat(truth, model, BARCODE_PCT_MIN_TRUTH[key]) };
+    }
+    return { ...base, barcode: { status: est.status, requestedKeys, perKey } };
+  }
 
   if (RECOGNITION_FLOWS.includes(record.flow)) {
     const r = record.recognition;
@@ -428,6 +485,22 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
   }
   const multi = [...groups.values()].filter((g) => g.length > 1);
   const isRecognition = RECOGNITION_FLOWS.includes(flow);
+  if (BARCODE_FLOWS.includes(flow)) {
+    return {
+      flow,
+      records: rows.length,
+      ok: ok.length,
+      skipped: rows.filter((r) => r.status === "skipped").length,
+      errors,
+      nutrients: null,
+      weight: null,
+      verdict: null,
+      levels: null,
+      nameMatch: { n: 0, matched: 0 },
+      repeatability: { groups: 0, flipped: 0 },
+      recognition: null,
+    };
+  }
   const flipped = multi.filter((g) =>
     flow === "weight" ? false : new Set(g.map((r) => (isRecognition ? r.recognition?.top1Key : r.modelFlag))).size > 1
   ).length;
@@ -522,6 +595,28 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
   };
 }
 
+export interface BarcodeKeySummary {
+  key: PackagedKey;
+  /** Estimates asked for (ok records). */
+  asked: number;
+  /** The model answered null (or nothing): counted here, not as an error of 0. */
+  noEstimate: number;
+  errors: ErrorSummary;
+}
+
+/** Per hidden key: error of the AI estimate against the label value, per 100 g. Keys never requested are left out. */
+export function summarizeBarcode(scored: ScoredRecord[]): BarcodeKeySummary[] {
+  const rows = scored.flatMap((r) =>
+    r.status === "ok" && r.flow === "barcode_estimate" && r.barcode ? [r.barcode] : []
+  );
+  return PACKAGED_KEYS.flatMap((key) => {
+    const entries = rows.flatMap((b) => (b.perKey[key] ? [b.perKey[key]] : []));
+    if (!entries.length) return [];
+    const stats = entries.flatMap((e) => (e.stat ? [{ stat: e.stat, excludedFromBias: false }] : []));
+    return [{ key, asked: entries.length, noEstimate: entries.length - stats.length, errors: summarizeErrors(stats) }];
+  });
+}
+
 /** Headline across every nutrition flow. */
 export function headline(summaries: FlowSummary[]): RateBound {
   let count = 0;
@@ -575,7 +670,7 @@ function bandsShort(b: Bands): string {
 function itemRows(run: Pick<EvalRun, "items">, scored: ScoredRecord[]): string[][] {
   const rows: string[][] = [];
   for (const item of run.items) {
-    for (const flow of ALL_FLOWS.filter((f) => !RECOGNITION_FLOWS.includes(f))) {
+    for (const flow of ALL_FLOWS.filter((f) => !RECOGNITION_FLOWS.includes(f) && !BARCODE_FLOWS.includes(f))) {
       const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
       if (!recs.length) continue;
       const ok = recs.filter((r) => r.status === "ok");
@@ -857,6 +952,73 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     );
   }
 
+  const barcodeSummary = summarizeBarcode(scored);
+  if (scored.some((r) => r.flow === "barcode_estimate")) {
+    out.push("## Barcode gap estimate (AI layer)", "");
+    out.push(
+      "The label values the product prints are given to the model as anchors; the hidden keys are estimated from the ingredient list. " +
+        "Error is against the full label, per 100 g. A null answer is counted as no estimate, not as an error of 0.",
+      ""
+    );
+    if (barcodeSummary.length) {
+      out.push(
+        table(
+          ["Value", "n", "No estimate", "MAE", "MAPE", "within ±20%", "within ±30%", "median bias"],
+          barcodeSummary.map((k) => {
+            const e = k.errors;
+            const d = k.key.endsWith("_g") ? 1 : 0;
+            return [
+              BARCODE_LABELS[k.key],
+              String(k.asked),
+              String(k.noEstimate),
+              num(e.mae, d),
+              e.nPct ? `${num(e.mape)}% (n=${e.nPct})` : DASH,
+              pct(e.within20),
+              pct(e.within30),
+              e.nBias ? signed(e.medianBias, d) : DASH,
+            ];
+          })
+        ),
+        ""
+      );
+    } else {
+      out.push("No estimate was requested (every record was skipped or failed).", "");
+    }
+    const barcodeRows: string[][] = [];
+    for (const item of run.items) {
+      const recs = scored.filter((r) => r.itemId === item.id && r.flow === "barcode_estimate");
+      if (!recs.length) continue;
+      const ok = recs.filter((r) => r.status === "ok" && r.barcode);
+      const keys = PACKAGED_KEYS.filter((k) => ok.some((r) => r.barcode!.perKey[k]));
+      const valueCells = keys.map((k) => {
+        const truth = item.packaged?.labelPer100g[k];
+        const models = ok.flatMap((r) => {
+          const m = r.barcode!.perKey[k]?.model;
+          return typeof m === "number" ? [m] : [];
+        });
+        const d = k.endsWith("_g") ? 1 : 0;
+        const label = BARCODE_LABELS[k].replace(/ \(.*\)$/, "");
+        if (!models.length) return `${label} ${num(truth, d)} → no estimate`;
+        const m = mean(models) as number;
+        const e = truth === undefined ? null : errorStat(truth, m, BARCODE_PCT_MIN_TRUTH[k]);
+        return `${label} ${num(truth, d)} → ${num(m, d)}${e && e.pct !== null ? ` (${signed(e.pct)}%)` : ""}`;
+      });
+      const statuses = [...new Set(ok.map((r) => r.barcode!.status))].join(", ");
+      barcodeRows.push([
+        cell(item.id),
+        cell(keys.length ? keys.join(", ") : DASH),
+        cell(valueCells.length ? valueCells.join("; ") : DASH),
+        `${ok.length}/${recs.length} ok${statuses ? ` (${statuses})` : ""}`,
+      ]);
+    }
+    out.push(
+      "Per item: label truth → mean estimate (signed % error) for the hidden keys.",
+      "",
+      table(["Item", "Hidden keys", "Truth → estimate (per 100 g)", "Status"], barcodeRows),
+      ""
+    );
+  }
+
   const rows = itemRows(run, scored);
   if (rows.length) {
     out.push("## Per item", "", "Truth → mean model value (signed % error). Verdicts list every run.", "");
@@ -899,6 +1061,8 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     `- % errors skip truths below ${PCT_MIN_TRUTH.potassiumMg} mg (K, P, Na), ${PCT_MIN_TRUTH.proteinG} g protein, ${PCT_MIN_TRUTH.kcal} kcal.`,
     "- Median bias = median of (model − truth), restaurant estimates excluded.",
     "- Failed calls are not counted as false-safe: the app shows them as an error, not a verdict.",
+    `- Barcode gap estimate: % errors skip label truths below ${BARCODE_PCT_MIN_TRUTH.potassium_mg} mg (minerals), ${BARCODE_PCT_MIN_TRUTH.protein_g} g (macros), ${BARCODE_PCT_MIN_TRUTH.kcal} kcal. ` +
+      "Packaged items run only this flow; a `failed` estimate is listed under Failed or skipped.",
     "- Photos and repeats of one item are not independent; the upper bound assumes they are.",
     `- Recognition: top-1 / top-${TOP_K} = the first matching food-table candidate is ranked 1 / within ${TOP_K}; the model's own ` +
       "reading is not counted. Matching is by the item's `foodIds` when listed, else by the loose name match. " +

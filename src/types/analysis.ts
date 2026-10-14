@@ -18,10 +18,34 @@ export interface ModelEstimatePer100g {
   magnesium_mg: Amount;
 }
 
+/**
+ * Where one per-100 g value came from (D-060, barcode flow):
+ * - `label`: printed on the package (exact, as Open Food Facts has it);
+ * - `off_estimate`: Open Food Facts' estimate from the ingredient list (CIQUAL), used only where the
+ *   label has no value;
+ * - `ai_estimate`: the model's estimate from the ingredient list, anchored on the label values, used
+ *   only where neither of the above has one;
+ * - `unknown`: no layer could give a value; the amount is null and renders "Not available".
+ * The two estimates render with "≈" and a source tag; the verdict runs on the mixed set.
+ */
+export type NutrientSource = "label" | "off_estimate" | "ai_estimate" | "unknown";
+
+/** One per-100 g value with its source. `unknown` always carries a null amount. */
+export interface SourcedAmount {
+  amount: Amount;
+  source: NutrientSource;
+}
+
 export interface ModelEstimate {
   /** Dish name as the model read it (EN); shown with the estimate flag. */
   dishName: string;
   per100g: ModelEstimatePer100g;
+  /**
+   * Barcode flow only (D-060): the source of each value in `per100g`. Absent for camera, text and
+   * recipe estimates (the whole set is the model's) and for barcode checks saved before D-060 (the
+   * whole set is the label's). The numbers stay in `per100g`, so code that only needs numbers is unchanged.
+   */
+  per100gSources?: Partial<Record<keyof ModelEstimatePer100g, NutrientSource>>;
   /** Ingredient list as the model read it, for the phosphate-additive flag. */
   ingredients: string[];
   /** Portion guess in grams, or null when the model could not tell. */
