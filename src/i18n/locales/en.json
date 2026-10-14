@@ -639,9 +639,11 @@
       },
       "fieldA11y": "{{name}} limit, in {{unit}}",
       "invalid": "Enter a number of {{min}} or more.",
-      "save": "Save limits",
-      "saved": "Saved",
-      "defaults": "Use the standard limits",
+      "save": "Save",
+      "change": "Change",
+      "done": "Done",
+      "summaryItem": "{{name}} {{amount}} {{unit}}",
+      "defaults": "Standard limits",
       "saveFailed": "Couldn’t save the limits. Try again."
     },
     "usualDay": {

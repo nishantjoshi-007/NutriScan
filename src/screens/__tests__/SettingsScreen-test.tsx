@@ -75,6 +75,10 @@ function makeNavigation() {
 }
 const route = { key: "set", name: "Settings", params: undefined } as any;
 
+async function openLimits(screen: Awaited<ReturnType<typeof show>>) {
+  await fireEvent.press(await screen.findByText("Change"));
+}
+
 async function show(navigation = makeNavigation()) {
   return render(
     <ThemeProvider>
@@ -121,6 +125,7 @@ describe("<SettingsScreen />", () => {
     expect(screen.queryByText(/person/i)).toBeNull();
     expect(screen.getByLabelText("Your usual day")).toBeTruthy();
     expect(screen.getByText("From your nephrologist · ask before changing")).toBeTruthy();
+    await openLimits(screen);
     expect(screen.getByLabelText("Potassium limit, in mg").props.value).toBe("1800");
     expect(screen.getByLabelText("Protein limit, in g").props.value).toBe("40");
     expect(screen.getByLabelText("Energy limit, in kcal").props.value).toBe("2000");
@@ -135,18 +140,55 @@ describe("<SettingsScreen />", () => {
     expect(screen.getByText("Not medical advice")).toBeTruthy();
   });
 
+  test("limits are collapsed by default: a one-line summary and Change, no inputs", async () => {
+    const screen = await show();
+    await screen.findByText("Change");
+    expect(screen.getByTestId("limits-summary")).toHaveTextContent(
+      "Potassium 1,800 mg · Phosphorus 800 mg · Sodium 2,000 mg · Protein 40 g · Energy 2,000 kcal"
+    );
+    expect(screen.getByText("From your nephrologist · ask before changing")).toBeTruthy();
+    expect(screen.queryByLabelText("Potassium limit, in mg")).toBeNull();
+    expect(screen.queryByText("Save")).toBeNull();
+  });
+
+  test("Change reveals the fields, Done hides them and drops unsaved edits", async () => {
+    const screen = await show();
+    await openLimits(screen);
+    expect(screen.getByText("Done")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Potassium limit, in mg"), "1");
+    await fireEvent.press(screen.getByText("Done"));
+    expect(screen.queryByLabelText("Potassium limit, in mg")).toBeNull();
+    await openLimits(screen);
+    expect(screen.getByLabelText("Potassium limit, in mg").props.value).toBe("1800");
+  });
+
+  test("Save and Standard limits sit side by side in one row", async () => {
+    const screen = await show();
+    await openLimits(screen);
+    const row = screen.getByTestId("limits-actions");
+    const save = screen.getByTestId("limits-save");
+    const defaults = screen.getByTestId("limits-defaults");
+    const rowOf = (el: typeof save) => {
+      for (let n = el.parent; n; n = n.parent) if (n.props.testID === "limits-actions") return n;
+      return null;
+    };
+    expect(rowOf(save)).toBe(row);
+    expect(rowOf(defaults)).toBe(row);
+  });
+
   test("rejects a limit below 1 and saves valid limits in place", async () => {
     const screen = await show();
+    await openLimits(screen);
     const potassium = await screen.findByLabelText("Potassium limit, in mg");
     await fireEvent.changeText(potassium, "0");
     await fireEvent.changeText(screen.getByLabelText("Sodium limit, in mg"), "abc");
-    await fireEvent.press(screen.getByText("Save limits"));
+    await fireEvent.press(screen.getByText("Save"));
     expect(screen.getAllByText("Enter a number of 1 or more.")).toHaveLength(2);
     expect(mockPeople.setLimits).not.toHaveBeenCalled();
 
     await fireEvent.changeText(screen.getByLabelText("Potassium limit, in mg"), "1500");
     await fireEvent.changeText(screen.getByLabelText("Sodium limit, in mg"), "1800");
-    await fireEvent.press(screen.getByText("Save limits"));
+    await fireEvent.press(screen.getByText("Save"));
     await waitFor(() =>
       expect(mockPeople.setLimits).toHaveBeenCalledWith({
         potassium: 1500,
@@ -156,14 +198,17 @@ describe("<SettingsScreen />", () => {
         calories: 2000,
       })
     );
-    expect(await screen.findByText("Saved")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByLabelText("Potassium limit, in mg")).toBeNull());
     expect(screen.queryByText("Enter a number of 1 or more.")).toBeNull();
+    expect(screen.getByTestId("limits-summary")).toHaveTextContent(/Potassium 1,500 mg/);
+    expect(screen.getByText("Change")).toBeTruthy();
   });
 
   test("the standard limits fill the fields until saved", async () => {
     const screen = await show();
+    await openLimits(screen);
     expect((await screen.findByLabelText("Potassium limit, in mg")).props.value).toBe("1800");
-    await fireEvent.press(screen.getByText("Use the standard limits"));
+    await fireEvent.press(screen.getByText("Standard limits"));
     expect(screen.getByLabelText("Potassium limit, in mg").props.value).toBe(String(CKD_DAILY_LIMITS.potassium));
     expect(mockPeople.setLimits).not.toHaveBeenCalled();
   });
@@ -171,8 +216,8 @@ describe("<SettingsScreen />", () => {
   test("a failed save says so in place", async () => {
     mockPeople.setLimits = jest.fn(() => Promise.reject(new Error("disk")));
     const screen = await show();
-    await screen.findByLabelText("Potassium limit, in mg");
-    await fireEvent.press(screen.getByText("Save limits"));
+    await openLimits(screen);
+    await fireEvent.press(screen.getByText("Save"));
     expect(await screen.findByText("Couldn’t save the limits. Try again.")).toBeTruthy();
   });
 
@@ -190,7 +235,7 @@ describe("<SettingsScreen />", () => {
     const screen = await show();
     expect(await screen.findByText("Couldn’t read the food table’s sources.")).toBeTruthy();
     expect(await screen.findByText("Couldn’t load the daily limits.")).toBeTruthy();
-    expect(screen.queryByText("Save limits")).toBeNull();
+    expect(screen.queryByText("Change")).toBeNull();
 
     setUp();
     const retries = screen.getAllByText("Try again");
@@ -198,7 +243,7 @@ describe("<SettingsScreen />", () => {
     await fireEvent.press(retries[0]);
     await fireEvent.press(screen.getByText("Try again"));
     expect(await screen.findByText("Food table version 2026.10.1")).toBeTruthy();
-    expect(await screen.findByText("Save limits")).toBeTruthy();
+    await openLimits(screen);
     expect(screen.getByLabelText("Potassium limit, in mg").props.value).toBe("1800");
   });
 
@@ -211,13 +256,16 @@ describe("<SettingsScreen />", () => {
 
   test("switching to Gujarati relabels the screen", async () => {
     const screen = await show();
-    await screen.findByText("Save limits");
+    await screen.findByText("Change");
     await fireEvent.press(screen.getByLabelText("ગુજરાતી"));
     await waitFor(() => expect(i18n.language).toBe("gu"));
     expect(await screen.findByText("સેટિંગ્સ")).toBeTruthy();
     expect(screen.getByText("દૈનિક મર્યાદા")).toBeTruthy();
     expect(screen.getByLabelText("તમારો સામાન્ય દિવસ")).toBeTruthy();
     expect(screen.getByText("આંકડા ક્યાંથી આવે છે")).toBeTruthy();
+    await fireEvent.press(screen.getByText("બદલો"));
     expect(screen.getByLabelText("પોટેશિયમની મર્યાદા, મિગ્રામાં")).toBeTruthy();
+    expect(screen.getByText("સાચવો")).toBeTruthy();
+    expect(screen.getByText("સામાન્ય મર્યાદા")).toBeTruthy();
   });
 });

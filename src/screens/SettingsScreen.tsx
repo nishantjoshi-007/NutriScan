@@ -8,6 +8,7 @@ import foodTableService, { type SourceAttribution } from "../services/foodTableS
 import { CKD_DAILY_LIMITS, DAILY_LIMIT_UNITS, type DailyLimitKey, type DailyLimits } from "../constants/ckdLimits";
 import { useLoad } from "../hooks/useLoad";
 import { logger } from "../utils/logger";
+import { formatNumber } from "../components/ui/format";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
 import {
@@ -67,7 +68,12 @@ const useStyles = makeStyles((t) => ({
   roNote: { flexDirection: "row", alignItems: "center", gap: t.spacing.sm, marginTop: -2, marginBottom: 12 },
   roNoteText: { flex: 1 },
   limits: { gap: t.spacing.md },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: t.spacing.xs },
+  summaryRow: { flexDirection: "row", alignItems: "center", gap: t.spacing.md },
+  summaryText: { flex: 1, minWidth: 0 },
+  actions: { flexDirection: "row", gap: t.spacing.sm, marginTop: t.spacing.xs },
+  actionSave: { flex: 1 },
+  actionDefaults: { flex: 1 },
+  editor: { marginTop: t.spacing.sm },
   notice: { marginTop: t.spacing.md },
   info: { paddingVertical: 13, paddingHorizontal: 14, gap: 2 },
   infoDivided: { borderTopWidth: 1, borderTopColor: t.colors.border },
@@ -93,14 +99,13 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [errors, setErrors] = useState<Partial<Record<DailyLimitKey, boolean>>>({});
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
 
   const showLimits = (limits: DailyLimits) => {
     setPhase({ kind: "ready", limits });
     setDrafts(toDrafts(limits));
     setErrors({});
-    setSaved(false);
     setSaveFailed(false);
   };
 
@@ -113,7 +118,6 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
           setPhase({ kind: "ready", limits });
           setDrafts(toDrafts(limits));
           setErrors({});
-          setSaved(false);
           setSaveFailed(false);
         },
         (error: unknown) => {
@@ -140,15 +144,23 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
   const editLimit = (key: DailyLimitKey, value: string) => {
     setDrafts((d) => (d ? { ...d, [key]: value } : d));
     setErrors((e) => ({ ...e, [key]: false }));
-    setSaved(false);
     setSaveFailed(false);
   };
 
   const restoreDefaults = () => {
     setDrafts(toDrafts({ ...CKD_DAILY_LIMITS }));
     setErrors({});
-    setSaved(false);
     setSaveFailed(false);
+  };
+
+  const toggleEditing = () => {
+    if (editing && phase.kind === "ready") {
+      // Done without saving: drop the unsaved edits.
+      setDrafts(toDrafts(phase.limits));
+      setErrors({});
+      setSaveFailed(false);
+    }
+    setEditing((open) => !open);
   };
 
   const saveLimits = async () => {
@@ -168,7 +180,7 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
       const stored = await peopleService.setLimits(next);
       setDrafts(toDrafts(stored));
       setPhase({ kind: "ready", limits: stored });
-      setSaved(true);
+      setEditing(false);
     } catch (error) {
       logger.error("Failed to save daily limits:", error);
       setSaveFailed(true);
@@ -194,49 +206,79 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
       </Card>
     );
   } else {
+    const summary = LIMIT_ORDER.map((key) =>
+      t("settings.limits.summaryItem", {
+        name: t(`settings.limits.names.${key}`),
+        amount: formatNumber(phase.limits[key]),
+        unit: t(`common.units.${DAILY_LIMIT_UNITS[key]}`),
+      })
+    ).join(" · ");
     limitsBlock = (
-      <Card style={styles.limits} testID="settings-limits">
-        {LIMIT_ORDER.map((key) => {
-          const unit = t(`common.units.${DAILY_LIMIT_UNITS[key]}`);
-          const name = t(`settings.limits.names.${key}`);
-          return (
-            <Input
-              key={key}
-              label={name}
-              accessibilityLabel={t("settings.limits.fieldA11y", { name, unit })}
-              value={drafts[key]}
-              onChangeText={(value) => editLimit(key, value)}
-              keyboardType="decimal-pad"
-              maxLength={7}
-              error={errors[key] ? t("settings.limits.invalid", { min: MIN_LIMIT }) : null}
-              right={
-                <AppText variant="unit" color="inkMuted">
-                  {unit}
-                </AppText>
-              }
-              testID={`limit-${key}`}
+      <>
+        <Card testID="settings-limits-summary">
+          <View style={styles.summaryRow}>
+            <AppText variant="bodySmall" color="inkSecondary" style={styles.summaryText} testID="limits-summary">
+              {summary}
+            </AppText>
+            <Button
+              label={editing ? t("settings.limits.done") : t("settings.limits.change")}
+              variant="secondary"
+              size="sm"
+              selected={editing}
+              onPress={toggleEditing}
+              testID="limits-toggle"
             />
-          );
-        })}
-        <View style={styles.actions}>
-          <Button
-            label={saved ? t("settings.limits.saved") : t("settings.limits.save")}
-            symbol={saved ? "check" : "save"}
-            onPress={() => void saveLimits()}
-            loading={saving}
-            haptic
-            testID="limits-save"
-          />
-          <Button
-            label={t("settings.limits.defaults")}
-            variant="secondary"
-            onPress={restoreDefaults}
-            disabled={saving}
-            testID="limits-defaults"
-          />
-        </View>
-        {saveFailed ? <Notice tone="danger" message={t("settings.limits.saveFailed")} /> : null}
-      </Card>
+          </View>
+        </Card>
+        {editing ? (
+          <Card style={[styles.limits, styles.editor]} testID="settings-limits">
+            {LIMIT_ORDER.map((key) => {
+              const unit = t(`common.units.${DAILY_LIMIT_UNITS[key]}`);
+              const name = t(`settings.limits.names.${key}`);
+              return (
+                <Input
+                  key={key}
+                  label={name}
+                  accessibilityLabel={t("settings.limits.fieldA11y", { name, unit })}
+                  value={drafts[key]}
+                  onChangeText={(value) => editLimit(key, value)}
+                  keyboardType="decimal-pad"
+                  maxLength={7}
+                  error={errors[key] ? t("settings.limits.invalid", { min: MIN_LIMIT }) : null}
+                  right={
+                    <AppText variant="unit" color="inkMuted">
+                      {unit}
+                    </AppText>
+                  }
+                  testID={`limit-${key}`}
+                />
+              );
+            })}
+            <View style={styles.actions} testID="limits-actions">
+              <Button
+                label={t("settings.limits.save")}
+                symbol="save"
+                size="sm"
+                onPress={() => void saveLimits()}
+                loading={saving}
+                haptic
+                style={styles.actionSave}
+                testID="limits-save"
+              />
+              <Button
+                label={t("settings.limits.defaults")}
+                variant="secondary"
+                size="sm"
+                onPress={restoreDefaults}
+                disabled={saving}
+                style={styles.actionDefaults}
+                testID="limits-defaults"
+              />
+            </View>
+            {saveFailed ? <Notice tone="danger" message={t("settings.limits.saveFailed")} /> : null}
+          </Card>
+        ) : null}
+      </>
     );
   }
 
