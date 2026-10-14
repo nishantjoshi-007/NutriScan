@@ -4,8 +4,8 @@ Expo / React Native app for people with chronic kidney disease (CKD). Photograph
 scan (barcode) a food; Gemini recognises it and writes a short explanation, the numbers come
 from a bundled food table (or the package label, or a flagged model estimate), and the verdict
 is arithmetic in app code, checked against the usual day. Keeps health reminders.
-English and Gujarati. Private family app for **exactly one person** (D-059: no people list, no
-person switcher): no backend, no auth, everything on the device (AsyncStorage and two SQLite
+English and Gujarati. Designed for people with CKD; each install serves **exactly one person** (D-059: no
+people list, no person switcher): no backend, no auth, everything on the device (AsyncStorage and two SQLite
 databases).
 
 **It is a health app.** Wrong output can hurt someone. See "Medical safety rules".
@@ -75,7 +75,7 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   `src/services/ai/schemas.ts`; failures are `AiError` (`src/services/ai/errors.ts`) and screens
   map them with `aiErrorMessageKey()`. No SDK, no axios.
 - Data: `expo-sqlite`. The bundled, read-only food table `assets/db/foods-<ver>.db` (FTS5 search,
-  built by `npm run data:build` from `data/`, read by `foodTableService`) and the family's own
+  built by `npm run data:build` from `data/`, read by `foodTableService`) and the person's own
   `user.db` (limits, usual day, household recipes; `src/services/userDb.ts`, numbered migrations,
   never overwritten). Its `people` / `person_limits` / `usual_day_items` tables stay per person, but
   the app uses one row: `peopleService.ensurePerson()` returns the active person, else makes the
@@ -165,11 +165,11 @@ live in `user.db`, not AsyncStorage.
 
 - `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` line only.
   Being `EXPO_PUBLIC_`, it is embedded in the JS bundle and extractable from the APK; accepted for
-  the private family app with the key restricted to the Gemini API and quota-capped (D-022).
+  a personal single-user app with the key restricted to the Gemini API and quota-capped (D-022).
   Jest gets a dummy key from `jest.setup.js`.
 - EAS builds read it from EAS environment variables: each `eas.json` profile sets
   `environment` (development / preview / production). **One key is shared by all three**
-  (private app, no per-env keys). Set it once:
+  (single-user app, no per-env keys). Set it once:
   `eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`
   (also how to rotate it).
   Never put the key in `eas.json`.
@@ -193,8 +193,7 @@ screens and Phase 4 adds the validation layer.
   descriptions and `src/types/nutrition.ts`: kcal; macros g; minerals mg (selenium mcg); vitamins A
   and D in IU, K/B12/folate mcg, the rest mg. UI labels must match. Never mix.
 - Dates are the **device's local day** (`new Date()` and the local getters), never `toISOString()`
-  (UTC) for anything shown as a day. The family is in New York; the code is timezone-agnostic by
-  design (D-030).
+  (UTC) for anything shown as a day. The code is timezone-agnostic by design (D-030).
 - Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
   a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,

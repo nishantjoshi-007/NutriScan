@@ -1,6 +1,6 @@
 # NutriScan
 
-NutriScan is a private Expo / React Native app for one family. It helps a person with chronic kidney disease (CKD, stage 4-5) judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium per serving and against the person's usual day, and it sets health reminders. The interface is in English and Gujarati.
+NutriScan is an Expo / React Native app designed for people with chronic kidney disease (CKD) who follow a renal diet. It helps the person judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium per serving and against the person's usual day, and it sets health reminders. The interface is in English and Gujarati.
 
 There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (the one person's limits and usual day). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
 
@@ -25,7 +25,7 @@ Create `.env` in the project root with one line, no quotes:
 EXPO_PUBLIC_GEMINI_API=your-key-here
 ```
 
-`.env` is gitignored. Never commit the key and never put it in `eas.json`. Because it is an `EXPO_PUBLIC_` variable it is embedded in the JS bundle and can be extracted from the APK. That is accepted for a private family app, with the key restricted to the Gemini API and capped on quota (D-022, D-040).
+`.env` is gitignored. Never commit the key and never put it in `eas.json`. Because it is an `EXPO_PUBLIC_` variable it is embedded in the JS bundle and can be extracted from the APK. That is accepted for a personal, single-user app, with the key restricted to the Gemini API and capped on quota (D-022, D-040). If you build it for yourself, use your own key.
 
 EAS builds read the key from EAS environment variables. One key is shared by all three profiles. Set it once, and use the same command to rotate it:
 

@@ -621,7 +621,7 @@
     },
     "quality": {
       "reference": "Checked numbers, USDA",
-      "household": "Checked numbers, family recipe",
+      "household": "Checked numbers, household recipe",
       "uncurated": "Indian databank, not checked against a second source"
     },
     "grams": {
@@ -673,7 +673,7 @@
       "licence": {
         "cc0": "Public domain (CC0 1.0).",
         "unstated": "No licence is stated for this data.",
-        "private": "Private to the family.",
+        "private": "Kept on this phone.",
         "other": "Licence: {{licence}}"
       },
       "uncurated": "Worked out from ingredients and not checked against a second source, so the app marks these numbers as unchecked.",
@@ -685,7 +685,7 @@
     "about": {
       "title": "About",
       "version": "NutriScan {{version}}",
-      "body": "A private app for our family. The usual day and limits stay on this phone. A check sends only its photo or typed name to Google Gemini; the numbers come from the food table on the phone."
+      "body": "NutriScan is designed for people with CKD. The usual day and limits stay on this phone. A check sends only its photo or typed name to Google Gemini; the numbers come from the food table on the phone."
     }
   },
   "confirm": {
