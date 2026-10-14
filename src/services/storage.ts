@@ -31,18 +31,36 @@ export function defineStore<T>(def: StoreDefinition<T>): StoreDefinition<T> {
   return def;
 }
 
-function unwrap(raw: unknown): StoreEnvelope<unknown> {
+/** The envelope for a payload, or null when it has neither the envelope nor the legacy array shape. */
+function unwrap(raw: unknown): StoreEnvelope<unknown> | null {
   if (Array.isArray(raw)) return { schemaVersion: 0, items: raw };
   if (raw && typeof raw === "object" && Array.isArray((raw as StoreEnvelope<unknown>).items)) {
     const env = raw as StoreEnvelope<unknown>;
     return { schemaVersion: Number.isInteger(env.schemaVersion) ? env.schemaVersion : 0, items: env.items };
   }
-  return { schemaVersion: 0, items: [] };
+  return null;
 }
 
 /** Where a corrupt payload is parked; the suffix keeps every incident. */
 export function corruptBackupKey(key: string, now: number = Date.now()): string {
   return `${key}:corrupt:${now}`;
+}
+
+/**
+ * Never silently overwrite someone's health data: park the payload under a backup key so it can be
+ * recovered, then reset the key to an empty envelope so the payload is parked once, not on every
+ * read (AsyncStorage on Android caps at 6 MB). If the backup write fails the key is left as it is.
+ */
+async function parkAndReset<T>(def: StoreDefinition<T>, json: string, problem: string): Promise<T[]> {
+  logger.error(`Store ${def.key}: ${problem}, keeping a backup and starting empty`);
+  try {
+    await AsyncStorage.setItem(corruptBackupKey(def.key), json);
+  } catch (backupError) {
+    logger.error(`Store ${def.key}: could not write the corrupt backup, leaving the payload in place`, backupError);
+    return [];
+  }
+  await writeStore(def, []);
+  return [];
 }
 
 /**
@@ -54,22 +72,16 @@ export async function readStore<T>(def: StoreDefinition<T>): Promise<T[]> {
   const json = await AsyncStorage.getItem(def.key);
   if (!json) return [];
 
-  let parsed: unknown;
+  let env: StoreEnvelope<unknown> | null = null;
+  let problem = "corrupt JSON";
   try {
-    parsed = JSON.parse(json);
+    env = unwrap(JSON.parse(json));
+    if (!env) problem = "unexpected shape";
   } catch (error) {
-    // Never silently overwrite someone's health data: park the payload under a backup key so it
-    // can be recovered, then start empty (D-037).
-    logger.error(`Store ${def.key}: corrupt JSON, keeping a backup and starting empty`, error);
-    try {
-      await AsyncStorage.setItem(corruptBackupKey(def.key), json);
-    } catch (backupError) {
-      logger.error(`Store ${def.key}: could not write the corrupt backup`, backupError);
-    }
-    return [];
+    logger.error(`Store ${def.key}: could not parse the payload`, error);
   }
+  if (!env) return parkAndReset(def, json, problem);
 
-  const env = unwrap(parsed);
   let items = env.items;
   let migrated = false;
   for (let v = env.schemaVersion; v < def.version; v++) {

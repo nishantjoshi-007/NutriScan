@@ -29,7 +29,12 @@
         "android.permission.VIBRATE",
         "android.permission.SCHEDULE_EXACT_ALARM"
       ],
-      "package": "com.nishantjoshi.nutriscan"
+      "package": "com.nishantjoshi.nutriscan",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "plugins": [
       "expo-dev-client",
@@ -37,7 +42,8 @@
         "expo-camera",
         {
           "cameraPermission": "Allow NutriScan to use the camera to photograph your meal.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": false,
+          "microphonePermission": false
         }
       ],
       [
