@@ -51,6 +51,14 @@ jest.mock("../../network/NetworkProvider", () => ({
   useIsOnline: () => mockOnline,
 }));
 
+// No NavigationContainer here: run the focus callback like an effect (the screen is focused on mount).
+jest.mock("@react-navigation/native", () => {
+  const ReactActual = jest.requireActual("react");
+  return {
+    useFocusEffect: (cb: () => void | (() => void)) => ReactActual.useEffect(() => cb(), [cb]),
+  };
+});
+
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -173,6 +181,74 @@ describe("<CameraScreen /> ready", () => {
     expect(mockCamera.props.facing).toBe("back");
     await fireEvent.press(screen.getByTestId("camera-flip"));
     expect(mockCamera.props.facing).toBe("front");
+  });
+});
+
+/** A synthetic touch event with fingers at these x positions. */
+function fingers(...xs: number[]) {
+  return { nativeEvent: { touches: xs.map((x, i) => ({ pageX: x, pageY: 300, identifier: i })) } };
+}
+
+describe("<CameraScreen /> pinch to zoom (D-060)", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("opens unzoomed, with the pinch hint on the viewfinder and no readout", async () => {
+    const screen = await render(<CameraScreen navigation={makeNavigation()} route={route} />);
+    expect(mockCamera.props.zoom).toBe(0);
+    expect(screen.queryByTestId("camera-zoom")).toBeNull();
+    expect(screen.getByText("Fill the frame with the plate").props.accessibilityHint).toBe("Pinch to zoom");
+  });
+
+  test("a two-finger spread zooms the camera and shows the level, which fades after the pinch", async () => {
+    const screen = await render(<CameraScreen navigation={makeNavigation()} route={route} />);
+    const viewfinder = screen.getByTestId("camera-viewfinder");
+
+    await fireEvent(viewfinder, "touchStart", fingers(100, 200));
+    await fireEvent(viewfinder, "touchMove", fingers(50, 250)); // ratio 2: half the range
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+
+    expect(mockCamera.props.zoom).toBeCloseTo(0.5);
+    expect(screen.getByText("Zoom 50%")).toBeTruthy();
+
+    await fireEvent(viewfinder, "touchEnd", fingers());
+    await act(async () => {
+      jest.advanceTimersByTime(700);
+    });
+    expect(screen.getByTestId("camera-zoom")).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId("camera-zoom")).toBeNull();
+    expect(mockCamera.props.zoom).toBeCloseTo(0.5); // the zoom stays; only the readout goes
+  });
+
+  test("one finger on the viewfinder does not zoom, and the controls on the pinch layer still press", async () => {
+    const navigation = makeNavigation();
+    const screen = await render(<CameraScreen navigation={navigation} route={route} />);
+    const viewfinder = screen.getByTestId("camera-viewfinder");
+    // The pinch layer itself takes touches ("auto", not "none" / "box-none"), and so do its children.
+    expect(viewfinder.props.pointerEvents).toBe("auto");
+
+    await fireEvent(viewfinder, "touchStart", fingers(100));
+    await fireEvent(viewfinder, "touchMove", fingers(300));
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(mockCamera.props.zoom).toBe(0);
+    expect(screen.queryByTestId("camera-zoom")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("camera-torch"));
+    expect(mockCamera.props.enableTorch).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Back"));
+    expect(navigation.goBack).toHaveBeenCalled();
   });
 });
 

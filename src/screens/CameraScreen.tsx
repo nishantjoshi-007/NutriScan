@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, StyleSheet, View, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions, type CameraType } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { StatusBar } from "expo-status-bar";
 import { useTranslation } from "react-i18next";
+import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { useIsOnline } from "../network/NetworkProvider";
+import { useCameraZoom } from "../hooks/useCameraZoom";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import {
   AppText,
@@ -31,6 +33,10 @@ const SHUTTER_RISE = 20;
 /** Framing guide (camera.html `.cam-guide`): 296 square, never wider than the screen allows. */
 const GUIDE_MAX = 296;
 const BRACKET = 46;
+/** The zoom readout stays this long after the last pinch change (D-060). */
+const ZOOM_READOUT_MS = 800;
+/** Latin tabular figures for the zoom readout, so the number does not jitter while it changes. */
+const TABULAR = { fontVariant: ["tabular-nums" as const] };
 
 const useStyles = makeStyles((t) => ({
   // The viewfinder stays dark in both themes, like every camera (camera.html `--cam-bg`).
@@ -85,6 +91,13 @@ const useStyles = makeStyles((t) => ({
   },
   hint: { paddingHorizontal: t.spacing.xxl },
   over: { position: "absolute", left: t.spacing.lg, right: t.spacing.lg, gap: t.spacing.sm },
+  zoomRow: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  zoomPill: {
+    paddingHorizontal: t.spacing.md,
+    paddingVertical: t.spacing.xs,
+    borderRadius: t.radii.pill,
+    backgroundColor: t.colors.dock,
+  },
 }));
 
 type Problem = "capture" | "gallery" | null;
@@ -93,6 +106,8 @@ type Problem = "capture" | "gallery" | null;
  * Camera (camera.html, D-046): full-bleed viewfinder, back / torch / flip on top, the dark dock
  * with gallery, the raised shutter and barcode. A photo goes straight to dish confirmation.
  * Photo analysis needs the network (D-036): offline, the shutter and gallery are off with a notice.
+ * Two fingers anywhere on the viewfinder pinch to zoom (D-060, `useCameraZoom`); the zoom goes back
+ * to none each time the screen gains focus, and a short readout shows the level while it changes.
  */
 export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   const { t } = useTranslation();
@@ -111,6 +126,33 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   /** Bumped by "Try again" after a mount error to remount the camera. */
   const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState<Problem>(null);
+  const [zoomShown, setZoomShown] = useState(false);
+  const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Show the readout on every pinch change; it hides ZOOM_READOUT_MS after the last one.
+  const showZoom = () => {
+    setZoomShown(true);
+    if (zoomTimer.current !== null) clearTimeout(zoomTimer.current);
+    zoomTimer.current = setTimeout(() => {
+      zoomTimer.current = null;
+      setZoomShown(false);
+    }, ZOOM_READOUT_MS);
+  };
+  const { zoom, touchHandlers, reset: resetZoom } = useCameraZoom({ onChange: showZoom });
+
+  useEffect(
+    () => () => {
+      if (zoomTimer.current !== null) clearTimeout(zoomTimer.current);
+    },
+    []
+  );
+
+  // Every visit starts unzoomed.
+  useFocusEffect(
+    useCallback(() => {
+      resetZoom();
+    }, [resetZoom])
+  );
 
   // Re-read the permission when the user comes back from the phone's settings.
   useEffect(() => {
@@ -206,97 +248,113 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   return (
     <Screen scroll={false} safeTop={false} offlineBanner="none" style={styles.root} testID="camera-screen">
       <StatusBar style="light" />
-      {permission?.granted ? (
-        <CameraView
-          key={attempt}
-          ref={cameraRef}
-          style={StyleSheet.absoluteFill}
-          facing={facing}
-          enableTorch={torch}
-          onCameraReady={() => setReady(true)}
-          onMountError={(event) => {
-            logger.warn("Camera did not start", event.message);
-            setMountFailed(true);
-          }}
-        />
-      ) : null}
-
-      <View
-        style={[styles.stage, { top: insets.top + 60, bottom: dockTop + 16 }]}
-        pointerEvents="none"
-        aria-busy={starting}
-      >
-        <View style={[styles.guide, { width: guide, height: guide }]} importantForAccessibility="no-hide-descendants">
-          <View style={[styles.bracket, styles.tl]} />
-          <View style={[styles.bracket, styles.tr]} />
-          <View style={[styles.bracket, styles.bl]} />
-          <View style={[styles.bracket, styles.br]} />
-          {!starting ? (
-            <View style={styles.plate}>
-              <View style={styles.plateInner} />
-            </View>
-          ) : null}
-        </View>
-        <AppText
-          variant="tileTitle"
-          colorValue={theme.colors.onDock}
-          center
-          style={styles.hint}
-          accessibilityLiveRegion="polite"
-        >
-          {starting ? t("camera.starting") : t("camera.hint")}
-        </AppText>
-      </View>
-
-      <View style={[styles.top, { top: insets.top + 8 }]}>
-        <BackButton onPress={goBack} onDark />
-        <View style={styles.topRight}>
-          <IconButton
-            symbol="torch"
-            variant="overlay"
-            color={torch ? theme.colors.dock : theme.colors.onDock}
-            accessibilityLabel={t("camera.torch")}
-            checked={torch}
-            disabled={starting}
-            onPress={() => setTorch((on) => !on)}
-            style={torch ? styles.torchOn : undefined}
-            testID="camera-torch"
-          />
-          <IconButton
-            symbol="flip"
-            variant="overlay"
-            color={theme.colors.onDock}
-            accessibilityLabel={t("camera.flip")}
-            disabled={starting}
-            onPress={() => {
-              setTorch(false);
-              setFacing((current) => (current === "back" ? "front" : "back"));
+      {/* The pinch layer: touch events bubble up to it from the viewfinder and from the controls on
+          top, and pointerEvents "auto" keeps the buttons inside it pressable (D-060). */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="auto" {...touchHandlers} testID="camera-viewfinder">
+        {permission?.granted ? (
+          <CameraView
+            key={attempt}
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            facing={facing}
+            enableTorch={torch}
+            zoom={zoom}
+            onCameraReady={() => setReady(true)}
+            onMountError={(event) => {
+              logger.warn("Camera did not start", event.message);
+              setMountFailed(true);
             }}
-            testID="camera-flip"
           />
-        </View>
-      </View>
+        ) : null}
 
-      {!online || problem ? (
-        <View style={[styles.over, { bottom: dockTop + 12 }]}>
-          {!online ? (
-            <Notice
-              tone="warning"
-              symbol="offline"
-              title={t("common.offline")}
-              message={t("common.offlineAction")}
-              testID="camera-offline"
-            />
-          ) : null}
-          {problem ? (
-            <Notice
-              tone="danger"
-              message={problem === "capture" ? t("camera.captureFailed") : t("camera.galleryFailed")}
-              testID="camera-problem"
-            />
-          ) : null}
+        <View
+          style={[styles.stage, { top: insets.top + 60, bottom: dockTop + 16 }]}
+          pointerEvents="none"
+          aria-busy={starting}
+        >
+          <View style={[styles.guide, { width: guide, height: guide }]} importantForAccessibility="no-hide-descendants">
+            <View style={[styles.bracket, styles.tl]} />
+            <View style={[styles.bracket, styles.tr]} />
+            <View style={[styles.bracket, styles.bl]} />
+            <View style={[styles.bracket, styles.br]} />
+            {!starting ? (
+              <View style={styles.plate}>
+                <View style={styles.plateInner} />
+              </View>
+            ) : null}
+          </View>
+          <AppText
+            variant="tileTitle"
+            colorValue={theme.colors.onDock}
+            center
+            style={styles.hint}
+            accessibilityLiveRegion="polite"
+            accessibilityHint={starting ? undefined : t("camera.pinchHint")}
+          >
+            {starting ? t("camera.starting") : t("camera.hint")}
+          </AppText>
         </View>
-      ) : null}
+
+        <View style={[styles.top, { top: insets.top + 8 }]}>
+          <BackButton onPress={goBack} onDark />
+          <View style={styles.topRight}>
+            <IconButton
+              symbol="torch"
+              variant="overlay"
+              color={torch ? theme.colors.dock : theme.colors.onDock}
+              accessibilityLabel={t("camera.torch")}
+              checked={torch}
+              disabled={starting}
+              onPress={() => setTorch((on) => !on)}
+              style={torch ? styles.torchOn : undefined}
+              testID="camera-torch"
+            />
+            <IconButton
+              symbol="flip"
+              variant="overlay"
+              color={theme.colors.onDock}
+              accessibilityLabel={t("camera.flip")}
+              disabled={starting}
+              onPress={() => {
+                setTorch(false);
+                setFacing((current) => (current === "back" ? "front" : "back"));
+              }}
+              testID="camera-flip"
+            />
+          </View>
+        </View>
+
+        {zoomShown ? (
+          <View style={[styles.zoomRow, { top: insets.top + 64 }]} pointerEvents="none" testID="camera-zoom">
+            <View style={styles.zoomPill}>
+              <AppText variant="captionStrong" colorValue={theme.colors.onDock} style={TABULAR}>
+                {t("camera.zoomLevel", { value: Math.round(zoom * 100) })}
+              </AppText>
+            </View>
+          </View>
+        ) : null}
+
+        {!online || problem ? (
+          <View style={[styles.over, { bottom: dockTop + 12 }]}>
+            {!online ? (
+              <Notice
+                tone="warning"
+                symbol="offline"
+                title={t("common.offline")}
+                message={t("common.offlineAction")}
+                testID="camera-offline"
+              />
+            ) : null}
+            {problem ? (
+              <Notice
+                tone="danger"
+                message={problem === "capture" ? t("camera.captureFailed") : t("camera.galleryFailed")}
+                testID="camera-problem"
+              />
+            ) : null}
+          </View>
+        ) : null}
+      </View>
 
       <Dock
         accessibilityLabel={t("camera.toolbar")}

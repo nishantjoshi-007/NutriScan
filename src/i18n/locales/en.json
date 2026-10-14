@@ -133,7 +133,8 @@
     "basis": {
       "verified": "Worked out by NutriScan from the numbers below",
       "estimate": "Worked out by the app from the estimate",
-      "label": "Worked out by the app from the package label"
+      "label": "Worked out by the app from the package label",
+      "labelMixed": "Worked out by the app from the label and the estimated values"
     },
     "fit": {
       "over": "On top of the usual day, this goes over the daily limit for {{list}}.",
@@ -205,7 +206,9 @@
     "typeDish": "Type a dish",
     "mountError": "The camera didn’t start; close other apps that are using it and try again.",
     "captureFailed": "The photo wasn’t taken. Try again.",
-    "galleryFailed": "Your photos didn’t open. Try again."
+    "galleryFailed": "Your photos didn’t open. Try again.",
+    "pinchHint": "Pinch to zoom",
+    "zoomLevel": "Zoom {{value}}%"
   },
   "ai": {
     "errors": {
@@ -408,7 +411,11 @@
     "source": {
       "verified": "Verified numbers",
       "estimate": "AI estimate, not verified",
-      "label": "From the package label"
+      "label": "From the package label",
+      "offEstimate": "Estimated from ingredients",
+      "aiEstimate": "AI estimate",
+      "labelMixed_one": "From the label · {{count}} value estimated",
+      "labelMixed_other": "From the label · {{count}} values estimated"
     },
     "nutrient": {
       "about": "about {{value}} {{unit}}"
@@ -546,7 +553,7 @@
     "lookingUp": "Looking up barcode {{code}}",
     "unnamed": "Unnamed product",
     "servingLine": "1 serving · {{grams}} g",
-    "sourceLabel": "From the package label · Open Food Facts",
+    "sourceLabel": "From the package label",
     "inServing": "In 1 serving ({{grams}} g)",
     "inHundred": "In 100 g",
     "nutrient": {
@@ -557,8 +564,10 @@
     },
     "whyPhosphorus": "US labels rarely list phosphorus",
     "notOnLabel": "Not on the label",
+    "estimating": "Estimating missing values…",
     "additivePresentNamed": "Contains phosphate additives: {{names}}",
     "additiveWhy": "The body absorbs added phosphate more easily than the phosphorus in fresh food.",
+    "phosphorusHigher": "Phosphorus may be higher: phosphate additives are absorbed more.",
     "additiveUnknown": "Without the ingredient list we can’t check for phosphate additives.",
     "ingredients": "Ingredients",
     "disclaimer": "Information only. Follow your nephrologist’s advice.",
