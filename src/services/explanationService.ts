@@ -49,7 +49,8 @@ export interface ExplainInput {
   /**
    * Barcode only (D-060): per-100 g keys (`potassium_mg`, `protein_g`…) whose value is an estimate
    * from the ingredient list (Open Food Facts or AI), not printed on the label. Marked per value in
-   * the facts, with one line naming them.
+   * the facts, with one line naming them (calcium and magnesium too, when PRAL used them); the day-fit
+   * and PRAL lines read "(partly estimated)" when any of their inputs is one.
    */
   estimatedKeys?: string[];
   language: "en" | "gu";
@@ -104,6 +105,31 @@ function estimatedLabels(input: ExplainInput): string[] {
   return NUTRIENT_LINES.filter(({ key }) => keys.has(key)).map(({ label }) => label);
 }
 
+/** Calcium and magnesium: not in the facts as numbers, but PRAL uses them. */
+const PRAL_ONLY_LINES: { key: string; label: string }[] = [
+  { key: "calcium_mg", label: "calcium" },
+  { key: "magnesium_mg", label: "magnesium" },
+];
+
+/** Every estimated value the facts depend on: the headline values, then calcium / magnesium when PRAL used them. */
+function allEstimatedLabels(input: ExplainInput): string[] {
+  const keys = new Set(input.estimatedKeys ?? []);
+  const pralOnly = input.pral ? PRAL_ONLY_LINES.filter(({ key }) => keys.has(key)).map(({ label }) => label) : [];
+  return [...estimatedLabels(input), ...pralOnly];
+}
+
+/** Per-100 g keys behind each day-fit line and behind PRAL (verdict.ts `pral`). */
+const DAY_INPUT_KEY: Record<DailyLimitKey, string> = {
+  potassium: "potassium_mg",
+  phosphorus: "phosphorus_mg",
+  sodium: "sodium_mg",
+  protein: "protein_g",
+  calories: "kcal",
+};
+const PRAL_INPUT_KEYS = ["protein_g", "phosphorus_mg", "potassium_mg", "magnesium_mg", "calcium_mg"];
+
+const PARTLY_ESTIMATED = " (partly estimated)";
+
 /** "potassium", "potassium and phosphorus", "potassium, phosphorus and sodium". */
 function listWords(words: string[]): string {
   return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
@@ -114,8 +140,10 @@ export function buildFacts(input: ExplainInput): string {
   const lines: string[] = [];
   const grams = fmt(input.grams, 0);
   const estimated = estimatedLabels(input);
+  const allEstimated = allEstimatedLabels(input);
+  const estimatedKeys = new Set(input.estimatedKeys ?? []);
   const source =
-    input.numbersSource === "label" && estimated.length > 0
+    input.numbersSource === "label" && allEstimated.length > 0
       ? "the numbers come from the package label, except the estimated values named below"
       : SOURCE_LINE[input.numbersSource];
   lines.push(`Food: ${input.dishName}${grams ? `, ${grams} g` : ""} (${source}).`);
@@ -135,11 +163,11 @@ export function buildFacts(input: ExplainInput): string {
     return band ? `${label} ${value} (per-portion band: ${band})` : `${label} ${value}`;
   });
   lines.push(`In this portion: ${perPortion.join("; ")}.`);
-  if (estimated.length > 0) {
-    const words = listWords(estimated);
+  if (allEstimated.length > 0) {
+    const words = listWords(allEstimated);
     const sentence = `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
     lines.push(
-      `${sentence} ${estimated.length === 1 ? "is an estimate" : "are estimates"} from the ingredient list, not printed on the label.`
+      `${sentence} ${allEstimated.length === 1 ? "is an estimate" : "are estimates"} from the ingredient list, not printed on the label.`
     );
   }
 
@@ -154,9 +182,11 @@ export function buildFacts(input: ExplainInput): string {
   }
 
   if (input.dayFit) {
+    let dayEstimated = false;
     const day = DAY_LINES.flatMap(({ key, label, unit, digits }) => {
       const fit = input.dayFit?.[key];
       if (!fit) return [];
+      if (estimatedKeys.has(DAY_INPUT_KEY[key])) dayEstimated = true;
       if (fit.status === "over") {
         const by = fmt(fit.overBy, digits);
         return [`${label} goes over the daily limit${by ? ` by ${by} ${unit}` : ""}`];
@@ -164,7 +194,9 @@ export function buildFacts(input: ExplainInput): string {
       if (fit.status === "within") return [`${label} stays within the daily limit`];
       return [`${label}: not known`];
     });
-    if (day.length) lines.push(`Added to the person's usual day: ${day.join("; ")}.`);
+    if (day.length) {
+      lines.push(`Added to the person's usual day${dayEstimated ? PARTLY_ESTIMATED : ""}: ${day.join("; ")}.`);
+    }
   }
 
   const pral = input.pral
@@ -176,7 +208,8 @@ export function buildFacts(input: ExplainInput): string {
     : "not known";
   const partial =
     input.pral?.partial && input.pral.sign === "acid" ? " (may be overstated: magnesium or calcium is not known)" : "";
-  lines.push(`Acid load (PRAL): ${pral}${partial}.`);
+  const pralEstimated = input.pral !== null && PRAL_INPUT_KEYS.some((key) => estimatedKeys.has(key));
+  lines.push(`Acid load (PRAL)${pralEstimated ? PARTLY_ESTIMATED : ""}: ${pral}${partial}.`);
 
   const additive =
     input.additive === "present"
@@ -203,7 +236,7 @@ Rules:
 - Use only the facts above. Do not add any number that is not in them: no other nutrients, no daily limits, no percentages.
 - No medical advice: do not tell the person to eat or avoid the food, to change medicines, or to see anyone; do not mention diagnoses or stages.
 - If a value is not known, say so instead of guessing.
-${isEstimateSource(input.numbersSource) ? "- Say that the numbers are an estimate.\n" : ""}${estimatedLabels(input).length > 0 ? "- Say which values are estimates from the ingredient list.\n" : ""}- ${language}`;
+${isEstimateSource(input.numbersSource) ? "- Say that the numbers are an estimate.\n" : ""}${allEstimatedLabels(input).length > 0 ? "- Say which values are estimates from the ingredient list.\n" : ""}- ${language}`;
 }
 
 // -------------------------------------------------------------------------------------------------

@@ -43,6 +43,7 @@ import {
   type Per100gSources,
 } from "../utils/nutrientSources";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
+import PhosphateNotices from "../components/PhosphateNotices";
 import {
   APPROX,
   AppText,
@@ -75,6 +76,9 @@ const GAUGES: { key: Exclude<DailyLimitKey, "calories">; unit: "mg" | "g"; label
   { key: "sodium", unit: "mg", labelKey: "results.sodium" },
   { key: "protein", unit: "g", labelKey: "results.protein" },
 ];
+
+/** verdict.ts `pral` inputs. */
+const PRAL_INPUT_KEYS = ["protein_g", "phosphorus_mg", "potassium_mg", "magnesium_mg", "calcium_mg"] as const;
 
 /** Digits shown per unit: whole mg, kcal and IU; one decimal for g and mcg. */
 const DIGITS: Record<string, number> = { mg: 0, kcal: 0, iu: 0, g: 1, mcg: 1 };
@@ -375,9 +379,21 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         ? t("results.fit.within")
         : t(currentDay?.kind === "ready" && currentDay.empty ? "results.fit.unset" : "results.fit.unknown");
 
-  const pralText = analysis.pral
-    ? `${t(PRAL_LABEL_KEYS[analysis.pral.sign])} · ${formatNumber(analysis.pral.value, 1)} ${t("results.mEq")}`
-    : null;
+  // PRAL is worked out from protein, P, K, Mg and Ca: "≈" (spoken "about") when any of them is an estimate.
+  const pralEstimated = PRAL_INPUT_KEYS.some((key) => isEstimated(key) && analysis.nutrients[key] !== null);
+  const pralValue = analysis.pral ? formatNumber(analysis.pral.value, 1) : null;
+  const pralText =
+    analysis.pral && pralValue !== null
+      ? `${t(PRAL_LABEL_KEYS[analysis.pral.sign])} · ${pralEstimated ? APPROX : ""}${pralValue} ${t("results.mEq")}`
+      : null;
+  const pralSpoken =
+    analysis.pral && pralValue !== null
+      ? `${t(PRAL_LABEL_KEYS[analysis.pral.sign])}, ${
+          pralEstimated
+            ? t("kit.nutrient.about", { value: pralValue, unit: t("results.mEq") })
+            : `${pralValue} ${t("results.mEq")}`
+        }`
+      : null;
 
   const renderGauge = (g: (typeof GAUGES)[number], fit: DayFit) => (
     <Gauge
@@ -494,29 +510,18 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
           <Skeleton height={240} radius={22} />
         )}
 
-        {additive === "present" ? (
-          <Notice
-            tone="warning"
-            title={t("verdict.additive.present")}
-            message={t("results.additiveWhy")}
-            style={styles.notice}
-            testID="results-additive-present"
-          />
-        ) : null}
-        {additive === "present" && phosphorusEstimated ? (
-          <Notice
-            tone="warning"
-            message={t("barcode.phosphorusHigher")}
-            style={styles.notice}
-            testID="results-phosphorus-higher"
-          />
-        ) : null}
+        <PhosphateNotices
+          additive={additive}
+          phosphorusEstimated={phosphorusEstimated}
+          testIDPrefix="results"
+          style={styles.notice}
+        />
 
         <Card variant="sunk" padding="none" style={styles.facts}>
           <View
             style={styles.factRow}
             accessible
-            accessibilityLabel={`${t("results.acidLoadPral")}: ${pralText ?? t("verdict.notAvailable")}`}
+            accessibilityLabel={`${t("results.acidLoadPral")}: ${pralSpoken ?? t("verdict.notAvailable")}`}
           >
             <AppText variant="body" color="inkSecondary">
               {t("results.acidLoadPral")}

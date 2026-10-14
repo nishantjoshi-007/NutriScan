@@ -2,7 +2,9 @@ import barcodeService, {
   BarcodeLookupError,
   OFF_PRODUCT_URL,
   OFF_USER_AGENT,
+  combineLabelAndEstimate,
   mapEstimatedNutriments,
+  mapLabelNutriments,
   mapNutriments,
 } from "../barcodeService";
 
@@ -288,5 +290,110 @@ describe("barcodeService.lookup", () => {
     expect((await lookupError("0021000604113")).kind).toBe("invalid_response");
     mockFetch.mockResolvedValueOnce(jsonResponse({ status: 1, product: { nutriments: "none" } }));
     expect((await lookupError("0021000604113")).kind).toBe("invalid_response");
+  });
+});
+
+describe("barcodeService energy in kJ and sanity caps", () => {
+  const withNutriments = (nutriments: Record<string, unknown>, estimated?: unknown) => ({
+    ...cheese,
+    product: {
+      ...cheese.product,
+      nutriments,
+      ...(estimated !== undefined ? { nutriments_estimated: estimated } : {}),
+    },
+  });
+
+  test("a kJ-only label gives kcal from energy-kj_100g ÷ 4.184, as a label value", async () => {
+    // 1,322 kJ ÷ 4.184 = 315.97 → 316.0 kcal. No AI is needed for energy.
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(withNutriments({ "energy-kj_100g": 1322, proteins_100g: 15.8 }, { "energy-kcal_100g": 200 }))
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.kcal).toEqual({ amount: 316, source: "label" });
+  });
+
+  test("energy_100g counts as kJ only when energy_unit says so; kcal wins when printed", () => {
+    expect(mapNutriments({ energy_100g: 418.4, energy_unit: "kJ" }).kcal).toBe(100);
+    expect(mapNutriments({ energy_100g: 418.4 }).kcal).toBeNull();
+    expect(mapNutriments({ energy_100g: 100, energy_unit: "kcal" }).kcal).toBeNull();
+    expect(mapNutriments({ "energy-kcal_100g": 120, "energy-kj_100g": 1322 }).kcal).toBe(120);
+  });
+
+  test("a 450,000 mg potassium label value (a contributor's unit error) is unknown, never shown", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(withNutriments({ ...cheese.product.nutriments, potassium_100g: 450 }))
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.potassium_mg).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100gAmounts.potassium_mg).toBeNull();
+    // The rest of the label is untouched.
+    expect(product.per100g.sodium_mg).toEqual({ amount: 1210, source: "label" });
+  });
+
+  test("an over-cap label value is filled by OFF's estimate when that one is plausible", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(withNutriments({ ...cheese.product.nutriments, potassium_100g: 450 }, { potassium_100g: 0.2 }))
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.potassium_mg).toEqual({ amount: 200, source: "off_estimate" });
+  });
+
+  test("caps per 100 g: sodium 39,500, K 20,000, P 5,000, Ca 10,000, Mg 5,000 mg; 900 kcal", () => {
+    const over = mapLabelNutriments({
+      sodium_100g: 39.6,
+      potassium_100g: 20.1,
+      phosphorus_100g: 5.1,
+      calcium_100g: 10.1,
+      magnesium_100g: 5.1,
+      "energy-kcal_100g": 901,
+    });
+    expect(Object.values(over).every((v) => v === null)).toBe(true);
+    const atCap = mapLabelNutriments({
+      sodium_100g: 39.5,
+      potassium_100g: 20,
+      phosphorus_100g: 5,
+      calcium_100g: 10,
+      magnesium_100g: 5,
+      "energy-kcal_100g": 900,
+    });
+    expect(atCap).toMatchObject({
+      sodium_mg: 39_500,
+      potassium_mg: 20_000,
+      phosphorus_mg: 5_000,
+      calcium_mg: 10_000,
+      magnesium_mg: 5_000,
+      kcal: 900,
+    });
+    // Salt-only labels go through the same sodium cap (100 g salt = 40,000 mg sodium, over it).
+    expect(mapLabelNutriments({ salt_100g: 100 }).sodium_mg).toBeNull();
+  });
+
+  test("protein + carbs + fat over 105 g makes all three unknown; up to 105 g is kept", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(
+        withNutriments({ ...cheese.product.nutriments, proteins_100g: 40, carbohydrates_100g: 50, fat_100g: 20 })
+      )
+    );
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.protein_g).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100g.carbs_g).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100g.fat_g).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100g.kcal).toEqual({ amount: 316, source: "label" });
+
+    expect(mapLabelNutriments({ proteins_100g: 40, carbohydrates_100g: 45, fat_100g: 20 })).toMatchObject({
+      protein_g: 40,
+      carbs_g: 45,
+      fat_g: 20,
+    });
+  });
+
+  test("an OFF-estimated macro that breaks the merged sum is dropped; the label's macros stay", () => {
+    const merged = combineLabelAndEstimate(
+      { ...mapNutriments({}), protein_g: 30, carbs_g: 60 },
+      { ...mapNutriments({}), fat_g: 30 }
+    );
+    expect(merged.protein_g).toEqual({ amount: 30, source: "label" });
+    expect(merged.carbs_g).toEqual({ amount: 60, source: "label" });
+    expect(merged.fat_g).toEqual({ amount: null, source: "unknown" });
   });
 });

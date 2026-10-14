@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
 import type { GestureResponderEvent } from "react-native";
-import { PINCH_RANGE_RATIO, useCameraZoom, type CameraZoomOptions } from "../useCameraZoom";
+import { PINCH_PRESS_GRACE_MS, PINCH_RANGE_RATIO, useCameraZoom, type CameraZoomOptions } from "../useCameraZoom";
 
 /** A synthetic touch event with fingers at these x positions (same y). */
 function touches(...xs: number[]): GestureResponderEvent {
@@ -157,5 +157,57 @@ describe("useCameraZoom", () => {
     await nextFrame();
     expect(result.current.zoom).toBe(0.1);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test("isPinching: on from the second finger until the grace time after the last finger lifts", async () => {
+    const { result } = await setup();
+    const h = result.current.touchHandlers;
+    expect(result.current.isPinching()).toBe(false);
+    await act(async () => {
+      h.onTouchStart(touches(100));
+    });
+    expect(result.current.isPinching()).toBe(false); // one finger is a tap, not a pinch
+    await act(async () => {
+      h.onTouchStart(touches(100, 200));
+    });
+    expect(result.current.isPinching()).toBe(true);
+    await act(async () => {
+      h.onTouchEnd(touches(100)); // one finger still down: the same pinch
+    });
+    expect(result.current.isPinching()).toBe(true);
+    await act(async () => {
+      h.onTouchEnd(touches());
+    });
+    expect(result.current.isPinching()).toBe(true); // the grace time
+    await act(async () => {
+      jest.advanceTimersByTime(PINCH_PRESS_GRACE_MS + 1);
+    });
+    expect(result.current.isPinching()).toBe(false);
+  });
+
+  test("a cancelled touch ends the pinch too", async () => {
+    const { result } = await setup();
+    const h = result.current.touchHandlers;
+    await act(async () => {
+      h.onTouchStart(touches(100, 200));
+      h.onTouchCancel(touches());
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(PINCH_PRESS_GRACE_MS + 1);
+    });
+    expect(result.current.isPinching()).toBe(false);
+  });
+
+  test("unlessPinching drops presses during a pinch and passes them through otherwise", async () => {
+    const press = jest.fn();
+    const { result } = await setup();
+    const guarded = result.current.unlessPinching(press);
+    guarded();
+    expect(press).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      result.current.touchHandlers.onTouchStart(touches(100, 200));
+    });
+    guarded();
+    expect(press).toHaveBeenCalledTimes(1);
   });
 });

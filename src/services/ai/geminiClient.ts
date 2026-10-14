@@ -32,6 +32,11 @@ export interface GenerateJsonOptions<T> {
    */
   thinkingLevel?: ThinkingLevel;
   timeoutMs?: number;
+  /**
+   * Retries after the first attempt for transient failures (network, 429, 5xx). Omitted =
+   * `config.gemini.maxRetries`; 0 = one attempt only (the barcode label estimate, which a screen waits on).
+   */
+  maxRetries?: number;
 }
 
 /** Thinking depth for Gemini 3 models. Flash-Lite cannot turn thinking fully off; `minimal` is the floor. */
@@ -160,7 +165,7 @@ async function assertOnline(): Promise<void> {
 
 /**
  * Call generateContent and return a validated object.
- * Retries transient failures (network, 429, 5xx) up to `config.gemini.maxRetries` times.
+ * Retries transient failures (network, 429, 5xx) up to `opts.maxRetries ?? config.gemini.maxRetries` times.
  */
 export async function generateJson<T>(opts: GenerateJsonOptions<T>): Promise<T> {
   const apiKey = config.gemini.apiKey;
@@ -170,7 +175,7 @@ export async function generateJson<T>(opts: GenerateJsonOptions<T>): Promise<T> 
   const url = config.gemini.generateContentUrl(opts.model ?? config.gemini.model);
   const body = JSON.stringify(buildGenerateContentBody(opts));
   const timeoutMs = opts.timeoutMs ?? config.gemini.timeoutMs;
-  const maxRetries = config.gemini.maxRetries;
+  const maxRetries = Math.max(0, Math.floor(opts.maxRetries ?? config.gemini.maxRetries));
 
   let lastError: AiError | null = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {

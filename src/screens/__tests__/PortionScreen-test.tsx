@@ -5,6 +5,7 @@ import PortionScreen from "../PortionScreen";
 import { NUTRIENT_KEYS } from "../../services/db/foodSchema";
 import type { Food, Nutrients } from "../../services/foodTableService";
 import type { ModelEstimate } from "../../types/analysis";
+import type { Per100gSources } from "../../utils/nutrientSources";
 
 const mockGetById = jest.fn();
 
@@ -294,7 +295,8 @@ describe("<PortionScreen /> estimates and labels", () => {
     expect(screen.getByTestId("portion-phosphorus-source").props.children).toBe("AI estimate");
     expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
     expect(screen.queryByTestId("portion-potassium-source")).toBeNull();
-    expect(screen.getAllByText(/≈/)).toHaveLength(1);
+    // The card, and the two "stays … up to" lines (worked out from the estimated phosphorus).
+    expect(screen.getAllByText(/≈/)).toHaveLength(3);
     // The verdict runs on the mixed set: phosphorus medium sets it.
     expect(screen.getByTestId("portion-verdict").props.accessibilityLabel).toMatch(/label and the estimated values/);
 
@@ -359,5 +361,81 @@ describe("<PortionScreen /> Gujarati", () => {
     // The segment and the footer summary both name the chosen portion.
     expect(screen.getAllByText("2 નંગ")).toHaveLength(2);
     expect(screen.getByText("પરિણામ જુઓ")).toBeTruthy();
+  });
+});
+
+describe("<PortionScreen /> estimated inputs on derived lines and additive notes", () => {
+  const sources = (over: Per100gSources): Per100gSources => ({
+    kcal: "label",
+    protein_g: "label",
+    carbs_g: "label",
+    fat_g: "label",
+    potassium_mg: "label",
+    phosphorus_mg: "label",
+    sodium_mg: "label",
+    calcium_mg: "label",
+    magnesium_mg: "label",
+    ...over,
+  });
+  const product = (over: Partial<ModelEstimate>): ModelEstimate => ({
+    ...label,
+    per100g: { ...label.per100g, phosphorus_mg: 820, magnesium_mg: 20 },
+    ...over,
+  });
+  const renderLabel = (modelEstimate: ModelEstimate) =>
+    render(
+      <PortionScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          suggestedGrams: 19,
+          modelEstimate,
+          source: "barcode",
+          barcode: "0021000604113",
+        })}
+      />
+    );
+
+  test("the stays-low / medium lines read ≈ (spoken 'about') when K, P or Na is estimated", async () => {
+    const screen = await renderLabel(product({ per100gSources: sources({ phosphorus_mg: "off_estimate" }) }));
+    const low = await screen.findByTestId("portion-stay-low");
+    expect(low).toHaveTextContent("Stays low in potassium, phosphorus and sodium up to: ≈10 g");
+    expect(low.props.accessibilityLabel).toBe("Stays low in potassium, phosphorus and sodium up to: about 10 g");
+    expect(screen.getByTestId("portion-stay-medium")).toHaveTextContent("Stays at medium or below up to: ≈20 g");
+  });
+
+  test("an estimate that is not an input of the lines (calcium) leaves them exact", async () => {
+    const screen = await renderLabel(product({ per100gSources: sources({ calcium_mg: "ai_estimate" }) }));
+    const low = await screen.findByTestId("portion-stay-low");
+    expect(low).toHaveTextContent("Stays low in potassium, phosphorus and sodium up to: 10 g");
+    expect(low.props.accessibilityLabel).toBe("Stays low in potassium, phosphorus and sodium up to: 10 g");
+    expect(screen.getByTestId("portion-stay-medium")).toHaveTextContent("Stays at medium or below up to: 20 g");
+  });
+
+  test("estimated phosphorus with listed phosphate additives shows both notes, as on Results", async () => {
+    const screen = await renderLabel(product({ per100gSources: sources({ phosphorus_mg: "ai_estimate" }) }));
+    expect(await screen.findByTestId("portion-additive-present")).toBeTruthy();
+    expect(screen.getByText("Contains phosphate additive")).toBeTruthy();
+    expect(
+      screen.getByText("Phosphorus may be higher: this estimate may not include the phosphate additives on the label.")
+    ).toBeTruthy();
+    expect(screen.getByTestId("portion-phosphorus-higher")).toBeTruthy();
+  });
+
+  test("no note when phosphorus is printed", async () => {
+    const screen = await renderLabel(product({ per100gSources: sources({ magnesium_mg: "ai_estimate" }) }));
+    expect(await screen.findByTestId("portion-preview")).toBeTruthy();
+    expect(screen.queryByTestId("portion-additive-present")).toBeNull();
+    expect(screen.queryByTestId("portion-phosphorus-higher")).toBeNull();
+  });
+
+  test("no note when no phosphate additive is listed", async () => {
+    const screen = await renderLabel(
+      product({ ingredients: ["Milk, salt, enzymes"], per100gSources: sources({ phosphorus_mg: "ai_estimate" }) })
+    );
+    expect(await screen.findByTestId("portion-preview")).toBeTruthy();
+    expect(screen.queryByTestId("portion-additive-present")).toBeNull();
+    expect(screen.queryByTestId("portion-phosphorus-higher")).toBeNull();
   });
 });

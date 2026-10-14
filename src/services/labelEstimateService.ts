@@ -15,6 +15,11 @@
  *   person. The product name, brand and ingredients come from Open Food Facts contributors, so they are
  *   quoted as data, not instructions.
  * - Request settings as in recognitionService: `thinkingLevel` from config (`minimal`), no temperature.
+ *   A short wait: `config.gemini.labelEstimateTimeoutMs` (20 s) and no retries (`maxRetries: 0`),
+ *   because the result screen is already showing and "Use this" waits for the answer.
+ * - The answer goes through the same physical limits per 100 g as the label (`capPer100g`): a value
+ *   over its cap is unknown, never shown, and an estimated macro that pushes protein + carbs + fat
+ *   over 105 g with the label's own macros is dropped (`dropInconsistentEstimates`).
  *
  * This is an optional improvement on numbers already on screen. Any failure (offline, AiError, an
  * answer that fails the schema) leaves the gaps unknown ("Not available"); it never throws and never
@@ -28,6 +33,8 @@ import { logger } from "../utils/logger";
 import {
   ESTIMATE_TRIGGER_KEYS,
   PER100G_KEYS,
+  capPer100g,
+  dropInconsistentEstimates,
   fillUnknown,
   unknownKeys,
   type Per100gKey,
@@ -142,11 +149,13 @@ export class LabelEstimateService {
         temperature: null,
         thinkingLevel: config.gemini.thinkingLevel,
         timeoutMs: config.gemini.labelEstimateTimeoutMs,
+        maxRetries: 0,
       });
       // Only the requested keys, and only into unknown slots (fillUnknown never touches a known value).
       const asked: Partial<Record<Per100gKey, number | null>> = {};
       for (const key of keys) asked[key] = (estimatedPer100g as Partial<Record<Per100gKey, number | null>>)[key];
-      return { per100g: fillUnknown(input.per100g, asked, "ai_estimate"), status: "estimated", requestedKeys: keys };
+      const per100g = dropInconsistentEstimates(fillUnknown(input.per100g, capPer100g(asked), "ai_estimate"));
+      return { per100g, status: "estimated", requestedKeys: keys };
     } catch (error) {
       logger.warn(
         "Label estimate unavailable",

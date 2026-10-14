@@ -59,14 +59,38 @@ describe("buildFacts: per-value estimates on a label (D-060)", () => {
     expect(facts).toContain("potassium 310 mg (estimated) (per-portion band: high)");
     expect(facts).toContain("phosphorus 120 mg (estimated) (per-portion band: medium)");
     expect(facts).toContain("sodium 420 mg (per-portion band: medium)");
+    // Magnesium is not one of the facts' values, but PRAL uses it, so it is named too.
     expect(facts).toContain(
-      "Potassium and phosphorus are estimates from the ingredient list, not printed on the label."
+      "Potassium, phosphorus and magnesium are estimates from the ingredient list, not printed on the label."
     );
-    // Magnesium is not one of the facts' values, so it is not named.
-    expect(facts).not.toMatch(/magnesium/i);
+    expect(facts).toContain("Added to the person's usual day (partly estimated): ");
+    expect(facts).toContain("Acid load (PRAL) (partly estimated): acid-forming.");
     expect(buildExplanationPrompt(input({ numbersSource: "label", estimatedKeys: ["phosphorus_mg"] }))).toContain(
       "- Say which values are estimates from the ingredient list."
     );
+  });
+
+  test("only calcium or magnesium estimated: the PRAL line and the source line still say so", () => {
+    const facts = buildFacts(input({ numbersSource: "label", estimatedKeys: ["calcium_mg", "magnesium_mg"] }));
+    expect(facts).toContain("the numbers come from the package label, except the estimated values named below");
+    expect(facts).toContain("Calcium and magnesium are estimates from the ingredient list, not printed on the label.");
+    expect(facts).toContain("Acid load (PRAL) (partly estimated): acid-forming.");
+    // The day fit uses neither, so it stays unmarked; the headline values stay plain.
+    expect(facts).toContain("Added to the person's usual day: ");
+    expect(facts).not.toContain("(estimated)");
+    expect(buildExplanationPrompt(input({ numbersSource: "label", estimatedKeys: ["magnesium_mg"] }))).toContain(
+      "- Say which values are estimates from the ingredient list."
+    );
+    // No digits added: the answer checks still only allow the facts' numbers.
+    expect(numbersIn(facts)).toEqual(numbersIn(buildFacts(input({ numbersSource: "label" }))));
+  });
+
+  test("a day-fit input estimated marks the day line; PRAL unknown stays unmarked", () => {
+    const facts = buildFacts(input({ numbersSource: "label", estimatedKeys: ["sodium_mg"], pral: null }));
+    expect(facts).toContain("Added to the person's usual day (partly estimated): ");
+    expect(facts).toContain("Acid load (PRAL): not known.");
+    const exact = buildFacts(input({ numbersSource: "label", estimatedKeys: [] }));
+    expect(exact).not.toContain("partly estimated");
   });
 
   test("one estimated value reads 'is an estimate'; none leaves the label line unchanged", () => {

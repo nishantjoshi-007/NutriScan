@@ -127,6 +127,38 @@ describe("generateJson", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  test("a per-call maxRetries: 0 makes one attempt only (503, 429 and network alike)", async () => {
+    fetchMock.mockResolvedValue(response(503, {}));
+    await expect(generateJson({ schema: Schema, prompt: "p", maxRetries: 0 })).rejects.toMatchObject({
+      kind: "server",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockReset().mockResolvedValue(response(429, {}));
+    await expect(generateJson({ schema: Schema, prompt: "p", maxRetries: 0 })).rejects.toMatchObject({
+      kind: "rate_limit",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockReset().mockRejectedValue(new TypeError("Network request failed"));
+    await expect(generateJson({ schema: Schema, prompt: "p", maxRetries: 0 })).rejects.toMatchObject({
+      kind: "network",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a per-call maxRetries overrides the config either way; it is not sent to the API", async () => {
+    fetchMock.mockResolvedValue(response(503, {}));
+    await expect(generateJson({ schema: Schema, prompt: "p", maxRetries: 1 })).rejects.toMatchObject({
+      kind: "server",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).not.toHaveProperty("maxRetries");
+    expect(JSON.stringify(buildGenerateContentBody({ schema: Schema, prompt: "p", maxRetries: 0 }))).not.toMatch(
+      /maxRetries/
+    );
+  });
+
   test("does not retry configuration errors", async () => {
     fetchMock.mockResolvedValueOnce(
       response(400, { error: { message: "API key not valid. Please pass a valid API key." } })

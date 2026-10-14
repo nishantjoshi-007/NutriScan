@@ -563,6 +563,40 @@ describe("<ResultsScreen /> label with estimated values (D-060)", () => {
     expect(screen.getByLabelText("Calcium: 114 mg")).toBeTruthy();
   });
 
+  test("PRAL reads ≈ (spoken 'about') when any of its inputs is estimated", async () => {
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    const value = await screen.findByTestId("results-pral");
+    expect(value.props.children).toBe("Acid-forming · ≈4.3 mEq");
+    expect(screen.getByLabelText("Acid load (PRAL): Acid-forming, about 4.3 mEq")).toBeTruthy();
+    expect(
+      screen.getByText("Phosphorus may be higher: this estimate may not include the phosphate additives on the label.")
+    ).toBeTruthy();
+  });
+
+  test("PRAL reads ≈ when only magnesium (not a headline value) is estimated", async () => {
+    const onlyMagnesium: ModelEstimate = {
+      ...mixed,
+      per100gSources: { ...mixed.per100gSources, phosphorus_mg: "label" },
+    };
+    const screen = await render(
+      <ResultsScreen navigation={makeNavigation()} route={routeOf({ ...params, modelEstimate: onlyMagnesium })} />
+    );
+    expect((await screen.findByTestId("results-pral")).props.children).toMatch(/≈/);
+    expect(screen.getByTestId("results-phosphorus").props.accessibilityLabel).toBe("Phosphorus, 156 mg, Medium");
+  });
+
+  test("PRAL stays exact when every input is printed on the label", async () => {
+    const exact: ModelEstimate = {
+      ...mixed,
+      per100gSources: { ...mixed.per100gSources, phosphorus_mg: "label", magnesium_mg: "label" },
+    };
+    const screen = await render(
+      <ResultsScreen navigation={makeNavigation()} route={routeOf({ ...params, modelEstimate: exact })} />
+    );
+    expect((await screen.findByTestId("results-pral")).props.children).not.toMatch(/≈/);
+    expect(screen.queryByTestId("results-phosphorus-higher")).toBeNull();
+  });
+
   test("the explanation is told which values are estimates", async () => {
     const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
     expect(await screen.findByText("American slices")).toBeTruthy();

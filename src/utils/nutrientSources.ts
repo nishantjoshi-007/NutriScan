@@ -39,6 +39,70 @@ export type SourcedPer100g = Record<Per100gKey, SourcedAmount>;
 export type Per100gAmounts = { [K in Per100gKey]: number | null };
 export type Per100gSources = Partial<Record<Per100gKey, NutrientSource>>;
 
+/**
+ * Physical limits per 100 g, for every layer (label, OFF's estimate, the AI estimate): a value above
+ * its cap is a data error (a contributor typing mg into a g field, a model slip) and becomes unknown,
+ * never shown. Sodium: pure salt is 39.3 g sodium per 100 g. Potassium, phosphorus, calcium and
+ * magnesium: well above ordinary foods (dried fruit and spices stay under 5 g K, milk powders under
+ * 1.5 g P), so a contributor's unit slip (mg typed as g) is caught. A potassium-chloride salt
+ * substitute (about 52 g K per 100 g) is over the cap too and reads "Not available": a missing value
+ * is the safe error, a wrong one is not. Energy: pure fat. Macros: 100 g of anything.
+ */
+export const PER_100G_MAX: Readonly<Record<Per100gKey, number>> = Object.freeze({
+  kcal: 900,
+  protein_g: 100,
+  carbs_g: 100,
+  fat_g: 100,
+  potassium_mg: 20_000,
+  phosphorus_mg: 5_000,
+  sodium_mg: 39_500,
+  calcium_mg: 10_000,
+  magnesium_mg: 5_000,
+});
+
+/** Protein + carbohydrate + fat can exceed 100 g per 100 g only by rounding on the label. */
+export const MACRO_SUM_MAX_G = 105;
+export const MACRO_KEYS: readonly Per100gKey[] = ["protein_g", "carbs_g", "fat_g"];
+
+/**
+ * One layer's values with the physical limits applied: a value over its cap becomes null, and when
+ * protein + carbs + fat (the known ones) add up to more than `MACRO_SUM_MAX_G`, all three are null:
+ * at least one is wrong and there is no telling which.
+ */
+export function capPer100g<T extends Partial<Record<Per100gKey, Amount>>>(values: T): T {
+  const out = { ...values };
+  for (const key of PER100G_KEYS) {
+    const v = out[key];
+    if (typeof v === "number" && v > PER_100G_MAX[key]) (out as Record<Per100gKey, Amount>)[key] = null;
+  }
+  const sum = MACRO_KEYS.reduce((total, key) => {
+    const v = out[key];
+    return total + (isUsableAmount(v) ? v : 0);
+  }, 0);
+  if (sum > MACRO_SUM_MAX_G) {
+    for (const key of MACRO_KEYS) if (key in out) (out as Record<Per100gKey, Amount>)[key] = null;
+  }
+  return out;
+}
+
+/**
+ * After layers are merged: when the macros together exceed `MACRO_SUM_MAX_G`, the estimated ones are
+ * dropped back to unknown (each layer passed `capPer100g` alone, so the label's own values are
+ * consistent; an estimate that breaks the sum is the one that goes).
+ */
+export function dropInconsistentEstimates(values: SourcedPer100g): SourcedPer100g {
+  const sum = MACRO_KEYS.reduce((total, key) => {
+    const v = values[key].amount;
+    return total + (isUsableAmount(v) ? v : 0);
+  }, 0);
+  if (sum <= MACRO_SUM_MAX_G) return values;
+  const out = { ...values };
+  for (const key of MACRO_KEYS) {
+    if (isEstimatedSource(out[key].source)) out[key] = { amount: null, source: "unknown" };
+  }
+  return out;
+}
+
 /** OFF's or the model's estimate: shown with "≈" and a source tag. */
 export function isEstimatedSource(source: NutrientSource | undefined): source is "off_estimate" | "ai_estimate" {
   return source === "off_estimate" || source === "ai_estimate";

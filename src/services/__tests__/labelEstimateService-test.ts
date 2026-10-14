@@ -219,10 +219,36 @@ describe("labelEstimateService.fillGaps", () => {
     expect(result.per100g.phosphorus_mg).toEqual({ amount: null, source: "unknown" });
   });
 
-  test("a server error after retries leaves the gaps unknown", async () => {
+  test("a server error leaves the gaps unknown after one attempt (no retries, 20 s timeout)", async () => {
+    const timeout = jest.spyOn(AbortSignal, "timeout");
     fetchMock.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) } as unknown as Response);
     const result = await labelEstimateService.fillGaps(input());
     expect(result.status).toBe("failed");
     expect(result.per100g).toEqual(cheese);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(timeout).toHaveBeenCalledWith(20_000);
+  });
+
+  test("an estimate over the physical cap per 100 g is unknown, never shown", async () => {
+    fetchMock.mockResolvedValueOnce(okResponse({ estimatedPer100g: { phosphorus_mg: 6000, magnesium_mg: 20 } }));
+    const result = await labelEstimateService.fillGaps(input());
+    expect(result.status).toBe("estimated");
+    expect(result.per100g.phosphorus_mg).toEqual({ amount: null, source: "unknown" });
+    expect(result.per100g.magnesium_mg).toEqual({ amount: 20, source: "ai_estimate" });
+  });
+
+  test("an estimated macro that takes protein + carbs + fat over 105 g is dropped; label macros stay", async () => {
+    const noFat = clone(cheese);
+    noFat.fat_g = { amount: null, source: "unknown" };
+    fetchMock.mockResolvedValueOnce(
+      okResponse({ estimatedPer100g: { fat_g: 90, phosphorus_mg: 820, magnesium_mg: null } })
+    );
+    const result = await labelEstimateService.fillGaps(input({ per100g: noFat }));
+    expect(result.requestedKeys).toContain("fat_g");
+    // 15.8 + 10.5 (label) + 90 (AI) = 116.3 g > 105 g.
+    expect(result.per100g.fat_g).toEqual({ amount: null, source: "unknown" });
+    expect(result.per100g.protein_g).toEqual({ amount: 15.8, source: "label" });
+    expect(result.per100g.carbs_g).toEqual({ amount: 10.5, source: "label" });
+    expect(result.per100g.phosphorus_mg).toEqual({ amount: 820, source: "ai_estimate" });
   });
 });

@@ -107,7 +107,9 @@ type Problem = "capture" | "gallery" | null;
  * with gallery, the raised shutter and barcode. A photo goes straight to dish confirmation.
  * Photo analysis needs the network (D-036): offline, the shutter and gallery are off with a notice.
  * Two fingers anywhere on the viewfinder pinch to zoom (D-060, `useCameraZoom`); the zoom goes back
- * to none each time the screen gains focus, and a short readout shows the level while it changes.
+ * to none each time the screen gains focus and on flip, and a short readout shows the level while it
+ * changes. A press on a control while a pinch is in progress (or just after) is ignored, so a pinch
+ * that starts or ends on Back or the shutter does not leave the screen or take a photo.
  */
 export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
   const { t } = useTranslation();
@@ -138,7 +140,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
       setZoomShown(false);
     }, ZOOM_READOUT_MS);
   };
-  const { zoom, touchHandlers, reset: resetZoom } = useCameraZoom({ onChange: showZoom });
+  const { zoom, touchHandlers, reset: resetZoom, isPinching, unlessPinching } = useCameraZoom({ onChange: showZoom });
 
   useEffect(
     () => () => {
@@ -296,7 +298,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
         </View>
 
         <View style={[styles.top, { top: insets.top + 8 }]}>
-          <BackButton onPress={goBack} onDark />
+          <BackButton onPress={unlessPinching(goBack)} onDark />
           <View style={styles.topRight}>
             <IconButton
               symbol="torch"
@@ -305,7 +307,7 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
               accessibilityLabel={t("camera.torch")}
               checked={torch}
               disabled={starting}
-              onPress={() => setTorch((on) => !on)}
+              onPress={unlessPinching(() => setTorch((on) => !on))}
               style={torch ? styles.torchOn : undefined}
               testID="camera-torch"
             />
@@ -315,10 +317,12 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
               color={theme.colors.onDock}
               accessibilityLabel={t("camera.flip")}
               disabled={starting}
-              onPress={() => {
+              onPress={unlessPinching(() => {
                 setTorch(false);
+                // The other camera has its own zoom range; start it unzoomed.
+                resetZoom();
                 setFacing((current) => (current === "back" ? "front" : "back"));
-              }}
+              })}
               testID="camera-flip"
             />
           </View>
@@ -360,18 +364,20 @@ export default function CameraScreen({ navigation }: ScreenProps<"Camera">) {
         accessibilityLabel={t("camera.toolbar")}
         shutterLabel={t("camera.takePhoto")}
         shutterDisabled={shutterOff}
-        onShutter={() => void takePhoto()}
+        onShutter={() => {
+          if (!isPinching()) void takePhoto();
+        }}
         left={{
           label: t("camera.gallery"),
           symbol: "gallery",
-          onPress: () => void pickFromGallery(),
+          onPress: unlessPinching(() => void pickFromGallery()),
           disabled: !online,
           testID: "camera-gallery",
         }}
         right={{
           label: t("camera.barcode"),
           symbol: "barcode",
-          onPress: () => navigation.navigate("Barcode"),
+          onPress: unlessPinching(() => navigation.navigate("Barcode")),
           testID: "camera-barcode",
         }}
         testID="camera-dock"

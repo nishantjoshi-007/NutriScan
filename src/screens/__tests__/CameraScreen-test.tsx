@@ -252,6 +252,59 @@ describe("<CameraScreen /> pinch to zoom (D-060)", () => {
   });
 });
 
+describe("<CameraScreen /> pinch vs presses (D-060)", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("a pinch starting on Back does not navigate, nor does the lift that ends it", async () => {
+    const navigation = makeNavigation();
+    const screen = await render(<CameraScreen navigation={navigation} route={route} />);
+    const viewfinder = screen.getByTestId("camera-viewfinder");
+    const back = screen.getByLabelText("Back");
+
+    // One finger lands on Back, the second on the viewfinder: the touches bubble to the pinch layer.
+    await fireEvent(back, "touchStart", fingers(20, 220));
+    await fireEvent(viewfinder, "touchMove", fingers(10, 300));
+    await fireEvent.press(back);
+    expect(navigation.goBack).not.toHaveBeenCalled();
+
+    // Fingers up: the release over Back right after the pinch is still not a tap.
+    await fireEvent(viewfinder, "touchEnd", fingers());
+    await fireEvent.press(back);
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    // The shutter and the dock are guarded the same way.
+    await fireEvent.press(screen.getByTestId("camera-barcode"));
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+    });
+    await fireEvent.press(back);
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  test("flip resets the zoom to none", async () => {
+    const screen = await render(<CameraScreen navigation={makeNavigation()} route={route} />);
+    const viewfinder = screen.getByTestId("camera-viewfinder");
+    await fireEvent(viewfinder, "touchStart", fingers(100, 200));
+    await fireEvent(viewfinder, "touchMove", fingers(50, 250));
+    await fireEvent(viewfinder, "touchEnd", fingers());
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockCamera.props.zoom).toBeCloseTo(0.5);
+
+    await fireEvent.press(screen.getByTestId("camera-flip"));
+    expect(mockCamera.props.facing).toBe("front");
+    expect(mockCamera.props.zoom).toBe(0);
+  });
+});
+
 describe("<CameraScreen /> starting", () => {
   test("before the camera is ready the shutter, torch and flip are off", async () => {
     mockCamera.autoReady = false;

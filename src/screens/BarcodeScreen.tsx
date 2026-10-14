@@ -141,7 +141,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   const [ready, setReady] = useState(false);
   const [mountFailed, setMountFailed] = useState(false);
   // Two fingers anywhere on the viewfinder pinch to zoom (D-060); the zoom resets when the screen opens.
-  const { zoom, touchHandlers, reset: resetZoom } = useCameraZoom();
+  const { zoom, touchHandlers, reset: resetZoom, unlessPinching } = useCameraZoom();
   useFocusEffect(
     useCallback(() => {
       resetZoom();
@@ -368,7 +368,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
         </View>
 
         <View style={[styles.top, { top: insets.top + 6 }]}>
-          <BackButton onPress={goBack} onDark />
+          <BackButton onPress={unlessPinching(goBack)} onDark />
           <IconButton
             symbol="torch"
             variant="overlay"
@@ -376,7 +376,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
             accessibilityLabel={t("barcode.torch")}
             checked={torch}
             disabled={starting}
-            onPress={() => setTorch((on) => !on)}
+            onPress={unlessPinching(() => setTorch((on) => !on))}
             style={torch ? styles.torchOn : undefined}
             testID="barcode-torch"
           />
@@ -384,7 +384,14 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
 
         <View style={[styles.foot, { bottom: insets.bottom + 30 }]}>
           {online ? (
-            <Button label={t("barcode.typeInstead")} symbol="type" variant="secondary" size="sm" onPress={typeName} />
+            <Button
+              label={t("barcode.typeInstead")}
+              symbol="type"
+              variant="secondary"
+              size="sm"
+              onPress={unlessPinching(typeName)}
+              testID="barcode-type"
+            />
           ) : (
             <Notice
               tone="warning"
@@ -438,12 +445,31 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   const theme = useAppTheme();
   const styles = useStyles();
   const online = useIsOnline();
-  const [estimated, setEstimated] = useState<SourcedPer100g | null>(null);
-  const wantsEstimate = online && estimated === null && needsAiEstimate(product);
+  /** The AI estimate's answer (unchanged values when it failed), for the product it was asked for. */
+  const [estimated, setEstimated] = useState<{ code: string; per100g: SourcedPer100g } | null>(null);
+  /**
+   * The product an estimate was started for. Set the first time the product is shown online and never
+   * cleared, so an offline → online flap neither starts a second call nor drops the running one.
+   * Adjusted during render (React's "storing information from previous renders"), not in an effect.
+   */
+  const [estimateFor, setEstimateFor] = useState<string | null>(null);
+  if (online && estimateFor !== product.code && needsAiEstimate(product)) setEstimateFor(product.code);
+  /** Ref guard: one call per product even if the effect runs again (dev double effects, re-renders). */
+  const startedFor = useRef<string | null>(null);
+  /** False once the view is gone (Scan again, Back): a late answer is dropped. */
+  const mounted = useRef(true);
 
   useEffect(() => {
-    if (!wantsEstimate) return;
-    let cancelled = false;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (estimateFor !== product.code || startedFor.current === product.code) return;
+    startedFor.current = product.code;
+    const code = product.code;
     const run = async () => {
       const result = await labelEstimateService.fillGaps({
         productName: product.name,
@@ -451,16 +477,15 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
         ingredientsText: product.ingredientsText,
         per100g: product.per100g,
       });
-      if (!cancelled) setEstimated(result.per100g);
+      if (mounted.current) setEstimated({ code, per100g: result.per100g });
     };
     void run();
-    return () => {
-      cancelled = true;
-    };
-  }, [wantsEstimate, product]);
+  }, [estimateFor, product]);
 
-  const estimating = wantsEstimate;
-  const per100g = estimated ?? product.per100g;
+  const answer = estimated?.code === product.code ? estimated.per100g : null;
+  // fillGaps never throws, so a started estimate always ends with an answer (estimated or unchanged).
+  const estimating = estimateFor === product.code && answer === null;
+  const per100g = answer ?? product.per100g;
   const values = amountsOf(per100g);
   const grams = product.servingGrams ?? 100;
   const amounts = scaleNutrients(
@@ -623,9 +648,13 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
 
       <FooterBar variant="attached" row>
         <Button label={t("barcode.scanAgain")} variant="secondary" onPress={onScanAgain} style={styles.footerButton} />
+        {/* Waits for the estimate (at most its 20 s timeout), so Portion and Results get the filled values. */}
         <Button
           label={t("barcode.useThis")}
+          accessibilityLabel={estimating ? `${t("barcode.useThis")}, ${t("barcode.estimating")}` : undefined}
           symbol="next"
+          loading={estimating}
+          disabled={estimating}
           onPress={() => onUse(product, per100g)}
           style={styles.footerButton}
           testID="barcode-use"

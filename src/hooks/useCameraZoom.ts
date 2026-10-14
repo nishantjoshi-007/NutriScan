@@ -20,6 +20,12 @@ import type { GestureResponderEvent, ViewProps } from "react-native";
  */
 export const PINCH_RANGE_RATIO = 4;
 
+/**
+ * After the last finger of a pinch lifts, presses on the controls stay ignored this long: the lift that
+ * ends a pinch over Back or the shutter must not count as a tap (D-060).
+ */
+export const PINCH_PRESS_GRACE_MS = 150;
+
 /** Two fingers closer than this (px) are treated as this far apart, so the ratio never divides by ~0. */
 const MIN_FINGER_DISTANCE = 1;
 
@@ -43,6 +49,13 @@ export interface CameraZoom {
   touchHandlers: CameraZoomTouchHandlers;
   /** Back to `initial` (the screen calls it on focus). */
   reset: () => void;
+  /**
+   * True from the moment a second finger lands until `PINCH_PRESS_GRACE_MS` after the last finger of
+   * that touch sequence lifts. Ref-backed: call it in event handlers, not during render.
+   */
+  isPinching: () => boolean;
+  /** Wraps a press handler so it does nothing while `isPinching()` (overlay controls, the dock). */
+  unlessPinching: <A extends unknown[]>(handler: (...args: A) => void) => (...args: A) => void;
 }
 
 type Point = { pageX: number; pageY: number };
@@ -66,6 +79,10 @@ export function useCameraZoom({ min = 0, max = 1, initial = 0, onChange }: Camer
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const frameRef = useRef<number | null>(null);
   const onChangeRef = useRef(onChange);
+  /** A second finger landed in the current touch sequence (cleared when every finger is up). */
+  const sequencePinchedRef = useRef(false);
+  /** When the last pinching sequence ended (ms, `Date.now()`); -Infinity before any. */
+  const pinchEndedAtRef = useRef(-Infinity);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -87,12 +104,24 @@ export function useCameraZoom({ min = 0, max = 1, initial = 0, onChange }: Camer
     onChangeRef.current?.(next);
   };
 
+  /** Track the pinch for `isPinching`: on at two fingers, off (with the grace clock) when all are up. */
+  const track = (touchCount: number) => {
+    if (touchCount >= 2) {
+      sequencePinchedRef.current = true;
+    } else if (touchCount === 0 && sequencePinchedRef.current) {
+      sequencePinchedRef.current = false;
+      pinchEndedAtRef.current = Date.now();
+    }
+  };
+
   /** (Re)start the baseline from the fingers now down: a finger added or lifted starts afresh. */
   const rebase = (touches: readonly Point[]) => {
+    track(touches.length);
     pinchRef.current = touches.length >= 2 ? { distance: fingerDistance(touches), zoom: latestRef.current } : null;
   };
 
   const move = (touches: readonly Point[]) => {
+    track(touches.length);
     if (touches.length < 2) {
       pinchRef.current = null;
       return;
@@ -118,8 +147,21 @@ export function useCameraZoom({ min = 0, max = 1, initial = 0, onChange }: Camer
     // A cancelled touch (the system took it) ends the pinch; the next move starts a new one.
     onTouchCancel: () => {
       pinchRef.current = null;
+      track(0);
     },
   };
+
+  const isPinching = useCallback(
+    () => sequencePinchedRef.current || Date.now() - pinchEndedAtRef.current < PINCH_PRESS_GRACE_MS,
+    []
+  );
+  const unlessPinching = useCallback(
+    <A extends unknown[]>(handler: (...args: A) => void) =>
+      (...args: A) => {
+        if (!isPinching()) handler(...args);
+      },
+    [isPinching]
+  );
 
   const reset = useCallback(() => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -131,5 +173,5 @@ export function useCameraZoom({ min = 0, max = 1, initial = 0, onChange }: Camer
     setZoom(start);
   }, [initial, min, max]);
 
-  return { zoom, touchHandlers, reset };
+  return { zoom, touchHandlers, reset, isPinching, unlessPinching };
 }

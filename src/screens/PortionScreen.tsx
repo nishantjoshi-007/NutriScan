@@ -18,10 +18,12 @@ import {
   type NumbersSource,
   type PortionLimit,
 } from "../utils/dishAnalysis";
-import { isUsableAmount } from "../utils/verdict";
+import { isUsableAmount, phosphateAdditiveFlag, type AdditiveFlag } from "../utils/verdict";
 import { estimatedKeys, isEstimatedSource, sourceTagKeyOf, type Per100gKey } from "../utils/nutrientSources";
 import { makeStyles } from "../theme/ThemeProvider";
+import PhosphateNotices from "../components/PhosphateNotices";
 import {
+  APPROX,
   AppText,
   Button,
   Card,
@@ -64,6 +66,7 @@ const useStyles = makeStyles((t) => ({
   cell: { flexBasis: "47%", flexGrow: 1 },
   verdict: { marginTop: t.spacing.lg },
   limits: { marginTop: t.spacing.md, gap: 4, marginHorizontal: 2 },
+  notice: { marginTop: 14 },
   footer: { flexDirection: "row", alignItems: "center", gap: t.spacing.md },
   summary: { flex: 1 },
 }));
@@ -206,16 +209,30 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
         : t("portion.choose");
   const summarySub = grams !== null ? `${formatNumber(grams)} ${t("common.units.g")}` : "";
 
-  const limitText = (limit: PortionLimit) =>
-    limit.kind === "grams" ? `${formatNumber(limit.grams)} ${t("common.units.g")}` : t(`portion.limit.${limit.kind}`);
-  const lowLimit = portionLimit(perHundred, "low");
-  const mediumLimit = portionLimit(perHundred, "medium");
-
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
   // Per-value sources: only a barcode label carries them (D-060).
   const valueSources = numbers === "label" ? modelEstimate?.per100gSources : undefined;
   const mixedCount = estimatedKeys(valueSources).length;
   const cardEstimate = (key: Per100gKey) => estimate || isEstimatedSource(valueSources?.[key]);
+
+  // The "stays low / medium up to" lines come from K, P and Na per 100 g: "≈" (spoken "about") when
+  // any of them is an estimate, like the cards.
+  const limitEstimated = (["potassium_mg", "phosphorus_mg", "sodium_mg"] as const).some(cardEstimate);
+  const limitText = (limit: PortionLimit, spoken = false) => {
+    if (limit.kind !== "grams") return t(`portion.limit.${limit.kind}`);
+    const value = formatNumber(limit.grams);
+    const unit = t("common.units.g");
+    if (!limitEstimated) return `${value} ${unit}`;
+    return spoken ? t("kit.nutrient.about", { value, unit }) : `${APPROX}${value} ${unit}`;
+  };
+  const lowLimit = portionLimit(perHundred, "low");
+  const mediumLimit = portionLimit(perHundred, "medium");
+
+  // A package label's phosphate additives, as on Results: shown here when phosphorus is an estimate,
+  // since the estimate may leave out what the additives add.
+  const additive: AdditiveFlag =
+    numbers === "label" ? phosphateAdditiveFlag(modelEstimate?.ingredients ?? null) : "unknown";
+  const phosphorusEstimated = numbers === "label" && isEstimatedSource(valueSources?.phosphorus_mg);
   const cardTag = (key: Per100gKey) => {
     const tagKey = sourceTagKeyOf(valueSources?.[key]);
     return tagKey ? t(tagKey) : undefined;
@@ -351,6 +368,14 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
                 testID="portion-protein"
               />
             </View>
+            {phosphorusEstimated ? (
+              <PhosphateNotices
+                additive={additive}
+                phosphorusEstimated={phosphorusEstimated}
+                testIDPrefix="portion"
+                style={styles.notice}
+              />
+            ) : null}
             <VerdictBlock
               band={analysis.verdict.overall}
               drivers={analysis.verdict.drivers}
@@ -360,10 +385,20 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
               testID="portion-verdict"
             />
             <View style={styles.limits} testID="portion-limits">
-              <AppText variant="bodySmall" color="inkSecondary">
+              <AppText
+                variant="bodySmall"
+                color="inkSecondary"
+                accessibilityLabel={t("portion.stayLow", { amount: limitText(lowLimit, true) })}
+                testID="portion-stay-low"
+              >
                 {t("portion.stayLow", { amount: limitText(lowLimit) })}
               </AppText>
-              <AppText variant="bodySmall" color="inkSecondary">
+              <AppText
+                variant="bodySmall"
+                color="inkSecondary"
+                accessibilityLabel={t("portion.stayMedium", { amount: limitText(mediumLimit, true) })}
+                testID="portion-stay-medium"
+              >
                 {t("portion.stayMedium", { amount: limitText(mediumLimit) })}
               </AppText>
             </View>

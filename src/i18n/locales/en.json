@@ -567,7 +567,7 @@
     "estimating": "Estimating missing values…",
     "additivePresentNamed": "Contains phosphate additives: {{names}}",
     "additiveWhy": "The body absorbs added phosphate more easily than the phosphorus in fresh food.",
-    "phosphorusHigher": "Phosphorus may be higher: phosphate additives are absorbed more.",
+    "phosphorusHigher": "Phosphorus may be higher: this estimate may not include the phosphate additives on the label.",
     "additiveUnknown": "Without the ingredient list we can’t check for phosphate additives.",
     "ingredients": "Ingredients",
     "disclaimer": "Information only. Follow your nephrologist’s advice.",

@@ -15,12 +15,27 @@ const mockCamera: {
 const mockLookup = jest.fn();
 const mockFillGaps = jest.fn();
 
-jest.mock("@react-navigation/native", () => {
-  const ReactActual = jest.requireActual("react");
-  return {
-    useFocusEffect: (cb: () => void | (() => void)) => ReactActual.useEffect(() => cb(), [cb]),
-  };
-});
+/** `refocus()` re-runs every focus effect, as when the screen comes back into view. */
+const mockFocus = {
+  listeners: new Set<() => void>(),
+  refocus() {
+    mockFocus.listeners.forEach((listener) => listener());
+  },
+};
+jest.mock("@react-navigation/native", () => ({
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const ReactModule = jest.requireActual<typeof import("react")>("react");
+    const [tick, setTick] = ReactModule.useState(0);
+    ReactModule.useEffect(() => {
+      const listener = () => setTick((n: number) => n + 1);
+      mockFocus.listeners.add(listener);
+      return () => {
+        mockFocus.listeners.delete(listener);
+      };
+    }, []);
+    ReactModule.useEffect(() => cb(), [cb, tick]);
+  },
+}));
 
 jest.mock("expo-camera", () => {
   const ReactModule = jest.requireActual<typeof import("react")>("react");
@@ -311,7 +326,9 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
     expect(mockFillGaps).not.toHaveBeenCalled();
     // Phosphate additive + estimated phosphorus: the "may be higher" note.
     expect(screen.getByTestId("barcode-phosphorus-higher")).toBeTruthy();
-    expect(screen.getByText("Phosphorus may be higher: phosphate additives are absorbed more.")).toBeTruthy();
+    expect(
+      screen.getByText("Phosphorus may be higher: this estimate may not include the phosphate additives on the label.")
+    ).toBeTruthy();
   });
 
   test("online with a headline gap: skeleton on that card while the AI estimates, then ≈ with 'AI estimate'", async () => {
@@ -427,6 +444,159 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
     expect(await screen.findByText("લેબલ પરથી · 1 આંકડો અંદાજે")).toBeTruthy();
     expect(screen.getByTestId("barcode-phosphorus-source").props.children).toBe("સામગ્રી પરથી અંદાજ");
     await act(() => i18n.changeLanguage("en"));
+  });
+});
+
+describe("<BarcodeScreen /> one estimate per product, Use this waits", () => {
+  /** fillGaps that answers only when the test says so, with phosphorus estimated. */
+  function pendingEstimate() {
+    const control = { answer: () => {} };
+    mockFillGaps.mockImplementationOnce(
+      (input: LabelEstimateInput) =>
+        new Promise((resolve) => {
+          control.answer = () =>
+            resolve({
+              per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_estimate" } },
+              status: "estimated",
+              requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+            });
+        })
+    );
+    return control;
+  }
+
+  test("an offline → online flap neither starts a second estimate nor drops the running one", async () => {
+    const estimate = pendingEstimate();
+    mockLookup.mockResolvedValueOnce(cheese);
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+    expect(await screen.findByTestId("barcode-estimating")).toBeTruthy();
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+
+    mockOnline = false;
+    await screen.rerender(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    expect(screen.getByTestId("offline-banner")).toBeTruthy();
+    // Still waiting on the call already made.
+    expect(screen.getByTestId("barcode-estimating")).toBeTruthy();
+    mockOnline = true;
+    await screen.rerender(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    expect(screen.queryByTestId("offline-banner")).toBeNull();
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+
+    await act(async () => estimate.answer());
+    expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, AI estimate"
+    );
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+  });
+
+  test("Use this is off (busy, 'Estimating missing values…') while estimating; on once the answer is in", async () => {
+    const estimate = pendingEstimate();
+    mockLookup.mockResolvedValueOnce(cheese);
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+
+    const use = await screen.findByTestId("barcode-use");
+    expect(use.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    expect(use.props.accessibilityLabel).toBe("Use this, Estimating missing values…");
+    await fireEvent.press(use);
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await act(async () => estimate.answer());
+    const ready = screen.getByTestId("barcode-use");
+    expect(ready.props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+    expect(ready.props.accessibilityLabel).toBe("Use this");
+    await fireEvent.press(ready);
+    expect(navigation.navigate.mock.calls[0][1].modelEstimate.per100gSources.phosphorus_mg).toBe("ai_estimate");
+  });
+
+  test("a failed estimate turns Use this back on, with the gaps unknown", async () => {
+    mockLookup.mockResolvedValueOnce(cheese);
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+    await waitFor(() =>
+      expect(screen.getByTestId("barcode-use").props.accessibilityState).toMatchObject({ disabled: false })
+    );
+    await fireEvent.press(screen.getByTestId("barcode-use"));
+    expect(navigation.navigate.mock.calls[0][1].modelEstimate.per100g.phosphorus_mg).toBeNull();
+  });
+
+  test("Scan again while estimating discards the pending answer", async () => {
+    const estimate = pendingEstimate();
+    mockLookup.mockResolvedValue(cheese);
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+    expect(await screen.findByTestId("barcode-estimating")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Scan again"));
+    expect(screen.getByTestId("camera-view")).toBeTruthy();
+    // The late answer lands on nothing: the scanner stays, no result appears.
+    await act(async () => estimate.answer());
+    expect(screen.getByTestId("barcode-scanner")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-found")).toBeNull();
+
+    // The same code again is a fresh result with its own estimate (this one fails): not the old 820.
+    await scan("0021000604113");
+    await waitFor(() =>
+      expect(screen.getByTestId("barcode-phosphorus").props.accessibilityLabel).toBe(
+        "Phosphorus. Not available. US labels rarely list phosphorus"
+      )
+    );
+    expect(mockFillGaps).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("<BarcodeScreen /> pinch to zoom (D-060)", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** A synthetic touch event with fingers at these x positions. */
+  const fingers = (...xs: number[]) => ({
+    nativeEvent: { touches: xs.map((x, i) => ({ pageX: x, pageY: 300, identifier: i })) },
+  });
+
+  test("the viewfinder is wrapped in the pinch layer; a pinch zooms and a refocus resets it", async () => {
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    const viewfinder = screen.getByTestId("barcode-viewfinder");
+    expect(viewfinder.props.pointerEvents).toBe("auto");
+    expect(typeof viewfinder.props.onTouchMove).toBe("function");
+    expect(mockCamera.props.zoom).toBe(0);
+
+    await fireEvent(viewfinder, "touchStart", fingers(100, 200));
+    await fireEvent(viewfinder, "touchMove", fingers(50, 250)); // ratio 2: half the range
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(mockCamera.props.zoom).toBeCloseTo(0.5);
+
+    await act(async () => mockFocus.refocus());
+    expect(mockCamera.props.zoom).toBe(0);
+  });
+
+  test("a pinch starting on Back does not navigate", async () => {
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    const back = screen.getByLabelText("Back");
+    await fireEvent(back, "touchStart", fingers(20, 220));
+    await fireEvent.press(back);
+    await fireEvent(back, "touchEnd", fingers());
+    await fireEvent.press(back);
+    await fireEvent.press(screen.getByTestId("barcode-type"));
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+    });
+    await fireEvent.press(back);
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 });
 

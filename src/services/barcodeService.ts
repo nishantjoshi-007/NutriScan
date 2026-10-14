@@ -8,11 +8,19 @@
  * No USDA Branded lookup: that API needs a key.
  *
  * Units. OFF normalises every `<nutrient>_100g` value to grams, except energy (`energy-kcal_100g`
- * is kcal). So minerals are `× 1000` to mg:
+ * is kcal, `energy-kj_100g` kJ). So minerals are `× 1000` to mg:
  *   potassium_mg = potassium_100g × 1000, the same for phosphorus, calcium, magnesium;
  *   sodium_mg    = sodium_100g × 1000, or, when only salt is given, salt_100g / 2.5 × 1000
- *                  (salt = sodium × 2.5, the EU labelling factor OFF itself uses).
+ *                  (salt = sodium × 2.5, the EU labelling factor OFF itself uses);
+ *   kcal         = energy-kcal_100g, or, when a label prints only kJ (common in the EU and India),
+ *                  energy-kj_100g / 4.184, or energy_100g / 4.184 when `energy_unit` is kJ. A printed
+ *                  energy stays a label value; it never becomes an AI estimate.
  * Anything missing or unreadable is null, never 0.
+ *
+ * Sanity caps (`capPer100g`, nutrientSources): the label map and OFF's estimate block each go through
+ * the same physical limits per 100 g (sodium 39,500 mg, potassium 20,000 mg, phosphorus 5,000 mg,
+ * calcium 10,000 mg, magnesium 5,000 mg, 100 g per macro and 105 g for the three together, 900 kcal).
+ * A value over its cap is a data error and becomes unknown, never shown, and never the failed lookup.
  *
  * Gaps (D-060). Every value is exact where the label has it and estimated where it does not, with
  * its source kept per value (`SourcedAmount`). This service fills the first estimate layer from OFF's
@@ -32,8 +40,8 @@
  *   products (e.g. 5449000000996) have no block at all.
  * The block goes through the same mapping as the label (g → mg, salt → sodium) and fills only the
  * slots the label leaves empty: an estimate never overrides a label value. A block that is not an
- * object is ignored, and a value above the physical limit per 100 g (900 kcal, 100 g, 100,000 mg)
- * is dropped, never the lookup.
+ * object is ignored. An estimated macro that pushes the merged protein + carbs + fat over 105 g is
+ * dropped (`dropInconsistentEstimates`).
  *
  * Failures throw `BarcodeLookupError` (`not_found`, `network`, `invalid_response`); the service
  * never shows UI.
@@ -43,6 +51,8 @@ import { logger } from "../utils/logger";
 import {
   PER100G_KEYS,
   amountsOf,
+  capPer100g,
+  dropInconsistentEstimates,
   fillUnknown,
   sourced,
   type Per100gAmounts,
@@ -69,6 +79,8 @@ const OFF_FIELDS = [
 
 /** Salt to sodium: salt (g) = sodium (g) × 2.5. */
 export const SALT_PER_SODIUM = 2.5;
+/** Kilojoules per kilocalorie (the thermochemical calorie, the factor food labels use). */
+export const KJ_PER_KCAL = 4.184;
 
 /** Plain per-100 g numbers, null where unknown (same keys and units as `ModelEstimatePer100g`). */
 export type BarcodePer100g = Per100gAmounts;
@@ -145,13 +157,20 @@ function gToMg(grams: number | null): number | null {
   return grams === null ? null : Math.round(grams * 1000 * 1000) / 1000;
 }
 
-/** Map OFF `nutriments` (per 100 g, grams except kcal) to the app's per-100 g shape. */
+/** kJ → kcal, to one decimal. */
+function kjToKcal(kj: number | null): number | null {
+  return kj === null ? null : Math.round((kj / KJ_PER_KCAL) * 10) / 10;
+}
+
+/** Map OFF `nutriments` (per 100 g, grams except energy) to the app's per-100 g shape. No caps here. */
 export function mapNutriments(n: Record<string, unknown> | undefined): BarcodePer100g {
   const get = (key: string) => amount(n?.[`${key}_100g`]);
   const sodiumG = get("sodium");
   const saltG = get("salt");
+  const energyUnit = typeof n?.energy_unit === "string" ? n.energy_unit.trim().toLowerCase() : "";
+  const kcal = get("energy-kcal") ?? kjToKcal(get("energy-kj") ?? (energyUnit === "kj" ? get("energy") : null));
   return {
-    kcal: get("energy-kcal"),
+    kcal,
     protein_g: get("proteins"),
     carbs_g: get("carbohydrates"),
     fat_g: get("fat"),
@@ -163,41 +182,32 @@ export function mapNutriments(n: Record<string, unknown> | undefined): BarcodePe
   };
 }
 
-/** Physical limits per 100 g (energy of pure fat, 100 g of anything, 100 g of a mineral). */
-const PER_100G_MAX: Record<keyof BarcodePer100g, number> = {
-  kcal: 900,
-  protein_g: 100,
-  carbs_g: 100,
-  fat_g: 100,
-  potassium_mg: 100_000,
-  phosphorus_mg: 100_000,
-  sodium_mg: 100_000,
-  calcium_mg: 100_000,
-  magnesium_mg: 100_000,
-};
+/** The label (`nutriments`) in the app's shape, with the physical limits applied (`capPer100g`). */
+export function mapLabelNutriments(n: Record<string, unknown> | undefined): BarcodePer100g {
+  return capPer100g(mapNutriments(n));
+}
 
 /**
  * OFF's ingredient-based estimate (`nutriments_estimated`) in the app's shape: the label mapping,
- * then any value beyond the physical limit dropped. Anything that is not an object maps to all null.
+ * then the same physical limits as the label (`capPer100g`). Anything that is not an object maps to all null.
  */
 export function mapEstimatedNutriments(block: unknown): BarcodePer100g {
   const record =
     block !== null && typeof block === "object" && !Array.isArray(block)
       ? (block as Record<string, unknown>)
       : undefined;
-  const mapped = mapNutriments(record);
-  for (const key of PER100G_KEYS) {
-    const v = mapped[key];
-    if (v !== null && v > PER_100G_MAX[key]) mapped[key] = null;
-  }
-  return mapped;
+  return capPer100g(mapNutriments(record));
 }
 
-/** Label values first, then OFF's estimate in the slots the label leaves empty. */
+/**
+ * Label values first, then OFF's estimate in the slots the label leaves empty. Both inputs are capped
+ * again here (callers may pass raw maps), and an estimated macro that breaks the merged macro sum goes.
+ */
 export function combineLabelAndEstimate(label: BarcodePer100g, estimated: BarcodePer100g): SourcedPer100g {
+  const capped = capPer100g(label);
   const fromLabel = {} as SourcedPer100g;
-  for (const key of PER100G_KEYS) fromLabel[key] = sourced(label[key], "label");
-  return fillUnknown(fromLabel, estimated, "off_estimate");
+  for (const key of PER100G_KEYS) fromLabel[key] = sourced(capped[key], "label");
+  return dropInconsistentEstimates(fillUnknown(fromLabel, capPer100g(estimated), "off_estimate"));
 }
 
 function servingGrams(quantity: unknown, unit: unknown): number | null {
@@ -283,7 +293,7 @@ class BarcodeService {
     }
 
     const per100g = combineLabelAndEstimate(
-      mapNutriments(product.nutriments),
+      mapLabelNutriments(product.nutriments),
       mapEstimatedNutriments(product.nutriments_estimated)
     );
     return {
