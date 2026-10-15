@@ -116,12 +116,6 @@ The table ships as `assets/db/foods-<version>.db`, built by `npm run data:build`
 - Indian Nutrient Databank (INDB, 2024): for Gujarati dishes. No licence is stated upstream, so check before shipping.
 - Household recipes for dishes neither source covers.
 
-## Planning and records
-
-- `plan.md` and `decisions.md` are local and gitignored. `plan.md` lists the phases; `decisions.md` logs each `D-xxx` choice with options and reasons.
-- Research notes, the design system and the HTML prototypes are kept outside the repo (private working
-  notes); the app's conventions and the medical rules they produced are in `CLAUDE.md`.
-
 ## Licence
 
 Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0). See `LICENSE`.
