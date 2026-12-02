@@ -30,6 +30,14 @@ export const config = {
      * tokens bill as output (https://ai.google.dev/gemini-api/docs/generate-content/thinking).
      */
     thinkingLevel: "minimal" as const,
+    /**
+     * Typed "Ask AI" lookup with Google Search (D-061). `low` rather than `minimal`: the model has to
+     * choose its searches and read the results, and the user is waiting on one answer. The search
+     * runs server-side inside the call, so it gets its own, single-retry budget.
+     */
+    lookupThinkingLevel: "low" as const,
+    lookupTimeoutMs: 40_000,
+    lookupMaxRetries: 1,
     /** Shorter timeout for the optional explanation text: it is never worth a long wait. */
     explanationTimeoutMs: 20_000,
     /** Barcode gap estimate (D-060): the label numbers are already on screen, so it is not worth a long wait either. */

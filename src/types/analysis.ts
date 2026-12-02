@@ -36,10 +36,37 @@ export interface SourcedAmount {
   source: NutrientSource;
 }
 
+/**
+ * What state the per-100 g numbers describe (D-061). Dry pulses, rice and pasta weigh about a third
+ * of their cooked weight, so 100 g dry carries about three times the potassium of 100 g cooked: the
+ * state is always shown with the numbers and never assumed.
+ * - `dry`: raw and uncooked, as sold dry (pulses, lentils, rice, pasta, grains, flour);
+ * - `cooked`: the same food cooked plain (boiled or steamed, nothing added);
+ * - `as_eaten`: a prepared dish, or a food eaten as it is (fruit, bread, yogurt).
+ */
+export type FoodState = "dry" | "cooked" | "as_eaten";
+
+/**
+ * How the model got its numbers (D-061): `web` from a Google Search grounded lookup, `memory` from
+ * what the model knows. Both are unverified estimates and render with "≈"; absent on estimates saved
+ * before D-061 and on photo, recipe and barcode estimates (memory, or the label).
+ */
+export type EstimateBasis = "web" | "memory";
+
+/** A web page the grounded lookup drew on. Shown by title only. */
+export interface WebSource {
+  title: string;
+  uri: string;
+}
+
 export interface ModelEstimate {
   /** Dish name as the model read it (EN); shown with the estimate flag. */
   dishName: string;
   per100g: ModelEstimatePer100g;
+  /** Typed "Ask AI" lookups only (D-061): the state these numbers describe. */
+  state?: FoodState;
+  /** Typed "Ask AI" lookups only (D-061): where the model got the numbers. */
+  basis?: EstimateBasis;
   /**
    * Barcode flow only (D-060): the source of each value in `per100g`. Absent for camera, text and
    * recipe estimates (the whole set is the model's) and for barcode checks saved before D-060 (the

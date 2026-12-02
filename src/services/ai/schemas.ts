@@ -199,18 +199,26 @@ const per100 = (unit: string, max: number) =>
     .nullable()
     .describe(`${unit} per 100 g of the food as eaten, or null when you are not sure`);
 
+/**
+ * The nine per-100 g values every estimate carries, built from one value schema so the keys, units and
+ * physical limits cannot drift between the recognition, label and lookup responses.
+ */
+function per100gObject<V extends z.ZodType>(value: (unit: string, max: number) => V) {
+  return z.object({
+    kcal: value("kilocalories (kcal)", 900),
+    protein_g: value("grams (g) of protein", 100),
+    carbs_g: value("grams (g) of carbohydrate", 100),
+    fat_g: value("grams (g) of fat", 100),
+    potassium_mg: value("milligrams (mg) of potassium", 100_000),
+    phosphorus_mg: value("milligrams (mg) of phosphorus", 100_000),
+    sodium_mg: value("milligrams (mg) of sodium", 100_000),
+    calcium_mg: value("milligrams (mg) of calcium", 100_000),
+    magnesium_mg: value("milligrams (mg) of magnesium", 100_000),
+  });
+}
+
 /** Keys and units match `ModelEstimatePer100g` in src/types/analysis.ts and the food table columns. */
-export const ModelEstimatePer100gSchema = z.object({
-  kcal: per100("kilocalories (kcal)", 900),
-  protein_g: per100("grams (g) of protein", 100),
-  carbs_g: per100("grams (g) of carbohydrate", 100),
-  fat_g: per100("grams (g) of fat", 100),
-  potassium_mg: per100("milligrams (mg) of potassium", 100_000),
-  phosphorus_mg: per100("milligrams (mg) of phosphorus", 100_000),
-  sodium_mg: per100("milligrams (mg) of sodium", 100_000),
-  calcium_mg: per100("milligrams (mg) of calcium", 100_000),
-  magnesium_mg: per100("milligrams (mg) of magnesium", 100_000),
-});
+export const ModelEstimatePer100gSchema = per100gObject(per100);
 
 /**
  * Barcode gaps (D-060): the model's estimate, per 100 g of the product as sold, of the values the
@@ -227,17 +235,7 @@ const labelPer100 = (unit: string, max: number) =>
       `${unit} per 100 g of the product as sold, estimated from its ingredient list; null when the ingredients do not support an estimate`
     );
 
-export const LabelEstimatePer100gSchema = z.object({
-  kcal: labelPer100("kilocalories (kcal)", 900),
-  protein_g: labelPer100("grams (g) of protein", 100),
-  carbs_g: labelPer100("grams (g) of carbohydrate", 100),
-  fat_g: labelPer100("grams (g) of fat", 100),
-  potassium_mg: labelPer100("milligrams (mg) of potassium", 100_000),
-  phosphorus_mg: labelPer100("milligrams (mg) of phosphorus", 100_000),
-  sodium_mg: labelPer100("milligrams (mg) of sodium", 100_000),
-  calcium_mg: labelPer100("milligrams (mg) of calcium", 100_000),
-  magnesium_mg: labelPer100("milligrams (mg) of magnesium", 100_000),
-});
+export const LabelEstimatePer100gSchema = per100gObject(labelPer100);
 export type LabelEstimateKey = keyof z.infer<typeof LabelEstimatePer100gSchema>;
 
 /**
@@ -282,6 +280,62 @@ export const RecognitionResponseSchema = z.object({
   per100g: ModelEstimatePer100gSchema,
 });
 export type RecognitionResponse = z.infer<typeof RecognitionResponseSchema>;
+
+// -------------------------------------------------------------------------------------------------
+// Typed "Ask AI" lookup (D-061): the food, the state its numbers describe, and per-100 g values the
+// model found with Google Search (or, when the search fails, estimates from what it knows).
+
+/** Matches `FoodState` in src/types/analysis.ts. */
+export const FoodStateSchema = z.enum(["dry", "cooked", "as_eaten"]);
+
+const lookupPer100 = (unit: string, max: number) =>
+  z
+    .number()
+    .min(0)
+    .max(max)
+    .nullable()
+    .describe(`${unit} per 100 g of the food in this state, or null when it was not found`);
+
+export const LookupVariantSchema = z.object({
+  state: FoodStateSchema.describe(
+    "dry: raw and uncooked, as sold dry. cooked: the same food cooked plain (boiled or steamed, nothing added). as_eaten: a prepared dish, or a food eaten as it is"
+  ),
+  portionGrams: z
+    .number()
+    .min(0)
+    .nullable()
+    .describe(
+      "Weight in grams (g) of one typical home serving in this state, or of the amount the user typed; null when unknown"
+    ),
+  per100g: per100gObject(lookupPer100),
+});
+
+/** Field order puts what the food is before its numbers. */
+export const NutritionLookupResponseSchema = z.object({
+  dishNameEn: z.string().trim().min(1).max(80).describe("The food, as a short common English name"),
+  dishNameGu: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .nullable()
+    .describe("The same name in Gujarati script, or null when not asked for"),
+  ingredients: z
+    .array(z.string().trim().min(1).max(60))
+    .max(20)
+    .describe("Main ingredients, in English, most prominent first"),
+  statedState: FoodStateSchema.nullable().describe(
+    "The state the user's own text states (for example 'cooked', 'boiled', 'dry', 'raw', 'uncooked'); null when the text does not say"
+  ),
+  variants: z
+    .array(LookupVariantSchema)
+    .min(1)
+    .max(3)
+    .describe(
+      "One entry per state. A food sold dry and cooked in water before eating has two: dry and cooked. Anything else has one: as_eaten"
+    ),
+});
+export type NutritionLookupResponse = z.infer<typeof NutritionLookupResponseSchema>;
 
 /** Optional plain-language explanation of a verdict the app already computed. */
 export const ExplanationResponseSchema = z.object({

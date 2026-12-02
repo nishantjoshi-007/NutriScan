@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import type { ModelEstimate } from "./analysis";
+import type { ModelEstimate, WebSource } from "./analysis";
 import type { NutritionData } from "./nutrition";
 
 /**
@@ -51,6 +51,27 @@ export type RootStackParamList = {
  */
 export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog" | "barcode";
 
+/**
+ * A typed "Ask AI" answer (D-061), carried from the lookup to Portion and Results. Held in navigation
+ * params only: the sources and Google's search chip are shown with the fresh answer and never stored.
+ */
+export interface AiLookupParams {
+  /** What the user typed. */
+  query: string;
+  /**
+   * One estimate per state, each with `state` and `basis` set: dry and cooked for a food sold dry,
+   * otherwise a single entry. Never empty.
+   */
+  estimates: ModelEstimate[];
+  /** Index into `estimates` when the typed text states the state, or there is only one; else null (the user picks). */
+  preselected: number | null;
+  /** Dish name in Gujarati script, when the app is in Gujarati. */
+  dishNameGu?: string | null;
+  sources: WebSource[];
+  /** Google's Search Suggestions chip (HTML + CSS), which its terms require next to a grounded answer. */
+  searchSuggestionHtml?: string;
+}
+
 export interface PortionParams {
   /** Food-table id, or null when showing the model's unverified reading. */
   foodId: string | null;
@@ -61,6 +82,8 @@ export interface PortionParams {
   suggestedGrams?: number;
   /** Present only when `foodId` is null. */
   modelEstimate?: ModelEstimate;
+  /** A typed "Ask AI" answer: the estimate comes from `aiLookup.estimates` (the state the user picks), not `modelEstimate`. */
+  aiLookup?: AiLookupParams;
   source: ResultsSource;
   /** The scanned code (source "barcode"), passed on to Results so the history item keeps it. */
   barcode?: string;
@@ -95,6 +118,9 @@ export interface ResultsParams {
   /** The photo the check started from, saved with the history item. */
   photoUri?: string;
   barcode?: string;
+  /** A fresh typed "Ask AI" answer (D-061): its sources and Google's search chip, shown but never stored. */
+  webSources?: WebSource[];
+  searchSuggestionHtml?: string;
 }
 
 /** Props for a screen registered in the stack. */
