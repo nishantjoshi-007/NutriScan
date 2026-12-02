@@ -3,8 +3,12 @@ import * as Network from "expo-network";
 import { AiError } from "../errors";
 import {
   buildGenerateContentBody,
+  buildGroundedBody,
   extractJsonText,
+  generateGroundedText,
   generateJson,
+  groundingFromResponse,
+  MAX_WEB_SOURCES,
   parseJsonResponse,
   retryPolicy,
   textFromResponse,
@@ -189,5 +193,99 @@ describe("generateJson", () => {
     await expect(freshGenerate({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "config" });
     expect(fetchMock).not.toHaveBeenCalled();
     process.env.EXPO_PUBLIC_GEMINI_API = saved;
+  });
+});
+
+describe("Google Search grounding", () => {
+  const chunk = (title: unknown, uri: unknown) => ({ web: { title, uri } });
+
+  test("the body carries the google_search tool and no response schema", () => {
+    const body = buildGroundedBody({ prompt: "p", thinkingLevel: "low" });
+    expect(body.tools).toEqual([{ google_search: {} }]);
+    expect(body.generationConfig).toEqual({ thinkingConfig: { thinkingLevel: "low" } });
+    expect(buildGroundedBody({ prompt: "p" }).generationConfig).toEqual({});
+  });
+
+  test("sources: https only, titled, deduplicated by title, capped", () => {
+    const many = Array.from({ length: 10 }, (_, i) => chunk(`site${i}.example`, `https://r.example/${i}`));
+    const g = groundingFromResponse({
+      candidates: [
+        {
+          groundingMetadata: {
+            webSearchQueries: ["q"],
+            groundingChunks: [
+              chunk("usda.gov", "https://r.example/a"),
+              chunk("USDA.gov", "https://r.example/b"),
+              chunk("plain.example", "http://r.example/c"),
+              chunk("script.example", "javascript:alert(1)"),
+              chunk("", "https://r.example/d"),
+              chunk(42, "https://r.example/e"),
+              null,
+              { retrievedContext: {} },
+              ...many,
+            ],
+          },
+        },
+      ],
+    });
+    expect(g.sources).toHaveLength(MAX_WEB_SOURCES);
+    expect(g.sources[0]).toEqual({ title: "usda.gov", uri: "https://r.example/a" });
+    expect(g.sources.map((s) => s.title)).not.toEqual(expect.arrayContaining(["USDA.gov", "plain.example"]));
+    expect(g.searched).toBe(true);
+  });
+
+  test("missing or odd metadata means no sources, no chip and not searched, never an error", () => {
+    expect(groundingFromResponse({})).toEqual({ sources: [], searchSuggestionHtml: null, searched: false });
+    expect(
+      groundingFromResponse({
+        candidates: [
+          {
+            groundingMetadata: {
+              webSearchQueries: "q",
+              groundingChunks: "x",
+              searchEntryPoint: { renderedContent: 7 },
+            },
+          },
+        ],
+      })
+    ).toEqual({ sources: [], searchSuggestionHtml: null, searched: false });
+  });
+
+  test("an oversized chip is dropped; queries alone count as searched", () => {
+    const g = groundingFromResponse({
+      candidates: [
+        { groundingMetadata: { webSearchQueries: ["q"], searchEntryPoint: { renderedContent: "x".repeat(30_001) } } },
+      ],
+    });
+    expect(g.searchSuggestionHtml).toBeNull();
+    expect(g.searched).toBe(true);
+  });
+
+  test("generateGroundedText returns the text with its sources and chip, and maps failures to AiError", async () => {
+    fetchMock.mockResolvedValueOnce(
+      response(200, {
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: "347 kcal" }] },
+            groundingMetadata: {
+              webSearchQueries: ["mung"],
+              searchEntryPoint: { renderedContent: "<div>chip</div>" },
+              groundingChunks: [chunk("usda.gov", "https://r.example/a")],
+            },
+          },
+        ],
+      })
+    );
+    await expect(generateGroundedText({ prompt: "p" })).resolves.toEqual({
+      text: "347 kcal",
+      sources: [{ title: "usda.gov", uri: "https://r.example/a" }],
+      searchSuggestionHtml: "<div>chip</div>",
+      searched: true,
+    });
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ "x-goog-api-key": "test-key" });
+
+    fetchMock.mockResolvedValueOnce(response(400, { error: { status: "INVALID_ARGUMENT" } }));
+    await expect(generateGroundedText({ prompt: "p" })).rejects.toMatchObject({ name: "AiError", kind: "http" });
   });
 });

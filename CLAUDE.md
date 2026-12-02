@@ -69,9 +69,10 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
 - AI: Google Gemini via `src/services/ai/geminiClient.ts` (global `fetch`, `x-goog-api-key` header,
   timeout, retry on 429/5xx, structured output). Models are pinned in `src/config/index.ts`:
   `gemini-3.5-flash-lite` for text/vision, `gemini-3.1-flash-lite-image` for thumbnails (Imagen is
-  shut down). `recognitionService` (what is this dish, D-039) and `explanationService` (a short
-  explanation of numbers it is given) are the v2 calls; `geminiService` keeps the legacy prompts
-  (recipes, the eval baseline). Every response is validated by the zod schemas in
+  shut down). `recognitionService` (what is this dish in a photo, D-039), `nutritionLookupService`
+  (typed "Ask AI": a Google Search grounded lookup, then a structured extraction, D-061) and
+  `explanationService` (a short explanation of numbers it is given) are the v2 calls; `geminiService`
+  keeps the legacy prompts (recipes, the eval baseline). Every response is validated by the zod schemas in
   `src/services/ai/schemas.ts`; failures are `AiError` (`src/services/ai/errors.ts`) and screens
   map them with `aiErrorMessageKey()`. No SDK, no axios.
 - Data: `expo-sqlite`. The bundled, read-only food table `assets/db/foods-<ver>.db` (FTS5 search,
@@ -111,7 +112,8 @@ src/
   services/                 # singletons, default-exported instances
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
     db/                     #   SQLite adapters (expo / node), food-table schema, search text
-    recognitionService.ts   #   v2: photo / text → dish candidates (table hits + model reading)
+    recognitionService.ts   #   v2: photo → dish candidates (table hits + model reading)
+    nutritionLookupService.ts #  v2: typed "Ask AI" → per-100 g estimates by state, from a web lookup (D-061)
     explanationService.ts   #   v2: short explanation of the computed numbers
     geminiService.ts        #   legacy prompts (recipes, eval baseline)
     foodTableService.ts     #   bundled food table: search, getById, scale
@@ -140,8 +142,11 @@ scripts/                    # build-food-table, extract-icons, check-locales, bu
 eval/                       # offline AI evaluation harness
 ```
 
-**Data flow.** Camera (photo) / TextSearch (typed dish) / Barcode → Confirm (recognition: food-table
-candidates plus the model's own reading, or the barcode product) → Portion (grams) → Results.
+**Data flow.** Camera (photo) → Confirm (recognition: food-table candidates plus the model's own
+reading) → Portion (grams) → Results. TextSearch (typed dish): a table hit goes straight to Portion;
+"Ask AI" (D-061) runs `nutritionLookupService` behind a waiting screen (the Confirm route, no choice
+to make) and replaces itself with Portion, carrying the AI's per-100 g estimates in `aiLookup`: one
+per state (dry / cooked) for a food sold dry, picked on Portion and never assumed. Barcode → Portion.
 Results computes everything locally: per-serving bands and the usual-day fit come from
 `utils/verdict.ts` on food-table, label or (flagged) model numbers; Gemini only writes the optional
 explanation. Results saves the check to search history and can add the food to the usual day.
@@ -195,7 +200,14 @@ screens and Phase 4 adds the validation layer.
 - Dates are the **device's local day** (`new Date()` and the local getters), never `toISOString()`
   (UTC) for anything shown as a day. The code is timezone-agnostic by design (D-030).
 - Model output is untrusted input: every call goes through `generateJson()` with a zod schema;
-  a parse failure is an `AiError("invalid_response")` shown as an error, never a default.
+  a parse failure is an `AiError("invalid_response")` shown as an error, never a default. A Google
+  Search grounded answer (`generateGroundedText()`) is text written from web pages: it is never shown
+  or used as numbers directly, only passed (quoted as data) to a `generateJson()` extraction.
+- An AI estimate for a food sold dry (pulses, rice, pasta) carries its state (`ModelEstimate.state`:
+  dry / cooked). 100 g dry has about three times the minerals of 100 g cooked, so the state is shown
+  with the numbers and chosen by the user; never preselect it unless the typed text states it (D-061).
+- Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
+  with a grounded answer; the chip HTML and the source links are never stored (navigation params only).
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,
   `DAILY_LIMIT_UNITS`, per-serving `SERVING_BANDS`); the person's own limits are in `user.db`
   (`peopleService.getLimits()` / `setLimits()`). Never hardcode 2000 / 800 / 1500 in a screen or prompt again.
@@ -245,8 +257,8 @@ screens and Phase 4 adds the validation layer.
   named exports (`import { generateFoodImage } from ".../imageGenerationService"`).
 - Use `useSafeAreaInsets()` for top and bottom spacing (Android edge-to-edge is on);
   do not hardcode status-bar or nav-bar paddings.
-- Prompts live only in the AI services (`recognitionService`, `explanationService`,
-  `geminiService`). They do not spell out JSON shapes: the zod
+- Prompts live only in the AI services (`recognitionService`, `nutritionLookupService`,
+  `explanationService`, `geminiService`). They do not spell out JSON shapes: the zod
   schema is sent as `generationConfig.responseFormat`, so change the schema (and the mapping to app
   types), not the prompt, when a field changes.
 - Keep `package.json` `version` and `app.json` `expo.version` in sync.

@@ -2,7 +2,7 @@
 
 NutriScan is an Expo / React Native app designed for people with chronic kidney disease (CKD) who follow a renal diet. It helps the person judge a food: photograph it or describe it, and the app shows potassium, phosphorus and sodium per serving and against the person's usual day, and it sets health reminders. The interface is in English and Gujarati.
 
-There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (the one person's limits and usual day). Gemini is used only to recognise a food and explain the result. The nutrition numbers come from a bundled table, not from the model.
+There is no backend and no sign-in. Everything is stored on the device: AsyncStorage for history, reminders and settings, and SQLite for the bundled food table and the family's own `user.db` (the one person's limits and usual day). Gemini is used to recognise a food and explain the result. The nutrition numbers come from a bundled table; for a food the table does not have, “Ask AI” looks the values up online and shows them as a flagged, unverified estimate.
 
 **This is a health app.** Wrong output can hurt someone. It is not medical advice, it has not been clinically validated, and it must not replace the person's dietitian or nephrologist. The rules the code follows are in "Medical safety rules" in `CLAUDE.md`; read them before changing anything that shows a status, a level or a number.
 
@@ -80,7 +80,7 @@ src/
   services/                 # singletons
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
     db/                     #   SQLite adapters, food-table schema, search text
-    recognitionService.ts, explanationService.ts, geminiService.ts
+    recognitionService.ts, nutritionLookupService.ts, explanationService.ts, geminiService.ts
     foodTableService.ts, peopleService.ts, userDb.ts, barcodeService.ts
     searchHistoryService.ts, reminderService.ts, imageGenerationService.ts
     storage.ts              #   versioned AsyncStorage envelope + migrations
@@ -108,7 +108,7 @@ To regenerate the files, follow the header of `scripts/build-fonts.py`: it needs
 
 ## Data and attribution
 
-Nutrition values are meant to come from a bundled table, read through `expo-sqlite`, so that the numbers are exact and reviewable. Gemini identifies the food and writes the explanation; it does not supply the figures (D-039).
+Nutrition values are meant to come from a bundled table, read through `expo-sqlite`, so that the numbers are exact and reviewable. Gemini identifies the food and writes the explanation; it does not supply the figures (D-039). The one exception is a food the table lacks: typed “Ask AI” looks its per-100 g values up with Google Search and shows them as an unverified estimate, with the state (dry or cooked) they describe (D-061).
 
 The table ships as `assets/db/foods-<version>.db`, built by `npm run data:build` from the downloads listed in `data/SOURCES.md` (exact versions, hashes and licence text there). Sources:
 
