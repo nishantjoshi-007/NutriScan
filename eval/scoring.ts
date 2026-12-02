@@ -9,21 +9,36 @@
  * - The headline is the false-"safe" count: the model's overallSafetyFlag is "safe" while the
  *   truth band (bands.ts) is high. Each analysis counts once; repeats of the same photo are not
  *   independent, so the upper bound is optimistic until there are many distinct items.
+ * - Typed estimates (lookup_text, and recognize_text's model estimate, the path it replaces) are
+ *   compared per 100 g with the truth per 100 g, for the state the item's truth describes. A lookup
+ *   that reports no estimate for that state, or no value for a nutrient, is counted as missing,
+ *   never as an error of 0 and never left out.
  */
 import type { NutritionData } from "../src/types/nutrition";
+import { isUsableAmount } from "../src/utils/verdict";
 import {
   Band,
+  BAND_RANK,
   Bands,
   BAND_THRESHOLDS,
+  bandFor,
   bandFromLevel,
   bandFromSafetyFlag,
   bandsFor,
   HEADLINE_NUTRIENTS,
   HeadlineNutrient,
 } from "./bands";
-import { PACKAGED_KEYS, type Nutrients, type PackagedKey, type ResolvedItem } from "./manifest";
-import { BARCODE_FLOWS, EvalRecord, EvalRun, Flow, NUTRITION_FLOWS, RECOGNITION_FLOWS } from "./types";
-import type { DishCandidate } from "../src/types/analysis";
+import {
+  LOOKUP_STATES,
+  lookupStateOf,
+  PACKAGED_KEYS,
+  per100Truth,
+  type Nutrients,
+  type PackagedKey,
+  type ResolvedItem,
+} from "./manifest";
+import { BARCODE_FLOWS, EvalRecord, EvalRun, Flow, LOOKUP_FLOWS, NUTRITION_FLOWS, RECOGNITION_FLOWS } from "./types";
+import type { DishCandidate, EstimateBasis, FoodState, ModelEstimatePer100g } from "../src/types/analysis";
 
 export const NUTRIENT_KEYS = ["potassiumMg", "phosphorusMg", "sodiumMg", "proteinG", "kcal"] as const;
 export type NutrientKey = (typeof NUTRIENT_KEYS)[number];
@@ -53,8 +68,27 @@ export const ALL_FLOWS: readonly Flow[] = [
   "text",
   "recognize",
   "recognize_text",
+  "lookup_text",
   "barcode_estimate",
 ];
+
+/** The two typed paths of the before / after table: the old one (its model estimate) and the lookup. */
+export const TYPED_FLOWS = ["recognize_text", "lookup_text"] as const;
+export type TypedFlow = (typeof TYPED_FLOWS)[number];
+
+/** Where each scored nutrient sits in a per-100 g estimate. */
+export const PER100_KEYS: Record<NutrientKey, keyof ModelEstimatePer100g> = {
+  potassiumMg: "potassium_mg",
+  phosphorusMg: "phosphorus_mg",
+  sodiumMg: "sodium_mg",
+  proteinG: "protein_g",
+  kcal: "kcal",
+};
+const HEADLINE_KEYS: Record<HeadlineNutrient, NutrientKey> = {
+  potassium: "potassiumMg",
+  phosphorus: "phosphorusMg",
+  sodium: "sodiumMg",
+};
 
 /** Barcode flow: % error is computed only when the label truth is at least this much (mg minerals, g macros, kcal). */
 export const BARCODE_PCT_MIN_TRUTH: Record<PackagedKey, number> = {
@@ -218,6 +252,86 @@ export interface RecognitionScore {
   hasPortion: boolean;
   /** The model gave a usable per-100 g estimate (the "unverified estimate" fallback). */
   hasEstimate: boolean;
+  /**
+   * recognize_text only: the model estimate scored per 100 g against the item's truth, as the typed
+   * "Ask AI" path used it before the lookup (D-061). Null on the photo flow.
+   */
+  estimate: EstimateScore | null;
+}
+
+/** One nutrient of a per-100 g estimate against the truth per 100 g. */
+export interface Per100Value {
+  truth: number;
+  /** Null: no estimate for the state, or the estimate has no value for this nutrient. */
+  model: number | null;
+  stat: ErrorStat | null;
+}
+
+/** A per-serving band from the estimate at the item's weight, against the band from the truth. */
+export interface BandCheck {
+  truth: Band;
+  /** Null when there is no number to band (the app shows "unknown", never a band). */
+  model: Band | null;
+  agrees: boolean;
+  /** The estimate's band is lower than the truth's: the direction that understates a risk. */
+  under: boolean;
+}
+
+export interface EstimateScore {
+  /** The state the item's truth describes. */
+  state: FoodState;
+  /** False: nothing to score (the lookup has no estimate for `state`; the old path gave no estimate). */
+  found: boolean;
+  values: Record<NutrientKey, Per100Value>;
+  bands: Record<HeadlineNutrient, BandCheck>;
+}
+
+/** One lookup_text record. */
+export interface LookupScore {
+  basis: EstimateBasis;
+  sourceCount: number;
+  /** The states the lookup reported, in its order. */
+  states: FoodState[];
+  preselectedState: FoodState | null;
+  estimate: EstimateScore;
+}
+
+/**
+ * Scores a per-100 g estimate against the item's truth per 100 g, and the K / P / Na bands it gives at
+ * the item's weight against the bands of the truth. `per100g` null means there is no estimate to score:
+ * every value is missing and no band agrees.
+ */
+export function scoreEstimate(
+  per100g: ModelEstimatePer100g | null,
+  item: Pick<ResolvedItem, "truth" | "weightG" | "bands" | "lookupState">
+): EstimateScore {
+  const truth = per100Truth(item);
+  const values = Object.fromEntries(
+    NUTRIENT_KEYS.map((k) => {
+      const raw = per100g ? per100g[PER100_KEYS[k]] : null;
+      const model = isUsableAmount(raw) ? raw : null;
+      const value: Per100Value = {
+        truth: truth[k],
+        model,
+        stat: model === null ? null : errorStat(truth[k], model, PCT_MIN_TRUTH[k]),
+      };
+      return [k, value];
+    })
+  ) as Record<NutrientKey, Per100Value>;
+  const bands = Object.fromEntries(
+    HEADLINE_NUTRIENTS.map((n) => {
+      const per100 = values[HEADLINE_KEYS[n]].model;
+      const model = per100 === null ? null : bandFor(n, (per100 * item.weightG) / 100);
+      const check: BandCheck = {
+        truth: item.bands[n],
+        model,
+        agrees: model === item.bands[n],
+        under: model !== null && BAND_RANK[model] < BAND_RANK[item.bands[n]],
+      };
+      return [n, check];
+    })
+  ) as Record<HeadlineNutrient, BandCheck>;
+  return { state: lookupStateOf(item), found: per100g !== null, values, bands };
 }
 
 /** One barcode_estimate record: per requested key, the error against the label, or null when the model gave no number. */
@@ -256,6 +370,7 @@ export interface ScoredRecord {
   weight: ErrorStat | null;
   recognition: RecognitionScore | null;
   barcode: BarcodeScore | null;
+  lookup: LookupScore | null;
 }
 
 const NO_FALSE_LOW: Record<HeadlineNutrient, boolean> = { potassium: false, phosphorus: false, sodium: false };
@@ -285,8 +400,26 @@ export function scoreRecord(record: EvalRecord, item: ResolvedItem): ScoredRecor
     weight: null,
     recognition: null,
     barcode: null,
+    lookup: null,
   };
   if (base.status !== "ok") return base;
+
+  if (LOOKUP_FLOWS.includes(record.flow)) {
+    const l = record.lookup;
+    if (!l) return { ...base, status: "error", errorKind: "missing_output" };
+    const wanted = lookupStateOf(item);
+    return {
+      ...base,
+      nameMatch: nameMatches(l.dishNameEn, item),
+      lookup: {
+        basis: l.basis,
+        sourceCount: l.sourceCount,
+        states: l.estimates.map((e) => e.state),
+        preselectedState: l.preselectedState,
+        estimate: scoreEstimate(l.estimates.find((e) => e.state === wanted)?.per100g ?? null, item),
+      },
+    };
+  }
 
   if (BARCODE_FLOWS.includes(record.flow)) {
     const est = record.labelEstimate;
@@ -332,6 +465,7 @@ export function scoreRecord(record: EvalRecord, item: ResolvedItem): ScoredRecor
             : null,
         hasPortion: r.portionGrams !== null,
         hasEstimate: r.modelEstimate !== null,
+        estimate: record.flow === "recognize_text" ? scoreEstimate(r.modelEstimate?.per100g ?? null, item) : null,
       },
     };
   }
@@ -485,7 +619,8 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
   }
   const multi = [...groups.values()].filter((g) => g.length > 1);
   const isRecognition = RECOGNITION_FLOWS.includes(flow);
-  if (BARCODE_FLOWS.includes(flow)) {
+  if (BARCODE_FLOWS.includes(flow) || LOOKUP_FLOWS.includes(flow)) {
+    // Both have their own report section (summarizeBarcode, summarizeTypedEstimates).
     return {
       flow,
       records: rows.length,
@@ -496,7 +631,7 @@ export function summarizeFlow(all: ScoredRecord[], flow: Flow): FlowSummary {
       weight: null,
       verdict: null,
       levels: null,
-      nameMatch: { n: 0, matched: 0 },
+      nameMatch: { n: named.length, matched: named.filter((r) => r.nameMatch).length },
       repeatability: { groups: 0, flipped: 0 },
       recognition: null,
     };
@@ -617,6 +752,76 @@ export function summarizeBarcode(scored: ScoredRecord[]): BarcodeKeySummary[] {
   });
 }
 
+/** The typed estimate a scored record carries, for either typed path. */
+export function typedEstimate(r: ScoredRecord): EstimateScore | null {
+  return r.flow === "lookup_text" ? (r.lookup?.estimate ?? null) : (r.recognition?.estimate ?? null);
+}
+
+export interface TypedEstimateSummary {
+  flow: TypedFlow;
+  /** Records with an answer (errors and skipped records are not attempts). */
+  attempts: number;
+  /** Attempts with nothing to score: no estimate for the item's state (lookup), no estimate at all (old path). */
+  noEstimate: number;
+  perKey: Record<NutrientKey, { missing: number; errors: ErrorSummary }>;
+  /** Out of `attempts`: a missing number agrees with nothing. */
+  bands: Record<HeadlineNutrient, { agree: number; under: number }>;
+}
+
+/**
+ * One typed path over the given records: per nutrient the error per 100 g and how many values are
+ * missing, per headline nutrient how often the band at the item's weight is the truth's band.
+ * `itemIds` limits it to those items (the before / after table passes the items both paths answered).
+ */
+export function summarizeTypedEstimates(
+  scored: ScoredRecord[],
+  flow: TypedFlow,
+  itemIds?: ReadonlySet<string>
+): TypedEstimateSummary {
+  const rows = scored.filter((r) => r.flow === flow && r.status === "ok" && (!itemIds || itemIds.has(r.itemId)));
+  const estimates = rows.flatMap((r) => {
+    const estimate = typedEstimate(r);
+    return estimate ? [{ estimate, excludedFromBias: r.excludedFromBias }] : [];
+  });
+  return {
+    flow,
+    attempts: estimates.length,
+    noEstimate: estimates.filter((e) => !e.estimate.found).length,
+    perKey: Object.fromEntries(
+      NUTRIENT_KEYS.map((k) => [
+        k,
+        {
+          missing: estimates.filter((e) => e.estimate.values[k].stat === null).length,
+          errors: summarizeErrors(
+            estimates.flatMap((e) => {
+              const stat = e.estimate.values[k].stat;
+              return stat ? [{ stat, excludedFromBias: e.excludedFromBias }] : [];
+            })
+          ),
+        },
+      ])
+    ) as TypedEstimateSummary["perKey"],
+    bands: Object.fromEntries(
+      HEADLINE_NUTRIENTS.map((n) => [
+        n,
+        {
+          agree: estimates.filter((e) => e.estimate.bands[n].agrees).length,
+          under: estimates.filter((e) => e.estimate.bands[n].under).length,
+        },
+      ])
+    ) as TypedEstimateSummary["bands"],
+  };
+}
+
+/** Items that both typed paths answered at least once: the set the before / after rows are computed on. */
+export function typedPairedItemIds(scored: ScoredRecord[]): Set<string> {
+  const answered = (flow: TypedFlow) =>
+    new Set(scored.filter((r) => r.flow === flow && r.status === "ok" && typedEstimate(r)).map((r) => r.itemId));
+  const before = answered("recognize_text");
+  const after = answered("lookup_text");
+  return new Set([...before].filter((id) => after.has(id)));
+}
+
 /** Headline across every nutrition flow. */
 export function headline(summaries: FlowSummary[]): RateBound {
   let count = 0;
@@ -670,7 +875,9 @@ function bandsShort(b: Bands): string {
 function itemRows(run: Pick<EvalRun, "items">, scored: ScoredRecord[]): string[][] {
   const rows: string[][] = [];
   for (const item of run.items) {
-    for (const flow of ALL_FLOWS.filter((f) => !RECOGNITION_FLOWS.includes(f) && !BARCODE_FLOWS.includes(f))) {
+    for (const flow of ALL_FLOWS.filter(
+      (f) => !RECOGNITION_FLOWS.includes(f) && !BARCODE_FLOWS.includes(f) && !LOOKUP_FLOWS.includes(f)
+    )) {
       const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
       if (!recs.length) continue;
       const ok = recs.filter((r) => r.status === "ok");
@@ -723,6 +930,223 @@ function itemRows(run: Pick<EvalRun, "items">, scored: ScoredRecord[]): string[]
   return rows;
 }
 
+const TYPED_PATH_LABELS: Record<TypedFlow, string> = {
+  recognize_text: "before (recognize_text)",
+  lookup_text: "after (lookup_text)",
+};
+const STATE_LABELS: Record<FoodState, string> = { dry: "dry", cooked: "cooked", as_eaten: "as eaten" };
+const SHORT: Record<HeadlineNutrient, string> = { potassium: "K", phosphorus: "P", sodium: "Na" };
+
+/** "before → after", with a dash for a path that did not run. */
+function beforeAfter<T>(pair: readonly [T | null, T | null], show: (x: T) => string): string {
+  return pair.map((x) => (x === null ? DASH : show(x))).join(" → ");
+}
+
+/** The typed before / after section: lookup overview, summary by state, per item. Empty when neither path ran. */
+function typedSection(run: EvalRun, scored: ScoredRecord[]): string[] {
+  const ran = (flow: TypedFlow) => scored.some((r) => r.flow === flow);
+  if (!ran("lookup_text") && !scored.some((r) => r.flow === "recognize_text" && typedEstimate(r))) return [];
+  const out: string[] = ["## Typed “Ask AI”: before / after (per 100 g)", ""];
+  out.push(
+    "Before = the model estimate of `recognize_text` (the old typed path: one estimate from memory, no state). " +
+      "After = `lookup_text` (Google Search lookup, one estimate per state). Both are compared per 100 g with the truth " +
+      "per 100 g of the state the item names (`lookupState`); the lookup is scored on its estimate for that state. " +
+      "Bands are the estimate at the item's weight against the truth bands.",
+    ""
+  );
+
+  const lookups = scored.flatMap((r) => (r.flow === "lookup_text" && r.status === "ok" && r.lookup ? [r.lookup] : []));
+  if (ran("lookup_text")) {
+    const records = scored.filter((r) => r.flow === "lookup_text");
+    const web = lookups.filter((l) => l.basis === "web");
+    const named = records.filter((r) => r.status === "ok" && r.nameMatch !== null);
+    out.push(
+      table(
+        [
+          "Flow",
+          "Scored",
+          "Basis web",
+          "Basis memory",
+          "Sources per web answer (mean)",
+          "No estimate for the item's state",
+          "States reported",
+          "Preselected a state",
+          "Name match",
+        ],
+        [
+          [
+            "lookup_text",
+            `${lookups.length}/${records.length}`,
+            String(web.length),
+            String(lookups.length - web.length),
+            num(mean(web.map((l) => l.sourceCount)), 1),
+            lookups.length ? `${lookups.filter((l) => !l.estimate.found).length}/${lookups.length}` : DASH,
+            LOOKUP_STATES.map((s) => `${STATE_LABELS[s]} ${lookups.filter((l) => l.states.includes(s)).length}`).join(
+              " · "
+            ),
+            lookups.length ? `${lookups.filter((l) => l.preselectedState !== null).length}/${lookups.length}` : DASH,
+            named.length ? `${named.filter((r) => r.nameMatch).length}/${named.length}` : DASH,
+          ],
+        ]
+      ),
+      ""
+    );
+    if (run.lookupThinkingLevel) {
+      out.push(
+        `The search call uses thinking ${run.lookupThinkingLevel} and no temperature; ` +
+          "“memory” means the search failed or did not run and the model estimated from what it knows.",
+        ""
+      );
+    }
+  }
+
+  // Summary: the same items for both paths when both answered, so the two columns are comparable.
+  const both = ran("lookup_text") && ran("recognize_text");
+  const paired = typedPairedItemIds(scored);
+  const answeredIds = new Set(scored.filter((r) => r.status === "ok" && typedEstimate(r)).map((r) => r.itemId));
+  const ids = both ? paired : answeredIds;
+  const groups: { label: string; items: ResolvedItem[] }[] = [
+    { label: "all", items: run.items.filter((i) => ids.has(i.id)) },
+    ...LOOKUP_STATES.map((s) => ({
+      label: STATE_LABELS[s],
+      items: run.items.filter((i) => ids.has(i.id) && lookupStateOf(i) === s),
+    })),
+  ].filter((g) => g.items.length > 0);
+  if (groups.length) {
+    const rows = groups.map((g) => {
+      const set = new Set(g.items.map((i) => i.id));
+      const pair = TYPED_FLOWS.map((f) => (ran(f) ? summarizeTypedEstimates(scored, f, set) : null)) as [
+        TypedEstimateSummary | null,
+        TypedEstimateSummary | null,
+      ];
+      const mape = (k: NutrientKey) =>
+        beforeAfter(pair, (s) => (s.perKey[k].errors.nPct ? `${num(s.perKey[k].errors.mape)}%` : DASH));
+      return [
+        g.label,
+        String(g.items.length),
+        beforeAfter(pair, (s) => String(s.attempts)),
+        beforeAfter(pair, (s) => String(s.noEstimate)),
+        ...NUTRIENT_KEYS.map(mape),
+        beforeAfter(pair, (s) => NUTRIENT_KEYS.map((k) => s.perKey[k].missing).join("·")),
+        beforeAfter(pair, (s) => HEADLINE_NUTRIENTS.map((n) => `${s.bands[n].agree}/${s.attempts}`).join(" · ")),
+        beforeAfter(pair, (s) => HEADLINE_NUTRIENTS.map((n) => s.bands[n].under).join(" · ")),
+      ];
+    });
+    out.push(
+      "Every cell is before → after. " +
+        (both
+          ? `Items: the ${paired.size} that both paths answered at least once` +
+            (paired.size < answeredIds.size
+              ? ` (${answeredIds.size - paired.size} answered by one path only are in the per-item table).`
+              : ".")
+          : "Only one of the two paths ran, so the other side is a dash."),
+      "",
+      table(
+        [
+          "State",
+          "Items",
+          "Answers",
+          "No estimate",
+          "K MAPE",
+          "P MAPE",
+          "Na MAPE",
+          "Protein MAPE",
+          "kcal MAPE",
+          "Values missing K·P·Na·protein·kcal",
+          "Band agrees K · P · Na",
+          "Band too low K · P · Na",
+        ],
+        rows
+      ),
+      ""
+    );
+  }
+
+  const itemRowsTyped: string[][] = [];
+  for (const item of run.items) {
+    const truth = per100Truth(item);
+    for (const flow of TYPED_FLOWS) {
+      const recs = scored.filter((r) => r.itemId === item.id && r.flow === flow);
+      if (!recs.length) continue;
+      const ok = recs.flatMap((r) => {
+        const estimate = r.status === "ok" ? typedEstimate(r) : null;
+        return estimate ? [{ record: r, estimate }] : [];
+      });
+      const found = ok.filter((o) => o.estimate.found);
+      const meanOf = (k: NutrientKey) =>
+        mean(
+          found.flatMap((o) => {
+            const m = o.estimate.values[k].model;
+            return m === null ? [] : [m];
+          })
+        );
+      const valueCell = (k: NutrientKey, digits: number) => {
+        const m = meanOf(k);
+        if (!ok.length) return `${num(truth[k], digits)} → ${DASH}`;
+        if (m === null) return `${num(truth[k], digits)} → ${found.length ? "no value" : "no estimate"}`;
+        const e = errorStat(truth[k], m, PCT_MIN_TRUTH[k]);
+        return `${num(truth[k], digits)} → ${num(m, digits)}${e.pct === null ? "" : ` (${signed(e.pct)}%)`}`;
+      };
+      const bandCell = ok.length
+        ? HEADLINE_NUTRIENTS.map((n) => {
+            const m = meanOf(HEADLINE_KEYS[n]);
+            const band = m === null ? "unknown" : bandFor(n, (m * item.weightG) / 100);
+            return `${SHORT[n]} ${item.bands[n]} → ${band}`;
+          }).join(" · ")
+        : DASH;
+      const status = [`${ok.length}/${recs.length} ok`];
+      const misses = ok.length - found.length;
+      if (misses)
+        status.push(`no ${flow === "lookup_text" ? `${STATE_LABELS[lookupStateOf(item)]} ` : ""}estimate ×${misses}`);
+      if (flow === "lookup_text") {
+        const answers = ok.flatMap((o) => (o.record.lookup ? [o.record.lookup] : []));
+        const basis = (["web", "memory"] as const)
+          .map((b) => [b, answers.filter((l) => l.basis === b).length] as const)
+          .filter(([, n]) => n > 0)
+          .map(([b, n]) => (n > 1 ? `${b} ×${n}` : b));
+        if (basis.length) status.push(basis.join(", "));
+        const states = LOOKUP_STATES.filter((s) => answers.some((l) => l.states.includes(s)));
+        if (answers.length) status.push(`states: ${states.map((s) => STATE_LABELS[s]).join(", ") || "none"}`);
+      }
+      itemRowsTyped.push([
+        cell(item.id),
+        `${STATE_LABELS[lookupStateOf(item)]}, ${num(item.weightG)} g`,
+        TYPED_PATH_LABELS[flow],
+        valueCell("potassiumMg", 0),
+        valueCell("phosphorusMg", 0),
+        valueCell("sodiumMg", 0),
+        valueCell("proteinG", 1),
+        valueCell("kcal", 0),
+        bandCell,
+        status.join("; "),
+      ]);
+    }
+  }
+  if (itemRowsTyped.length) {
+    out.push(
+      "Per item: truth per 100 g → mean estimate per 100 g (signed % error); bands at the item's weight, truth → estimate.",
+      "",
+      table(
+        [
+          "Item",
+          "Truth state, weight",
+          "Path",
+          "K mg / 100 g",
+          "P mg / 100 g",
+          "Na mg / 100 g",
+          "Protein g / 100 g",
+          "kcal / 100 g",
+          "Bands at weight",
+          "Status",
+        ],
+        itemRowsTyped
+      ),
+      ""
+    );
+  }
+  return out;
+}
+
 export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run)): string {
   const summaries = ALL_FLOWS.map((f) => summarizeFlow(scored, f)).filter((s) => s.records > 0);
   const nutritionSummaries = summaries.filter((s) => NUTRITION_FLOWS.includes(s.flow));
@@ -760,6 +1184,13 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
   );
   const synthetic = run.items.filter((i) => i.tags.includes("smoke")).length;
   if (synthetic) out.push(`Includes ${synthetic} smoke item(s) (tag \`smoke\`), not weighed by the family.`, "");
+  const reference = run.items.filter((i) => i.tags.includes("lookup")).length;
+  if (reference) {
+    out.push(
+      `Includes ${reference} lookup reference item(s) (tag \`lookup\`): single foods with database truth per 100 g and a nominal weight, no photo.`,
+      ""
+    );
+  }
 
   out.push("## Headline: false “safe”", "");
   if (!run.items.length) {
@@ -952,6 +1383,8 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     );
   }
 
+  out.push(...typedSection(run, scored));
+
   const barcodeSummary = summarizeBarcode(scored);
   if (scored.some((r) => r.flow === "barcode_estimate")) {
     out.push("## Barcode gap estimate (AI layer)", "");
@@ -1067,6 +1500,10 @@ export function renderReport(run: EvalRun, scored: ScoredRecord[] = scoreRun(run
     `- Recognition: top-1 / top-${TOP_K} = the first matching food-table candidate is ranked 1 / within ${TOP_K}; the model's own ` +
       "reading is not counted. Matching is by the item's `foodIds` when listed, else by the loose name match. " +
       "Portion error is for the photo flow only (a typed dish name carries no amount).",
+    "- Typed before / after: estimates and truth are per 100 g of the food in the item's `lookupState`. " +
+      "“No estimate” = the lookup reported no estimate for that state (the old path: no estimate at all); it is counted, " +
+      "with its values as missing and its bands as not agreeing. A missing value is never an error of 0. " +
+      "“Band too low” = the estimate's band at the item's weight is below the truth's. MAPE uses the same truth minimums as above.",
     ""
   );
   return out.join("\n");

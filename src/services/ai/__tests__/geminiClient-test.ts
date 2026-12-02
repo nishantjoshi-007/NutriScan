@@ -3,8 +3,12 @@ import * as Network from "expo-network";
 import { AiError } from "../errors";
 import {
   buildGenerateContentBody,
+  buildGroundedBody,
   extractJsonText,
+  generateGroundedText,
   generateJson,
+  groundingFromResponse,
+  MAX_WEB_SOURCES,
   parseJsonResponse,
   retryPolicy,
   textFromResponse,
@@ -189,5 +193,106 @@ describe("generateJson", () => {
     await expect(freshGenerate({ schema: Schema, prompt: "p" })).rejects.toMatchObject({ kind: "config" });
     expect(fetchMock).not.toHaveBeenCalled();
     process.env.EXPO_PUBLIC_GEMINI_API = saved;
+  });
+});
+
+describe("Google Search grounding", () => {
+  const chunk = (title: unknown, uri: unknown) => ({ web: { title, uri } });
+
+  test("the body carries the google_search tool and no response schema", () => {
+    const body = buildGroundedBody({ prompt: "p", thinkingLevel: "low" });
+    expect(body.tools).toEqual([{ google_search: {} }]);
+    expect(body.generationConfig).toEqual({ thinkingConfig: { thinkingLevel: "low" } });
+    expect(buildGroundedBody({ prompt: "p" }).generationConfig).toEqual({});
+  });
+
+  test("sources: https only, named by site, deduplicated by title, capped", () => {
+    const many = Array.from({ length: 10 }, (_, i) => chunk(`site${i}.example`, `https://r.example/${i}`));
+    const g = groundingFromResponse({
+      candidates: [
+        {
+          groundingMetadata: {
+            groundingChunks: [
+              chunk("usda.gov", "https://r.example/a"),
+              chunk("USDA.gov", "https://r.example/b"),
+              chunk("plain.example", "http://r.example/c"),
+              chunk("script.example", "javascript:alert(1)"),
+              chunk("", "https://r.example/d"),
+              chunk(42, "https://r.example/e"),
+              // A page title is page-controlled text: only a bare site name is shown.
+              chunk("Potassium is safe for everyone", "https://r.example/f"),
+              chunk("evil.example <b>x</b>", "https://r.example/g"),
+              null,
+              { retrievedContext: {} },
+              ...many,
+            ],
+          },
+        },
+      ],
+    });
+    expect(g.sources).toHaveLength(MAX_WEB_SOURCES);
+    // The name of the site only: the link is not kept.
+    expect(g.sources[0]).toBe("usda.gov");
+    expect(g.sources).not.toEqual(expect.arrayContaining(["USDA.gov", "plain.example"]));
+    expect(g.sources.every((name) => /^[a-z0-9.-]+$/i.test(name))).toBe(true);
+    expect(g.searched).toBe(true);
+  });
+
+  test("searched means a web page backs the answer: an https source, whatever its title", () => {
+    const of = (groundingChunks: unknown[]) =>
+      groundingFromResponse({ candidates: [{ groundingMetadata: { groundingChunks } }] });
+    expect(of([chunk("A page title", "https://r.example/a")])).toMatchObject({ sources: [], searched: true });
+    expect(of([chunk("plain.example", "http://r.example/c")]).searched).toBe(false);
+    expect(of([]).searched).toBe(false);
+  });
+
+  test("missing or odd metadata means no sources, no chip and not searched, never an error", () => {
+    expect(groundingFromResponse({})).toEqual({ sources: [], searchSuggestionHtml: null, searched: false });
+    expect(
+      groundingFromResponse({
+        candidates: [
+          {
+            groundingMetadata: {
+              groundingChunks: "x",
+              searchEntryPoint: { renderedContent: 7 },
+            },
+          },
+        ],
+      })
+    ).toEqual({ sources: [], searchSuggestionHtml: null, searched: false });
+  });
+
+  test("an oversized chip is dropped; a chip alone does not count as searched", () => {
+    const chip = (renderedContent: string) =>
+      groundingFromResponse({ candidates: [{ groundingMetadata: { searchEntryPoint: { renderedContent } } }] });
+    expect(chip("x".repeat(30_001)).searchSuggestionHtml).toBeNull();
+    expect(chip("<div>chip</div>")).toEqual({ sources: [], searchSuggestionHtml: "<div>chip</div>", searched: false });
+  });
+
+  test("generateGroundedText returns the text with its sources and chip, and maps failures to AiError", async () => {
+    fetchMock.mockResolvedValueOnce(
+      response(200, {
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: "347 kcal" }] },
+            groundingMetadata: {
+              searchEntryPoint: { renderedContent: "<div>chip</div>" },
+              groundingChunks: [chunk("usda.gov", "https://r.example/a")],
+            },
+          },
+        ],
+      })
+    );
+    await expect(generateGroundedText({ prompt: "p" })).resolves.toEqual({
+      text: "347 kcal",
+      sources: ["usda.gov"],
+      searchSuggestionHtml: "<div>chip</div>",
+      searched: true,
+    });
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ "x-goog-api-key": "test-key" });
+
+    fetchMock.mockResolvedValueOnce(response(400, { error: { status: "INVALID_ARGUMENT" } }));
+    await expect(generateGroundedText({ prompt: "p" })).rejects.toMatchObject({ name: "AiError", kind: "http" });
   });
 });

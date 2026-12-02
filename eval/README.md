@@ -5,8 +5,9 @@ prompt or model change can be compared with a baseline (plan: Phase 11 "slice 0.
 the AI-model research notes (kept outside the repo)).
 
 It calls the real app code (`src/services/geminiService.ts` for the legacy flows,
-`src/services/recognitionService.ts` for the v2 recognize flows: same prompts, zod schemas, `geminiClient`
-and the bundled food table), not a copy. It runs under plain Node 24 with no extra dependency.
+`src/services/recognitionService.ts` for the v2 recognize flows, `src/services/nutritionLookupService.ts`
+for the typed "Ask AI" lookup: same prompts, zod schemas, `geminiClient` and the bundled food table), not a
+copy. It runs under plain Node 24 with no extra dependency.
 
 ## Files
 
@@ -16,6 +17,7 @@ and the bundled food table), not a copy. It runs under plain Node 24 with no ext
 | `manifest.ts`, `bands.ts` | manifest schema (zod) and the AKF / FDA per-serving bands              | yes    |
 | `run.ts`                  | calls Gemini for every item, writes `results/<timestamp>.json`         | yes    |
 | `score.ts`, `scoring.ts`  | metrics and the markdown report (`scoring.ts` is pure and unit-tested) | yes    |
+| `lookup.ts`               | what is kept of a typed lookup (no URL, no search-suggestion HTML)     | yes    |
 | `node/`                   | Node loader: transpiles TS, stubs Expo / RN modules (see below)        | yes    |
 | `photos/`                 | meal photos                                                            | **no** |
 | `results/`                | raw outputs and reports                                                | **no** |
@@ -62,12 +64,13 @@ schema checks every field when the harness starts.
 | `synonyms`     | other names that count as a correct identification                                                                    |
 | `foodIds`      | optional food-table ids that count as a correct recognition candidate; without it the recognize flows match by name   |
 | `weightG`      | weighed portion in grams, what is in the photos                                                                       |
+| `lookupState`  | optional: the state the truth describes, `dry`, `cooked` or `as_eaten` (default); see "Typed lookup items" below      |
 | `truth`        | K, P, Na in mg, protein in g, energy in kcal. `per: "portion"` (whole portion) or `per: "100g"` (scaled by `weightG`) |
 | `source`       | how the truth was derived, specific enough to redo it (database ids, label, recipe date)                              |
 | `truthQuality` | `measured_recipe`, `label`, `database`, or `restaurant_estimate` (about ±25%, left out of bias statistics)            |
 | `expectedBand` | optional; if given, it must match the bands computed from `truth` or the harness refuses to start (a typo check)      |
 | `photos`       | file names inside `eval/photos/`, JPEG; optional `sha256` (warned on mismatch) and `view`                             |
-| `tags`         | free labels; `smoke` marks items not weighed by the family                                                            |
+| `tags`         | free labels; `smoke` marks items not weighed by the family, `lookup` the typed lookup reference items                 |
 
 ### Packaged food (barcode_estimate)
 
@@ -115,6 +118,35 @@ Use `truthQuality: "label"`. The item's `truth` (K, P, Na, protein, kcal, scaled
 asks for are scored, against the label value. A U.S. label that prints sodium but not potassium or
 phosphorus is the case this models; hide `sodium_mg` too to test the other direction.
 
+### Typed lookup items (lookup_text)
+
+The typed "Ask AI" lookup (D-061) reports per-100 g values for **each state** a food comes in: a pulse,
+rice or pasta has a `dry` and a `cooked` estimate, anything else one `as_eaten` estimate. 100 g dry carries
+about three times the minerals of 100 g cooked, so an item has to say which state its truth is for:
+
+- `lookupState` is that state. Leave it out for a prepared dish or a food eaten as it is (`as_eaten`).
+  `weightG` and `truth` are for the food **in that state** (50 g of dry dal, or 150 g of cooked dal).
+- The lookup is scored on its estimate **for that state**, per 100 g, against the truth per 100 g
+  (`truth` as given when `per: "100g"`, else `truth × 100 ÷ weightG`). If the lookup reports no estimate
+  for that state, the record is a **miss**: it stays in every denominator and is shown as "no estimate".
+  A cooked dal dish that should be compared with the lookup's `cooked` estimate needs `lookupState: "cooked"`;
+  with the default it is a miss whenever the model answers dry + cooked.
+- The typed text is `name.en` (`name.gu` with `--lang gu`), the same text `recognize_text` gets. Whether the
+  name states the state is part of the test: "Split mung beans" does not, "Cooked white rice" does.
+
+The committed `lookup-*` items (tag `lookup`) are reference items for the dry / cooked distinction and
+differ from weighed meals:
+
+- single foods, `truthQuality: "database"`, `truth.per: "100g"`: one USDA FoodData Central (SR Legacy)
+  entry each, named in `source` by FDC id together with the pages the numbers were checked on. Every value
+  was confirmed on at least two pages that republish the USDA entry and agree; redo that check when adding
+  one (FoodData Central itself, or two such pages), and never fill a value from memory;
+- `weightG` is a nominal amount, not weighed. It only matters for the bands;
+- `photos: []`, so the photo flows (`weight`, `photo`, `photo_estimated`, `recognize`) create no task and no
+  "skipped" record for them. The text flows run: `text`, `recognize_text` and `lookup_text`. The legacy
+  `text` flow gets the name and the weight like any item, so a "safe" verdict on 50 g of dry mung beans
+  counts in the false-safe headline.
+
 **Ground truth** (protocol §C): home dishes = sum of weighed raw ingredients × per-100 g values
 (USDA FoodData Central for US foods, IFCT 2017 for Indian staples) × USDA R6 retention factors for
 the cooking method, then × portion g ÷ cooked dish g. Packaged food: the label. Single foods (fruit,
@@ -134,9 +166,10 @@ delete the item once real ones exist.
 ```bash
 npm run eval:run -- --dry-run            # whole pipeline with a fake Gemini; no network, no key
 npm run eval:run -- --limit 3            # live: first 3 items
-npm run eval:run                         # live: everything (costs money: ~5 calls per photo, 2 per item for text)
-npm run eval:run -- --text-only          # live: only the text flows (TextSearch and recognize_text)
+npm run eval:run                         # live: everything (costs money: ~5 calls per photo, 4 per item for text)
+npm run eval:run -- --text-only          # live: only the text flows (text, recognize_text, lookup_text): the typed before / after
 npm run eval:run -- --recognize-only     # live: only the v2 recognize flows (photo and dish name)
+npm run eval:run -- --lookup-only        # live: only lookup_text (typed "Ask AI" with Google Search; 2 calls per item)
 npm run eval:run -- --barcode-only       # live: only the barcode_estimate flow (packaged items; 1 call per run)
 npm run eval:run -- --runs 3 --lang gu   # 3 repeats each, prompts as if the app were in Gujarati
 npm run eval:score                       # re-score the newest results file
@@ -145,6 +178,8 @@ npm run eval:score -- eval/results/2026-10-18T09-12-00Z.json
 
 Live runs read `EXPO_PUBLIC_GEMINI_API` from the environment or `.env`; the key is never printed or
 stored. Concurrency is 2; retries on 429 / 5xx / network come from the app's own client.
+`--lookup-only` cannot be combined with `--recognize-only` or `--barcode-only`; `--recognize-only` leaves
+`lookup_text` out, `--text-only` keeps it.
 
 Per photo the runner does what the app does:
 
@@ -155,12 +190,24 @@ Per photo the runner does what the app does:
 | `photo`            | `analyzeFood(photo, weighed g)`             | user typed the scale weight                                      |
 | `text`             | `analyzeFoodFromText(name, weighed g, "g")` | TextSearch (once per item, not photo)                            |
 | `recognize`        | `recognizeDish({ photoUri })`               | v2: photo → dish candidates + portion                            |
-| `recognize_text`   | `recognizeDish({ text: name })`             | v2: typed dish → candidates                                      |
+| `recognize_text`   | `recognizeDish({ text: name })`             | v2: typed dish → candidates; its model estimate was "Ask AI"     |
+| `lookup_text`      | `lookupNutrition({ text: name })`           | typed "Ask AI" (D-061): Google Search, one estimate per state    |
 | `barcode_estimate` | `labelEstimateService.fillGaps(label)`      | barcode: AI fills label gaps (packaged items only, once per run) |
 
 No prompt carries the person's intake any more (Phase 11 slice 5): the legacy prompts carry the daily
 limits only, the v2 recognition prompt carries neither. A missing photo is recorded as skipped, not as
 an error.
+
+`lookup_text` is two calls, as in the app: a Google Search grounded call (billed per search query on the
+paid tier; thinking level, timeout and retries are the app's `config.gemini.lookup*`) and a structured call that turns its notes into numbers.
+When the search fails in a way a retry would not fix, the service falls back to one ungrounded call and the
+record says `basis: "memory"`; a timeout or other error is recorded as an error like in any flow. The record
+keeps the basis, the **number of sources and their titles**, the state the service would preselect, and each
+estimate's state, per-100 g values and portion guess. It never holds a source URL or Google's
+search-suggestion HTML: Google's grounding terms forbid storing them, and `toLookupRecord` (`lookup.ts`,
+unit-tested) builds the record field by field. The second call's prompt quotes the search notes, so its
+prompt hash differs between runs. In a dry run the fake answers a dry + cooked food from one fake source,
+so items whose truth is `as_eaten` show as "no estimate".
 
 The recognize flows are scored on **top-1 / top-5**: whether the first food-table candidate that
 matches the item (by `foodIds`, or by name when the item has none) is ranked first / within five; the
@@ -194,6 +241,29 @@ you can tell whether two runs used the same prompt). `results/<timestamp>-report
   matrix follows (rows = truth, columns = model).
 - **Nutrient error** per flow: MAE, MAPE, share within ±20% / ±30%, median signed bias (model −
   truth; negative = underestimate). MAPE skips truths below 20 mg (K, P, Na), 1 g protein, 20 kcal.
+- **Typed "Ask AI": before / after (per 100 g)**: the old typed path against the new one, on the same
+  typed text and the same truth. _Before_ = the model estimate of `recognize_text` (one estimate from memory,
+  no state; what the app used before D-061). _After_ = `lookup_text`'s estimate for the item's `lookupState`.
+  Both are compared per 100 g with the truth per 100 g. Three tables:
+  - a `lookup_text` line: answers scored, how many came from the web and how many from memory, mean number
+    of sources, lookups with no estimate for the item's state, which states were reported, how often a state
+    was preselected, name match;
+  - the summary, one row for all items and one per state (`dry`, `cooked`, `as eaten`). **Every cell reads
+    before → after.** "Answers" are calls that returned; "No estimate" are answers with nothing to score
+    (lookup: no estimate for that state; old path: no estimate at all). MAPE per nutrient is over the values
+    present (and skips truths below 20 mg / 1 g / 20 kcal, which leaves sodium empty for unsalted staples);
+    "Values missing" counts, per nutrient, the answers without a number, misses included. "Band agrees" is,
+    for K · P · Na, how many answers give the truth's band when the estimate is scaled to `weightG`, out of
+    all answers (a missing number agrees with nothing). "Band too low" counts estimates whose band is below
+    the truth's: the direction that understates a risk. The fix shows in the `dry` row: before, the old path
+    answers a dry food with cooked-like numbers (large negative errors, bands too low); after, the errors
+    should be small and "Band too low" 0. The `cooked` row should not get worse. When both paths ran, the rows
+    cover the items both answered at least once, so the two sides are the same items; with `--lookup-only`
+    or `--recognize-only` one side is a dash;
+  - per item, one row per path: truth per 100 g → mean estimate per 100 g (signed %), the bands at
+    `weightG` (truth → estimate; "unknown" when there is no number), and the status with the basis and the
+    states the lookup reported. Compare a run's two rows of an item, or the "after" rows of two runs.
+    These records carry no verdict, so they are not part of the false-safe headline.
 - **Barcode gap estimate (AI layer)**: for the packaged items. A per-key table (the hidden keys that were
   asked for): n, "no estimate" (the model answered null; counted separately, never as an error of 0),
   MAE and MAPE against the label per 100 g (MAPE skips label values below 20 mg, 1 g, 20 kcal),

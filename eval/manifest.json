@@ -79,6 +79,151 @@
       "photos": [],
       "tags": ["smoke"],
       "notes": "Synthetic smoke item for the barcode_estimate flow. The barcode is in the GS1 restricted-circulation range (200-299, in-store use) with a valid EAN-13 check digit, so it is never a real product. Default hideKeys hide potassium, phosphorus and magnesium from the AI layer; the label values are the truth. High-sodium, phosphate-additive trap."
+    },
+    {
+      "id": "lookup-mung-dry",
+      "name": {
+        "en": "Split mung beans",
+        "gu": "મગની દાળ"
+      },
+      "synonyms": ["moong dal", "mung dal", "mung beans", "green gram", "mag ni dal"],
+      "lookupState": "dry",
+      "weightG": 50,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 1246,
+        "phosphorusMg": 367,
+        "sodiumMg": 15,
+        "proteinG": 23.86,
+        "kcal": 347
+      },
+      "source": "USDA FoodData Central, SR Legacy, FDC 174256 (Mung beans, mature seeds, raw), per 100 g. Values checked 2026-12-02 by web search on pages that republish the USDA entry and agree on all five: https://tools.myfooddata.com/nutrition-facts/174256/wt1 (347 kcal, protein 23.9 g, K 1246, P 367, Na 15) and https://foodstruct.com/food/mungbeans-matureseeds-raw (347 kcal, protein 23.86 g, K 1246, P 367, Na 15); also the 100 g page of eatthismuch.com/calories/mung-beans-3577.",
+      "truthQuality": "database",
+      "expectedBand": {
+        "potassium": "high",
+        "phosphorus": "medium",
+        "sodium": "low",
+        "overall": "high"
+      },
+      "photos": [],
+      "tags": ["lookup"],
+      "notes": "Lookup reference item, no photo. The typed text does not say dry or cooked; the truth is the dry (raw) entry, which is what a search panel shows. Nominal weight: 50 g dry, about a quarter cup, not weighed. The USDA entry is whole mature mung beans; skinned split moong dal is not a separate USDA entry."
+    },
+    {
+      "id": "lookup-mung-cooked",
+      "name": {
+        "en": "Cooked mung beans",
+        "gu": "બાફેલા મગ"
+      },
+      "synonyms": ["boiled moong dal", "boiled mung beans", "mung beans", "moong dal", "mung dal"],
+      "lookupState": "cooked",
+      "weightG": 150,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 266,
+        "phosphorusMg": 99,
+        "sodiumMg": 2,
+        "proteinG": 7.02,
+        "kcal": 105
+      },
+      "source": "USDA FoodData Central, SR Legacy, FDC 174257 (NDB 16081, Mung beans, mature seeds, cooked, boiled, without salt), per 100 g. Values checked 2026-12-02 by web search on pages that republish the USDA entry: https://tools.myfooddata.com/nutrition-facts/174257/wt1 (per 100 g: 105 kcal, protein 7 g, K 266, P 99, Na 2; per 202 g cup: P 200, K 537.3) and https://www.fatsecret.com/calories-nutrition/usda/mung-beans-(mature-seeds-without-salt-boiled-cooked)?portionid=61022&portionamount=100.000 (105 kcal, protein 7.02 g, K 266, Na 2; no phosphorus). Phosphorus second page: https://www.recipal.com/ingredients/4686-nutrition-facts-calories-protein-carbs-fat-mung-beans-mature-seeds-cooked-boiled-without-salt (200 mg per 202 g cup = 99 mg per 100 g).",
+      "truthQuality": "database",
+      "expectedBand": {
+        "potassium": "high",
+        "phosphorus": "medium",
+        "sodium": "low",
+        "overall": "high"
+      },
+      "photos": [],
+      "tags": ["lookup"],
+      "notes": "Lookup reference item, no photo. The cooked counterpart of lookup-mung-dry: about a third of the dry values per 100 g. Nominal weight: 150 g cooked, not weighed (the USDA cup is 202 g, which puts phosphorus exactly on the 200 mg band edge)."
+    },
+    {
+      "id": "lookup-white-rice-dry",
+      "name": {
+        "en": "White rice, uncooked",
+        "gu": "કાચા ચોખા"
+      },
+      "synonyms": ["white rice", "raw rice", "dry rice", "long grain rice", "chokha"],
+      "lookupState": "dry",
+      "weightG": 50,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 115,
+        "phosphorusMg": 115,
+        "sodiumMg": 5,
+        "proteinG": 7.13,
+        "kcal": 365
+      },
+      "source": "USDA FoodData Central, SR Legacy, FDC 168877 (Rice, white, long-grain, regular, raw, enriched), per 100 g. Values checked 2026-12-02 by web search on pages that republish the USDA entry and agree on all five: https://tools.myfooddata.com/nutrition-facts/168877/100g/1 (365 kcal, protein 7.1 g, K 115, P 115, Na 5) and https://foodstruct.com/food/rice-white-long-grain-regular-raw-enriched (365 kcal, protein 7.13 g, K 115, P 115, Na 5).",
+      "truthQuality": "database",
+      "expectedBand": {
+        "potassium": "low",
+        "phosphorus": "low",
+        "sodium": "low",
+        "overall": "low"
+      },
+      "photos": [],
+      "tags": ["lookup"],
+      "notes": "Lookup reference item, no photo. The typed text states the state (uncooked). Nominal weight: 50 g dry, not weighed."
+    },
+    {
+      "id": "lookup-white-rice-cooked",
+      "name": {
+        "en": "Cooked white rice",
+        "gu": "રાંધેલા ભાત"
+      },
+      "synonyms": ["white rice", "boiled rice", "steamed rice", "bhat", "long grain rice"],
+      "lookupState": "cooked",
+      "weightG": 158,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 35,
+        "phosphorusMg": 43,
+        "sodiumMg": 1,
+        "proteinG": 2.7,
+        "kcal": 130
+      },
+      "source": "USDA FoodData Central, SR Legacy, FDC 168878 (Rice, white, long-grain, regular, enriched, cooked; no salt), per 100 g. Values checked 2026-12-02 by web search on pages that republish the USDA entry: https://tools.myfooddata.com/nutrition-comparison/168878/100g (per 100 g: 130 kcal, protein 2.7 g, K 35, P 43, Na 1) and https://www.nutritionvalue.org/Rice%2C_cooked%2C_enriched%2C_regular%2C_long-grain%2C_white_nutritional_value.html (per 100 g: 130 kcal, protein 2.7 g; per 158 g cup: P 68, K 55, Na 2 mg = 43, 35 and 1 per 100 g).",
+      "truthQuality": "database",
+      "expectedBand": {
+        "potassium": "low",
+        "phosphorus": "low",
+        "sodium": "low",
+        "overall": "low"
+      },
+      "photos": [],
+      "tags": ["lookup"],
+      "notes": "Lookup reference item, no photo. The typed text states the state (cooked). Weight: the USDA cup, 158 g, not weighed."
+    },
+    {
+      "id": "lookup-red-lentils-dry",
+      "name": {
+        "en": "Red lentils",
+        "gu": "મસૂરની દાળ"
+      },
+      "synonyms": ["masoor dal", "pink lentils", "red split lentils", "lentils"],
+      "lookupState": "dry",
+      "weightG": 50,
+      "truth": {
+        "per": "100g",
+        "potassiumMg": 668,
+        "phosphorusMg": 294,
+        "sodiumMg": 7,
+        "proteinG": 23.9,
+        "kcal": 358
+      },
+      "source": "USDA FoodData Central, SR Legacy, FDC 174284 (Lentils, pink or red, raw), per 100 g. Values checked 2026-12-02 by web search on pages that republish the USDA entry: https://www.nutritionvalue.org/Lentils%2C_raw%2C_pink_or_red_nutritional_value.html (per 100 g: 358 kcal, protein 23.9 g, K 668, P 294, Na 7) and https://tools.myfooddata.com/nutrition-facts/174284/wt1 (per 192 g cup: 687 kcal, protein 45.9 g, K 1283, P 565, Na 13.4 mg = 358, 23.9, 668, 294 and 7 per 100 g).",
+      "truthQuality": "database",
+      "expectedBand": {
+        "potassium": "high",
+        "phosphorus": "medium",
+        "sodium": "low",
+        "overall": "high"
+      },
+      "photos": [],
+      "tags": ["lookup"],
+      "notes": "Lookup reference item, no photo. The typed text does not say dry or cooked; the truth is the dry (raw) entry. Nominal weight: 50 g dry, not weighed. Potassium differs between USDA releases: the uhhospitals.org page for pink lentils, raw (an older release) gives 1110 mg per cup, about 578 mg per 100 g, with the same phosphorus; the two pages above carry the current FoodData Central value."
     }
   ]
 }

@@ -21,6 +21,7 @@ export function historyResultsParams(item: SearchHistoryItem): ResultsParams {
       barcode: a.barcode,
       photoUri: item.imageUri || undefined,
       foodName: item.foodName,
+      foodNameGu: a.dishNameGu,
       historyId: item.id,
     };
   }

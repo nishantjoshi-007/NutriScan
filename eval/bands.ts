@@ -19,7 +19,7 @@ export const HEADLINE_NUTRIENTS: readonly HeadlineNutrient[] = ["potassium", "ph
 
 export const BAND_THRESHOLDS: Readonly<Record<HeadlineNutrient, { lowMax: number; highMin: number }>> = SERVING_BANDS;
 
-const RANK: Record<Band, number> = { low: 0, medium: 1, high: 2 };
+export const BAND_RANK: Record<Band, number> = { low: 0, medium: 1, high: 2 };
 
 export function bandFor(nutrient: HeadlineNutrient, mg: number): Band {
   const t = BAND_THRESHOLDS[nutrient];
@@ -29,7 +29,7 @@ export function bandFor(nutrient: HeadlineNutrient, mg: number): Band {
 }
 
 export function worstBand(bands: Band[]): Band {
-  return bands.reduce<Band>((worst, b) => (RANK[b] > RANK[worst] ? b : worst), "low");
+  return bands.reduce<Band>((worst, b) => (BAND_RANK[b] > BAND_RANK[worst] ? b : worst), "low");
 }
 
 export interface Bands {

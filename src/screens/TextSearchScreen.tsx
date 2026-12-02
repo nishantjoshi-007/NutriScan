@@ -58,8 +58,9 @@ function recentQueries(items: SearchHistoryItem[]): { text: string; item: Search
 
 /**
  * Type a dish (text.html): the local food table first, searched as you type; a match goes straight to
- * the portion picker. "Ask AI" sends the text to recognition (Confirm) and needs a connection (D-036);
- * the table search and recent dishes work offline.
+ * the portion picker. "Ask AI" looks the text up online (the Confirm route, which goes straight on to the
+ * portion picker with the AI's numbers, D-061) and needs a connection (D-036); the table search and
+ * recent dishes work offline.
  */
 export default function TextSearchScreen({ navigation }: ScreenProps<"TextSearch">) {
   const { t } = useTranslation();

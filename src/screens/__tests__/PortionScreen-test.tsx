@@ -208,6 +208,12 @@ describe("<PortionScreen /> estimates and labels", () => {
     expect(await screen.findByText("Handvo")).toBeTruthy();
     expect(mockGetById).not.toHaveBeenCalled();
     expect(screen.getByText("AI estimate, not verified")).toBeTruthy();
+    // Reached from the photo's "None of these, use AI estimate": true whether or not the table had candidates.
+    expect(
+      screen.getByText("These numbers are the AI’s estimate, not from the food table. Treat them as rough.")
+    ).toBeTruthy();
+    expect(screen.queryByTestId("portion-form")).toBeNull();
+    expect(screen.queryByTestId("portion-typed")).toBeNull();
     expect(screen.getByText("AI only")).toBeTruthy();
     expect(screen.getByText("Handvo has no set sizes in the table yet, so enter grams.")).toBeTruthy();
     expect(screen.getByText("In 150 g, about")).toBeTruthy();
@@ -349,6 +355,304 @@ describe("<PortionScreen /> estimates and labels", () => {
       "The package label gives its values per 100 g. Enter how much you have below."
     );
     expect(screen.queryByText(/AI guess/)).toBeNull();
+  });
+});
+
+describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
+  // Per 100 g. Dry has about 4.7 times the potassium of cooked: the form is never assumed.
+  const dry: ModelEstimate = {
+    dishName: "Split mung beans",
+    per100g: {
+      kcal: 347,
+      protein_g: 24,
+      carbs_g: 63,
+      fat_g: 1.2,
+      potassium_mg: 1250,
+      phosphorus_mg: 370,
+      sodium_mg: 15,
+      calcium_mg: 130,
+      magnesium_mg: 190,
+    },
+    state: "dry",
+    basis: "web",
+    ingredients: ["split mung beans"],
+    portionGrams: 50,
+  };
+  const cooked: ModelEstimate = {
+    ...dry,
+    per100g: { ...dry.per100g, kcal: 105, protein_g: 7, potassium_mg: 266, phosphorus_mg: 99, sodium_mg: 2 },
+    state: "cooked",
+    portionGrams: 150,
+  };
+  const CHIP = '<a class="chip" href="https://www.google.com/search?q=mung">mung beans nutrition</a>';
+  const sources = ["fdc.nal.usda.gov", "ifct2017.com"];
+  const lookupParams = (aiLookup: object = {}) => ({
+    foodId: null,
+    dishName: "Split mung beans",
+    source: "text",
+    aiLookup: {
+      query: "mag ni dal",
+      estimates: [dry, cooked],
+      preselected: null,
+      dishNameGu: null,
+      basis: "web",
+      sources,
+      searchSuggestionHtml: CHIP,
+      ...aiLookup,
+    },
+  });
+  const renderLookup = (aiLookup: object = {}, navigation = makeNavigation()) =>
+    render(<PortionScreen navigation={navigation} route={routeOf(lookupParams(aiLookup))} />);
+  const selected = (node: { props: { accessibilityState?: { selected?: boolean } } }) =>
+    node.props.accessibilityState?.selected;
+
+  test("two forms and none stated: no number, no verdict and no result until the user picks", async () => {
+    const navigation = makeNavigation();
+    const screen = await renderLookup({}, navigation);
+    expect(await screen.findByText("How much?")).toBeTruthy();
+    expect(mockGetById).not.toHaveBeenCalled();
+    expect(screen.getByText("Which form are you weighing?")).toBeTruthy();
+    // Neither form is preselected, and the reason to choose is spelled out.
+    expect(selected(screen.getByTestId("portion-form-0"))).toBe(false);
+    expect(selected(screen.getByTestId("portion-form-1"))).toBe(false);
+    expect(screen.getByLabelText("Dry, uncooked")).toBeTruthy();
+    expect(screen.getByLabelText("Cooked")).toBeTruthy();
+    expect(screen.getByTestId("portion-choose-form")).toHaveTextContent(
+      "Choose the form first. 100 g of a dry food has roughly three times as much potassium, phosphorus and sodium as 100 g of the same food cooked."
+    );
+    expect(screen.queryByTestId("portion-preview")).toBeNull();
+    expect(screen.queryByTestId("portion-verdict")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.queryByText(/AI guessed/)).toBeNull();
+    // No amount is prefilled from either form.
+    expect(screen.getByTestId("portion-grams").props.value).toBe("");
+    expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: true });
+
+    // An amount alone is not enough: still no numbers, and Show result does nothing.
+    await fireEvent.changeText(screen.getByTestId("portion-grams"), "100");
+    expect(screen.queryByTestId("portion-preview")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.getByTestId("portion-choose-form")).toBeTruthy();
+    expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  test("picking a form shows its numbers as estimates; the prefilled grams follow the form until the user sets an amount", async () => {
+    const screen = await renderLookup();
+    await fireEvent.press(await screen.findByTestId("portion-form-0"));
+    expect(selected(screen.getByTestId("portion-form-0"))).toBe(true);
+    expect(screen.queryByTestId("portion-choose-form")).toBeNull();
+    // Dry, the lookup's 50 g portion: K 1250 × 0.5 = 625, P 185, Na 7.5 → 8.
+    expect(screen.getByTestId("portion-grams").props.value).toBe("50");
+    expect(screen.getByText("AI guessed about 50 g. Change it below if it looks wrong.")).toBeTruthy();
+    expect(screen.getByText("In 50 g, about")).toBeTruthy();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 625 mg, /);
+    expect(screen.getByTestId("portion-phosphorus").props.accessibilityLabel).toMatch(/^Phosphorus, about 185 mg, /);
+    expect(screen.getByText("≈625")).toBeTruthy();
+    expect(screen.getByTestId("portion-verdict")).toBeTruthy();
+    expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: false });
+
+    // Cooked, no amount set yet: the prefilled grams become the cooked portion (150 g): K 266 × 1.5 = 399.
+    await fireEvent.press(screen.getByTestId("portion-form-1"));
+    expect(screen.getByTestId("portion-grams").props.value).toBe("150");
+    expect(screen.getByText("In 150 g, about")).toBeTruthy();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 399 mg, /);
+  });
+
+  test("switching the form recalculates the numbers for the same typed grams, and keeps the amount", async () => {
+    const navigation = makeNavigation();
+    const screen = await renderLookup({}, navigation);
+    await fireEvent.changeText(await screen.findByTestId("portion-grams"), "100");
+    await fireEvent.press(screen.getByTestId("portion-form-0"));
+    expect(screen.getByText("In 100 g, about")).toBeTruthy();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 1,250 mg, /);
+    expect(screen.getByTestId("portion-phosphorus").props.accessibilityLabel).toMatch(/^Phosphorus, about 370 mg, /);
+    expect(screen.getByTestId("portion-sodium").props.accessibilityLabel).toMatch(/^Sodium, about 15 mg, /);
+    const dryVerdict = screen.getByTestId("portion-verdict").props.accessibilityLabel;
+
+    await fireEvent.press(screen.getByTestId("portion-form-1"));
+    expect(screen.getByTestId("portion-grams").props.value).toBe("100");
+    expect(screen.getByText("In 100 g, about")).toBeTruthy();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 266 mg, /);
+    expect(screen.getByTestId("portion-phosphorus").props.accessibilityLabel).toMatch(/^Phosphorus, about 99 mg, /);
+    expect(screen.getByTestId("portion-sodium").props.accessibilityLabel).toMatch(/^Sodium, about 2 mg, /);
+    expect(screen.getByTestId("portion-verdict").props.accessibilityLabel).not.toBe(dryVerdict);
+
+    // Changing the weight still recalculates from the chosen form's per-100 g values: 266 × 2 = 532.
+    await fireEvent.changeText(screen.getByTestId("portion-grams"), "200");
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 532 mg, /);
+
+    // Show result carries the chosen form's estimate, the name, and the fresh answer's sources and chip.
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith("Results", {
+      source: "text",
+      weight: 200,
+      grams: 200,
+      foodId: null,
+      modelEstimate: cooked,
+      photoUri: undefined,
+      foodName: "Split mung beans",
+      foodNameGu: null,
+      webSources: sources,
+      searchSuggestionHtml: CHIP,
+    });
+  });
+
+  test("a form stated in the typed text is preselected, with numbers at once", async () => {
+    const screen = await renderLookup({ preselected: 1 });
+    expect(await screen.findByText("In 150 g, about")).toBeTruthy();
+    expect(selected(screen.getByTestId("portion-form-1"))).toBe(true);
+    expect(selected(screen.getByTestId("portion-form-0"))).toBe(false);
+    expect(screen.queryByTestId("portion-choose-form")).toBeNull();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 399 mg, /);
+    expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: false });
+  });
+
+  test("a lone dry or cooked estimate the text did not name is offered, never assumed: nothing until the user selects it", async () => {
+    const navigation = makeNavigation();
+    const screen = await renderLookup({ estimates: [cooked], preselected: null }, navigation);
+    expect(await screen.findByText("Which form are you weighing?")).toBeTruthy();
+    expect(selected(screen.getByTestId("portion-form-0"))).toBe(false);
+    expect(screen.getByTestId("portion-choose-form")).toHaveTextContent(
+      "Only numbers for this form were found. Select it only if it is what you are weighing: 100 g of a dry food has roughly three times as much potassium, phosphorus and sodium as 100 g of the same food cooked."
+    );
+    // No amount, number or verdict from the cooked values, even with grams typed.
+    expect(screen.getByTestId("portion-grams").props.value).toBe("");
+    await fireEvent.changeText(screen.getByTestId("portion-grams"), "100");
+    expect(screen.queryByTestId("portion-preview")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.queryByTestId("portion-form-line")).toBeNull();
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId("portion-form-0"));
+    expect(screen.queryByTestId("portion-choose-form")).toBeNull();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 266 mg, /);
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Results",
+      expect.objectContaining({ grams: 100, modelEstimate: cooked })
+    );
+  });
+
+  test("a single estimate the text named has no switch; a line says which form it is", async () => {
+    const navigation = makeNavigation();
+    const screen = await renderLookup({ estimates: [dry], preselected: 0 }, navigation);
+    expect(await screen.findByText("In 50 g, about")).toBeTruthy();
+    expect(screen.queryByTestId("portion-form")).toBeNull();
+    expect(screen.queryByText("Which form are you weighing?")).toBeNull();
+    expect(screen.queryByTestId("portion-choose-form")).toBeNull();
+    expect(screen.getByTestId("portion-form-line")).toHaveTextContent("Numbers are for the dry, uncooked food");
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Results",
+      expect.objectContaining({ grams: 50, modelEstimate: dry, foodName: "Split mung beans" })
+    );
+  });
+
+  test("a single as-eaten estimate has no switch and says so; without a portion guess nothing is prefilled", async () => {
+    const banana: ModelEstimate = { ...cooked, dishName: "Banana", state: "as_eaten", portionGrams: null };
+    const screen = await renderLookup({ estimates: [banana], preselected: 0 });
+    expect(await screen.findByText("Choose an amount")).toBeTruthy();
+    expect(screen.queryByTestId("portion-form")).toBeNull();
+    expect(screen.getByTestId("portion-form-line")).toHaveTextContent("Numbers are for the food as eaten");
+    expect(screen.queryByTestId("portion-preview")).toBeNull();
+    expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: true });
+
+    await fireEvent.changeText(screen.getByTestId("portion-grams"), "100");
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 266 mg, /);
+  });
+
+  test("a web answer: what was typed, the web estimate line, the sources by title and Google's chip", async () => {
+    const screen = await renderLookup();
+    expect(await screen.findByText("Split mung beans")).toBeTruthy();
+    expect(screen.getByTestId("portion-typed")).toHaveTextContent("You typed “mag ni dal”");
+    expect(screen.getByText("AI estimate from web sources, not verified")).toBeTruthy();
+    expect(
+      screen.getByText("The AI found these numbers by searching the web. They are rough and have not been checked.")
+    ).toBeTruthy();
+    expect(screen.getByTestId("portion-web-sources")).toHaveTextContent("Sources: fdc.nal.usda.gov, ifct2017.com");
+    // Titles only: no address is shown.
+    expect(screen.queryByText(/https:/)).toBeNull();
+    expect(screen.getByTestId("portion-search-suggestion-web").props.source.html).toContain(CHIP);
+    expect(screen.getByText("AI only")).toBeTruthy();
+    expect(screen.queryByText(/no set sizes in the table/)).toBeNull();
+  });
+
+  test("a web answer without a chip or sources shows neither", async () => {
+    const screen = await renderLookup({ searchSuggestionHtml: undefined, sources: [] });
+    expect(await screen.findByText("AI estimate from web sources, not verified")).toBeTruthy();
+    expect(screen.queryByTestId("portion-search-suggestion")).toBeNull();
+    expect(screen.queryByTestId("portion-web-sources")).toBeNull();
+  });
+
+  test("an answer from the model's memory says the web search did not answer; no sources, no chip", async () => {
+    const fromMemory = (e: ModelEstimate): ModelEstimate => ({ ...e, basis: "memory" });
+    const screen = await renderLookup({
+      estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
+      sources: [],
+      searchSuggestionHtml: undefined,
+    });
+    expect(await screen.findByText("AI estimate, not verified")).toBeTruthy();
+    expect(
+      screen.getByText("The web search didn’t answer, so these numbers are the AI’s own estimate. Treat them as rough.")
+    ).toBeTruthy();
+    expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
+    expect(screen.queryByTestId("portion-web-sources")).toBeNull();
+    expect(screen.queryByTestId("portion-search-suggestion")).toBeNull();
+    await screen.unmount();
+
+    // Google's chip goes with any answer the search call produced, even one no web page backs.
+    const withChip = await renderLookup({
+      estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
+      sources: [],
+    });
+    expect(await withChip.findByText("AI estimate, not verified")).toBeTruthy();
+    expect(withChip.getByTestId("portion-search-suggestion")).toBeTruthy();
+    expect(withChip.queryByTestId("portion-web-sources")).toBeNull();
+  });
+
+  test("an answer from memory still has its form picked before any number", async () => {
+    const fromMemory = (e: ModelEstimate): ModelEstimate => ({ ...e, basis: "memory" });
+    const screen = await renderLookup({
+      estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
+      sources: [],
+      searchSuggestionHtml: undefined,
+    });
+    await screen.findByText("AI estimate, not verified");
+    // The form still has to be picked.
+    expect(screen.getByTestId("portion-choose-form")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("portion-form-1"));
+    expect(screen.getByText("≈399")).toBeTruthy();
+  });
+
+  test("a missing value in the chosen form stays unknown, never a number from the other form", async () => {
+    const cookedNoK: ModelEstimate = { ...cooked, per100g: { ...cooked.per100g, potassium_mg: null } };
+    const screen = await renderLookup({ estimates: [dry, cookedNoK], preselected: 1 });
+    expect(await screen.findByLabelText("Potassium. Not available")).toBeTruthy();
+    expect(screen.getByTestId("portion-verdict").props.accessibilityLabel).toMatch(/^Verdict\. Not available/);
+    expect(screen.queryByText("Safe")).toBeNull();
+  });
+
+  test("Gujarati: the lookup's Gujarati name and translated form labels", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup({ dishNameGu: "મગની દાળ" });
+    expect(await screen.findByText("મગની દાળ")).toBeTruthy();
+    expect(screen.queryByText("Split mung beans")).toBeNull();
+    expect(screen.getByText("તમે કયા સ્વરૂપનું વજન કરો છો?")).toBeTruthy();
+    expect(screen.getByLabelText("સૂકું, કાચું")).toBeTruthy();
+    expect(screen.getByLabelText("રાંધેલું")).toBeTruthy();
+    expect(screen.getByTestId("portion-typed")).toHaveTextContent("તમે લખ્યું “mag ni dal”");
+  });
+
+  test("without a Gujarati name the English one shows in Gujarati too", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup({ dishNameGu: null });
+    expect(await screen.findByText("Split mung beans")).toBeTruthy();
   });
 });
 

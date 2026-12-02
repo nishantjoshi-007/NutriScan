@@ -1,17 +1,23 @@
 import React from "react";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import i18n from "../../i18n/i18n";
 import ConfirmScreen from "../ConfirmScreen";
 import { AiError } from "../../services/ai/errors";
 import type { Recognition } from "../../services/recognitionService";
-import type { ModelEstimate } from "../../types/analysis";
+import type { NutritionLookup } from "../../services/nutritionLookupService";
+import type { LookupEstimate, ModelEstimate } from "../../types/analysis";
 
 let mockOnline = true;
 const mockRecognize = jest.fn();
+const mockLookup = jest.fn();
 
 jest.mock("../../services/recognitionService", () => ({
   __esModule: true,
   default: { recognizeDish: (...a: unknown[]) => mockRecognize(...a) },
+}));
+jest.mock("../../services/nutritionLookupService", () => ({
+  __esModule: true,
+  default: { lookupNutrition: (...a: unknown[]) => mockLookup(...a) },
 }));
 jest.mock("../../network/NetworkProvider", () => ({ useIsOnline: () => mockOnline }));
 jest.mock("react-native-safe-area-context", () => ({
@@ -61,8 +67,43 @@ const aiOnly: Recognition = {
   portionGrams: 150,
 };
 
+// A typed "Ask AI" answer: a pulse comes dry and cooked, and the text did not say which.
+const dry: LookupEstimate = {
+  dishName: "Split mung beans",
+  per100g: {
+    kcal: 347,
+    protein_g: 24,
+    carbs_g: 63,
+    fat_g: 1.2,
+    potassium_mg: 1250,
+    phosphorus_mg: 370,
+    sodium_mg: 15,
+    calcium_mg: 130,
+    magnesium_mg: 190,
+  },
+  state: "dry",
+  basis: "web",
+  ingredients: ["split mung beans"],
+  portionGrams: 50,
+};
+const cooked: LookupEstimate = {
+  ...dry,
+  per100g: { ...dry.per100g, kcal: 105, protein_g: 7, potassium_mg: 266, phosphorus_mg: 99, sodium_mg: 2 },
+  state: "cooked",
+  portionGrams: 150,
+};
+const lookup: NutritionLookup = {
+  dishNameEn: "Split mung beans",
+  dishNameGu: null,
+  estimates: [dry, cooked],
+  preselected: null,
+  basis: "web",
+  sources: ["fdc.nal.usda.gov"],
+  searchSuggestionHtml: '<div class="chip">mung beans nutrition</div>',
+};
+
 function makeNavigation() {
-  return { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn() } as any;
+  return { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popTo: jest.fn() } as any;
 }
 const routeOf = (params: object) => ({ key: "c", name: "Confirm", params }) as any;
 const photo = { photoUri: "file:///plate.jpg" };
@@ -70,6 +111,7 @@ const photo = { photoUri: "file:///plate.jpg" };
 beforeEach(async () => {
   mockOnline = true;
   mockRecognize.mockReset().mockResolvedValue(recognition);
+  mockLookup.mockReset().mockResolvedValue(lookup);
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
 });
@@ -86,7 +128,8 @@ describe("<ConfirmScreen /> from a photo", () => {
     expect(screen.getByText("Looking at your photo…")).toBeTruthy();
     expect(screen.getByTestId("photo-thumb", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByLabelText("Yes, continue").props.accessibilityState).toMatchObject({ disabled: true });
-    expect(mockRecognize).toHaveBeenCalledWith({ photoUri: "file:///plate.jpg", text: undefined, language: "en" });
+    expect(mockRecognize).toHaveBeenCalledWith({ photoUri: "file:///plate.jpg", language: "en" });
+    expect(mockLookup).not.toHaveBeenCalled();
   });
 
   test("lists the table candidates with their source; the first is chosen and continues to Portion", async () => {
@@ -124,10 +167,13 @@ describe("<ConfirmScreen /> from a photo", () => {
     );
   });
 
-  test("None of these goes on with the model's reading, flagged by carrying the estimate", async () => {
+  test("with an AI reading the second button says it uses the AI estimate, and carries it on", async () => {
     const navigation = makeNavigation();
     const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(photo)} />);
-    await fireEvent.press(await screen.findByTestId("confirm-none"));
+    const none = await screen.findByTestId("confirm-none");
+    expect(none).toHaveTextContent("None of these, use AI estimate");
+    expect(screen.queryByText("None of these")).toBeNull();
+    await fireEvent.press(none);
     expect(navigation.navigate).toHaveBeenCalledWith("Portion", {
       foodId: null,
       dishName: "Rotli",
@@ -136,6 +182,17 @@ describe("<ConfirmScreen /> from a photo", () => {
       modelEstimate: estimate,
       source: "camera",
     });
+  });
+
+  test("without an AI reading the second button is 'None of these' and goes to typing", async () => {
+    mockRecognize.mockResolvedValue({ ...recognition, modelEstimate: null });
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(photo)} />);
+    const none = await screen.findByTestId("confirm-none");
+    expect(none).toHaveTextContent("None of these");
+    expect(screen.queryByText(/use AI estimate/)).toBeNull();
+    await fireEvent.press(none);
+    expect(navigation.navigate).toHaveBeenCalledWith("TextSearch");
   });
 
   test("only the AI's reading: says the numbers will be an estimate", async () => {
@@ -200,12 +257,153 @@ describe("<ConfirmScreen /> from a photo", () => {
   });
 });
 
-describe("<ConfirmScreen /> from text", () => {
-  test("shows what was typed and asks recognition with the text", async () => {
-    const screen = await render(<ConfirmScreen navigation={makeNavigation()} route={routeOf({ query: " dal " })} />);
-    expect(await screen.findByText("You typed “dal”")).toBeTruthy();
-    expect(mockRecognize).toHaveBeenCalledWith({ photoUri: undefined, text: "dal", language: "en" });
-    expect(screen.getByText("Matched by name; the numbers come from the food table.")).toBeTruthy();
+describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
+  const typed = { query: " split mung beans " };
+
+  test("looking up: says so, never asks 'Is this the dish?', and offers nothing to choose", async () => {
+    mockLookup.mockReturnValue(new Promise(() => {}));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    expect(screen.getByTestId("confirm-loading")).toBeTruthy();
+    expect(screen.getByText("Asking AI")).toBeTruthy();
+    expect(screen.getByText("Searching the web for “split mung beans”…")).toBeTruthy();
+    expect(screen.queryByText("Is this the dish?")).toBeNull();
+    expect(screen.queryByText("Yes, continue")).toBeNull();
+    expect(screen.queryByTestId("confirm-continue")).toBeNull();
+    expect(mockLookup).toHaveBeenCalledWith({ text: "split mung beans", language: "en" });
+    expect(mockRecognize).not.toHaveBeenCalled();
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  test("an answer replaces this screen with How much?, carrying every estimate and what the user must pick", async () => {
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(navigation.replace).toHaveBeenCalledWith("Portion", {
+      foodId: null,
+      dishName: "Split mung beans",
+      source: "text",
+      // The whole answer, with what was typed.
+      aiLookup: { ...lookup, query: "split mung beans" },
+    });
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    // No candidates, no table rows, nothing to confirm.
+    expect(screen.queryByTestId("confirm-candidates")).toBeNull();
+    expect(screen.queryByTestId("candidate-0")).toBeNull();
+  });
+
+  test("a stated form and a Gujarati name are passed on; no chip when the answer has none", async () => {
+    await i18n.changeLanguage("gu");
+    mockLookup.mockResolvedValue({
+      ...lookup,
+      dishNameGu: "મગની દાળ",
+      preselected: 1,
+      basis: "memory",
+      sources: [],
+      searchSuggestionHtml: null,
+    });
+    const navigation = makeNavigation();
+    await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(mockLookup).toHaveBeenCalledWith({ text: "split mung beans", language: "gu" });
+    const params = navigation.replace.mock.calls[0][1];
+    expect(params.aiLookup).toMatchObject({
+      preselected: 1,
+      dishNameGu: "મગની દાળ",
+      basis: "memory",
+      sources: [],
+      searchSuggestionHtml: null,
+    });
+  });
+
+  test("no numbers found: one sentence, a way to type the name, and Back; never Portion", async () => {
+    mockLookup.mockResolvedValue({ ...lookup, estimates: [], preselected: null });
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    expect(await screen.findByText("NutriScan couldn’t find a dish for what you typed.")).toBeTruthy();
+    expect(navigation.replace).not.toHaveBeenCalled();
+    // Back to the search already under this screen, not a second copy on top of it.
+    await fireEvent.press(screen.getByText("Type the name instead"));
+    expect(navigation.popTo).toHaveBeenCalledWith("TextSearch");
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText("Back"));
+    expect(navigation.goBack).toHaveBeenCalled();
+  });
+
+  test("an AI error shows its message with Try again and Back; Try again looks up again", async () => {
+    mockLookup.mockRejectedValueOnce(new AiError("timeout", "timed out"));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    expect(await screen.findByText(i18n.t("ai.errors.timeout"))).toBeTruthy();
+    expect(screen.getByText("The check didn’t go through; please try again.")).toBeTruthy();
+    expect(screen.getByText("Back")).toBeTruthy();
+    expect(navigation.replace).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText("Try again"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  test("offline: waits with what was typed and a notice, then looks up by itself when back online", async () => {
+    mockOnline = false;
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    expect(screen.getByText("Asking AI")).toBeTruthy();
+    expect(screen.getByText("You typed “split mung beans”")).toBeTruthy();
+    expect(screen.getByTestId("confirm-offline-notice")).toHaveTextContent(
+      "Asking AI needs a connection. What you typed stays here; it is looked up by itself when you’re back online."
+    );
+    expect(screen.getByLabelText("Check this dish").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(mockLookup).not.toHaveBeenCalled();
+
+    mockOnline = true;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+  });
+
+  test("a connection that flickers during the lookup does not start it again: the answer in flight is used", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    mockOnline = false;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    mockOnline = true;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await act(async () => answer(lookup));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+    // One lookup, one billed search.
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+  });
+
+  test("a connection that drops during the lookup goes back to waiting, not to an error", async () => {
+    let fail: (error: unknown) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    mockOnline = false;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await act(async () => fail(new AiError("network", "failed")));
+    expect(screen.getByTestId("confirm-offline-notice")).toBeTruthy();
+    expect(screen.queryByTestId("confirm-error")).toBeNull();
+
+    mockOnline = true;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  test("a network failure while online is an error with Try again, not an endless wait", async () => {
+    mockLookup.mockRejectedValueOnce(new AiError("network", "failed"));
+    const screen = await render(<ConfirmScreen navigation={makeNavigation()} route={routeOf(typed)} />);
+    expect(await screen.findByText(i18n.t("ai.errors.network"))).toBeTruthy();
+    expect(screen.getByText("Try again")).toBeTruthy();
+    expect(mockLookup).toHaveBeenCalledTimes(1);
   });
 
   test("an empty query goes to Type a dish; a barcode goes to the scanner", async () => {
@@ -213,6 +411,7 @@ describe("<ConfirmScreen /> from text", () => {
     await render(<ConfirmScreen navigation={navigation} route={routeOf({ query: "" })} />);
     expect(navigation.replace).toHaveBeenCalledWith("TextSearch");
     expect(mockRecognize).not.toHaveBeenCalled();
+    expect(mockLookup).not.toHaveBeenCalled();
 
     const nav2 = makeNavigation();
     await render(<ConfirmScreen navigation={nav2} route={routeOf({ barcode: "123" })} />);
@@ -227,7 +426,7 @@ describe("<ConfirmScreen /> Gujarati", () => {
     expect(await screen.findByText("શું આ જ વાનગી છે?")).toBeTruthy();
     expect(screen.getByText("રોટલી")).toBeTruthy();
     expect(screen.getByText("હા, આગળ વધો")).toBeTruthy();
-    expect(screen.getByText("આમાંથી કોઈ નહીં")).toBeTruthy();
+    expect(screen.getByText("આમાંથી કોઈ નહીં, AI નો અંદાજ વાપરો")).toBeTruthy();
     expect(mockRecognize).toHaveBeenCalledWith(expect.objectContaining({ language: "gu" }));
   });
 });
