@@ -33,11 +33,29 @@ function chipDocument(html: string): string {
 }
 
 /**
- * The link to open outside the app for a tap on the chip, or null when the link is not Google's.
- * Only `https:` and only the host `google.com` or a sub-domain of it, read from the parsed URL (never
- * a substring of the text): `google.com.evil.example`, `notgoogle.com` and `google.com@evil.example`
- * are not Google. The returned link is the parsed URL written out again, so what was checked is what
- * is opened, and it must start with the checked host (no user info, no other port).
+ * The hosts a chip links to: Google Search itself and the grounding redirect. Not every sub-domain of
+ * google.com: some (sites, docs, translate) serve pages anyone can write.
+ */
+const CHIP_LINK_HOSTS: ReadonlySet<string> = new Set([
+  "www.google.com",
+  "google.com",
+  "vertexaisearch.cloud.google.com",
+]);
+
+/** Markup a chip (links, text, an inline image and a style block) never has; with any of it, nothing is drawn. */
+const NOT_A_CHIP = /<\s*(?:meta|base|form|iframe|frame|script|object|embed|link)\b/i;
+
+/** True when the HTML can be drawn as a chip (`NOT_A_CHIP`). Exported for tests. */
+export function isPlainChip(html: string): boolean {
+  return html.trim() !== "" && !NOT_A_CHIP.test(html);
+}
+
+/**
+ * The link to open outside the app for a tap on the chip, or null when the link is not one a chip has.
+ * Only `https:` and only a host in `CHIP_LINK_HOSTS`, read from the parsed URL (never a substring of
+ * the text): `google.com.evil.example`, `notgoogle.com` and `google.com@evil.example` are not Google.
+ * The returned link is the parsed URL written out again, so what was checked is what is opened, and
+ * it must start with the checked host (no user info, no other port).
  */
 export function googleLinkOf(url: string): string | null {
   let parsed: URL;
@@ -48,7 +66,7 @@ export function googleLinkOf(url: string): string | null {
   }
   if (parsed.protocol !== "https:") return null;
   const host = parsed.hostname.toLowerCase();
-  if (host !== "google.com" && !host.endsWith(".google.com")) return null;
+  if (!CHIP_LINK_HOSTS.has(host)) return null;
   const link = parsed.href;
   return link.startsWith(`https://${host}/`) ? link : null;
 }
@@ -63,8 +81,10 @@ const useStyles = makeStyles(() => ({
  * Search grounding (https://ai.google.dev/gemini-api/docs/google-search). The API returns it as HTML
  * and CSS, so it is drawn in a web view: one row, scrolls sideways.
  *
- * The HTML is untrusted input. Scripts, storage, cookies, cache and new windows are off; a content
- * security policy stops every network load but Google's images. Only the chip's own document loads:
+ * The HTML is untrusted input. HTML with markup a chip never has is not drawn at all (`isPlainChip`:
+ * a `<meta>` could refresh to another page or loosen the policy). Scripts, storage, cookies, cache and
+ * new windows are off; a content security policy stops every network load but Google's images. Only
+ * the chip's own document loads:
  * every navigation is refused, and a tapped link opens outside the app only when `googleLinkOf`
  * accepts it. Anything else is ignored.
  *
@@ -98,6 +118,7 @@ export default function SearchSuggestion({ html, style, testID }: SearchSuggesti
     if (/^https?:/i.test(navigation.url)) setGeneration((n) => n + 1);
   };
 
+  if (!isPlainChip(html)) return null;
   return (
     <View style={[styles.box, style]} testID={testID}>
       <WebView

@@ -161,7 +161,6 @@ const DRY_RUN_LOOKUP = {
   dishNameEn: "Dry-run fixture",
   dishNameGu: null,
   ingredients: ["dry-run fixture"],
-  statedState: null,
   variants: [
     {
       state: "dry",
@@ -206,8 +205,7 @@ const DRY_RUN_GROUNDED = {
       content: { parts: [{ text: "Dry-run fixture notes." }] },
       finishReason: "STOP",
       groundingMetadata: {
-        webSearchQueries: ["dry-run fixture"],
-        groundingChunks: [{ web: { uri: "https://dry-run.invalid/source", title: "Dry-run source" } }],
+        groundingChunks: [{ web: { uri: "https://dry-run.invalid/source", title: "dry-run.invalid" } }],
         searchEntryPoint: { renderedContent: "<div>dry-run search suggestion</div>" },
       },
     },

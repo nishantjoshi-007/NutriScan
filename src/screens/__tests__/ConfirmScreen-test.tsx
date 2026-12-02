@@ -103,7 +103,7 @@ const lookup: NutritionLookup = {
 };
 
 function makeNavigation() {
-  return { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn() } as any;
+  return { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popTo: jest.fn() } as any;
 }
 const routeOf = (params: object) => ({ key: "c", name: "Confirm", params }) as any;
 const photo = { photoUri: "file:///plate.jpg" };
@@ -323,8 +323,10 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
     expect(await screen.findByText("NutriScan couldn’t find a dish for what you typed.")).toBeTruthy();
     expect(navigation.replace).not.toHaveBeenCalled();
+    // Back to the search already under this screen, not a second copy on top of it.
     await fireEvent.press(screen.getByText("Type the name instead"));
-    expect(navigation.navigate).toHaveBeenCalledWith("TextSearch");
+    expect(navigation.popTo).toHaveBeenCalledWith("TextSearch");
+    expect(navigation.navigate).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByText("Back"));
     expect(navigation.goBack).toHaveBeenCalled();
   });
@@ -359,6 +361,23 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
     await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+  });
+
+  test("a connection that flickers during the lookup does not start it again: the answer in flight is used", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    mockOnline = false;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    mockOnline = true;
+    await screen.rerender(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await act(async () => answer(lookup));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
+    // One lookup, one billed search.
+    expect(mockLookup).toHaveBeenCalledTimes(1);
   });
 
   test("a connection that drops during the lookup goes back to waiting, not to an error", async () => {

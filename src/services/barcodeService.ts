@@ -61,7 +61,7 @@ import {
 
 export const OFF_PRODUCT_URL = "https://world.openfoodfacts.org/api/v2/product";
 /** OFF's required client identification (https://openfoodfacts.github.io/openfoodfacts-server/api/). */
-export const OFF_USER_AGENT = "NutriScan/1.3.0 (private family app, Expo React Native)";
+export const OFF_USER_AGENT = "NutriScan/1.4.0 (private family app, Expo React Native)";
 export const OFF_TIMEOUT_MS = 10_000;
 /** Only the fields this parser reads; keeps the response small. */
 const OFF_FIELDS = [

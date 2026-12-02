@@ -207,6 +207,9 @@ screens and Phase 4 adds the validation layer.
 - An AI estimate for a food sold dry (pulses, rice, pasta) carries its state (`ModelEstimate.state`:
   dry / cooked). 100 g dry has about three times the minerals of 100 g cooked, so the state is shown
   with the numbers and chosen by the user; never preselect it unless the typed text states it (D-061).
+  The app reads that from the text itself (`statedStateOf`, a fixed word list), never from the model;
+  a lone dry or cooked estimate is offered for the user to confirm, not used. A dry and a cooked
+  estimate that are not about threefold apart are both dropped (`MIN_DRY_TO_COOKED`).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with a grounded answer; the chip HTML and the source links are never stored (navigation params only).
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,

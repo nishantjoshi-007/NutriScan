@@ -324,9 +324,6 @@ export const NutritionLookupResponseSchema = z.object({
     .array(z.string().trim().min(1).max(60))
     .max(20)
     .describe("Main ingredients, in English, most prominent first"),
-  statedState: FoodStateSchema.nullable().describe(
-    "The state the user's own text states (for example 'cooked', 'boiled', 'dry', 'raw', 'uncooked'); null when the text does not say"
-  ),
   variants: z
     .array(LookupVariantSchema)
     .min(1)

@@ -94,9 +94,10 @@ function initialChoice(portions: Portion[], suggested: number | undefined): { ch
  * estimated (D-060: from OFF or the AI, `modelEstimate.per100gSources`) reads "≈" with its source.
  *
  * A typed "Ask AI" answer (`aiLookup`, D-061) brings one estimate per form of the food (dry, cooked,
- * as eaten). 100 g dry has about three times the minerals of 100 g cooked, so when the typed text did
- * not say which, the user picks: until then no number, no verdict and no result. Switching the form
- * recalculates the preview from that form's per-100 g values, like changing the weight does.
+ * as eaten). 100 g dry has about three times the minerals of 100 g cooked, so unless the typed text
+ * named the form (`aiLookup.preselected`), the user picks: until then no number, no verdict and no
+ * result. That holds for a lone dry or cooked estimate too: it is offered, never assumed. Switching
+ * the form recalculates the preview from that form's per-100 g values, like changing the weight does.
  */
 export default function PortionScreen({ navigation, route }: ScreenProps<"Portion">) {
   const { t } = useTranslation();
@@ -146,10 +147,12 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
 
   const food = load.data;
   const portions = food?.portions ?? [];
-  // ---- Typed "Ask AI": the estimate of the chosen form; a single estimate needs no choice ----
+  // ---- Typed "Ask AI": the estimate of the chosen form ----
   const forms: ModelEstimate[] = aiLookup?.estimates ?? [];
-  const formIndex = forms.length === 1 ? 0 : pickedForm;
-  const chosenForm = formIndex !== null ? (forms[formIndex] ?? null) : null;
+  const chosenForm = pickedForm !== null ? (forms[pickedForm] ?? null) : null;
+  // The form is asked when there is a choice, and when the lookup did not start on one: a lone dry or
+  // cooked estimate is confirmed by the user, not assumed.
+  const askForm = forms.length > 1 || (forms.length === 1 && aiLookup?.preselected === null);
   /** The form is still to be picked: nothing is worked out, and no form's numbers stand in. */
   const formPending = !!aiLookup && chosenForm === null;
   /** The model's numbers in use: the chosen form's on the "Ask AI" path, else the photo or label reading. */
@@ -286,8 +289,8 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   // ---- Typed "Ask AI": where the numbers come from, and which form they describe ----
   // Every estimate of one answer has the same basis, so the line shows before a form is picked.
   const lookupBasis = aiLookup ? (chosenForm ?? forms[0])?.basis : undefined;
-  // With one estimate there is no switch: say which form it is (nothing to say for "as eaten").
-  const formLineKey = forms.length === 1 ? formLineKeyOf(chosenForm) : null;
+  // Without the switch, a line says which form the numbers describe.
+  const formLineKey = askForm ? null : formLineKeyOf(chosenForm);
   const formOptions = forms.map((form, index) => ({
     value: String(index),
     label: form.state ? t(`portion.form.${form.state}`) : t("verdict.notAvailable"),
@@ -325,7 +328,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
             testID="portion-source"
           />
         ) : null}
-        {aiLookup && lookupBasis === "web" ? (
+        {aiLookup ? (
           <WebSources
             sources={aiLookup.sources}
             searchSuggestionHtml={aiLookup.searchSuggestionHtml}
@@ -394,22 +397,22 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
           </View>
         ) : null}
 
-        {forms.length > 1 ? (
+        {askForm ? (
           <View style={styles.group}>
             <AppText variant="label" color="inkSecondary" style={styles.label}>
               {t("portion.whichForm")}
             </AppText>
             <Segmented
               accessibilityLabel={t("portion.whichForm")}
-              value={formIndex !== null ? String(formIndex) : null}
+              value={pickedForm !== null ? String(pickedForm) : null}
               onChange={(value) => setPickedForm(Number(value))}
               options={formOptions}
               testID="portion-form"
             />
             {formPending ? (
               <Notice
-                tone="info"
-                message={t("portion.chooseForm")}
+                tone={forms.length > 1 ? "info" : "warning"}
+                message={t(forms.length > 1 ? "portion.chooseForm" : "portion.confirmForm")}
                 style={styles.formNotice}
                 testID="portion-choose-form"
               />

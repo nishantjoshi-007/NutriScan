@@ -8,6 +8,7 @@ import { Linking } from "react-native";
 import { act, render } from "@testing-library/react-native";
 import i18n from "../../../i18n/i18n";
 import { SearchSuggestion, googleLinkOf } from "../index";
+import { isPlainChip } from "../SearchSuggestion";
 
 const mockMounted = jest.fn();
 // Like the mock in jest.setup.js, and it also counts mounts (a new web view is a new mount).
@@ -48,7 +49,12 @@ const REFUSED_LINKS: string[] = [
   "file:///data/data/app/files/user.db",
   "tel:+911234567890",
   "about:srcdoc",
-  // Other hosts.
+  // Other hosts, and Google hosts a chip never links to (some serve pages anyone can write).
+  "https://sites.google.com/view/anything",
+  "https://docs.google.com/document/d/1",
+  "https://translate.google.com/translate?u=https://evil.example/",
+  "https://accounts.google.com/",
+  "https://x.vertexaisearch.cloud.google.com/",
   "https://example.com/",
   "https://evil.example/search?q=https://www.google.com/",
   "https://evil.example/#https://www.google.com/",
@@ -127,6 +133,41 @@ describe("googleLinkOf", () => {
         "https://www.google.com/search?q=mung+beans"
       );
     });
+  });
+});
+
+describe("isPlainChip", () => {
+  test("a chip is links, text, inline images and a style block", () => {
+    expect(isPlainChip(CHIP)).toBe(true);
+    expect(isPlainChip('<div class="container"><img src="data:image/png;base64,AA"><a href="#">x</a></div>')).toBe(
+      true
+    );
+  });
+  test.each([
+    '<meta http-equiv="refresh" content="0;url=https://evil.example/">',
+    '<META http-equiv="Content-Security-Policy" content="default-src *">',
+    '<base href="https://evil.example/">',
+    '<form action="https://evil.example/"><input name="q"></form>',
+    '<iframe src="https://evil.example/"></iframe>',
+    "<script>alert(1)</script>",
+    '< script src="x">',
+    '<object data="x"></object>',
+    '<embed src="x">',
+    '<link rel="stylesheet" href="https://evil.example/x.css">',
+    "",
+    "   ",
+  ])("refuses %s", (html) => {
+    expect(isPlainChip(`${html}${html.trim() ? CHIP : ""}`)).toBe(false);
+  });
+  test("HTML that is not a plain chip is not drawn at all", async () => {
+    const screen = await render(
+      <SearchSuggestion
+        html={`<meta http-equiv="refresh" content="0;url=https://evil.example/">${CHIP}`}
+        testID="chip"
+      />
+    );
+    expect(screen.queryByTestId("chip")).toBeNull();
+    expect(mockMounted).not.toHaveBeenCalled();
   });
 });
 

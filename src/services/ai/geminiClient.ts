@@ -51,7 +51,6 @@ interface GeminiPart {
 
 /** `candidates[].groundingMetadata` of a Google Search grounded answer (only the fields the app reads). */
 interface GeminiGroundingMetadata {
-  webSearchQueries?: unknown;
   searchEntryPoint?: { renderedContent?: unknown };
   groundingChunks?: unknown;
 }
@@ -254,20 +253,28 @@ export interface GroundedTextOptions {
 export interface GroundedText {
   /** The model's answer, written from the search results. Untrusted: it quotes web pages. */
   text: string;
-  /** The pages the answer drew on; empty when the model answered without searching. */
+  /**
+   * The pages the answer drew on, for display: only those titled with a plain site name ("usda.gov").
+   * A page's own title is text that page controls, so it is never shown.
+   */
   sources: WebSource[];
   /**
    * Google's Search Suggestions chip (HTML + CSS). Its terms require showing it with the answer:
    * https://ai.google.dev/gemini-api/docs/terms#grounding-with-google-search
    */
   searchSuggestionHtml: string | null;
-  /** True when the model ran at least one search (it may also answer from memory). */
+  /**
+   * True when at least one web page backs the answer. False when the model answered from memory, or
+   * ran searches that no part of the answer is tied to.
+   */
   searched: boolean;
 }
 
 /** Most sources kept from one answer. */
 export const MAX_WEB_SOURCES = 5;
 const MAX_SOURCE_TITLE_LENGTH = 80;
+/** A site name: dot-separated labels of letters, digits and hyphens, ending in a top-level domain. */
+const SITE_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
 /** A chip is a few kB of HTML and CSS; anything far larger is not a chip and is dropped. */
 const MAX_SUGGESTION_HTML_LENGTH = 30_000;
 
@@ -288,31 +295,31 @@ export function buildGroundedBody(opts: GroundedTextOptions) {
 }
 
 /**
- * The sources, the chip and whether a search ran, from a response's grounding metadata. Tolerant:
- * the metadata is optional and its fields are read defensively, so a missing or odd field means
- * "no sources", never an error. Only https sources are kept. Exported for tests.
+ * The sources, the chip and whether the web backs the answer, from a response's grounding metadata.
+ * Tolerant: the metadata is optional and its fields are read defensively, so a missing or odd field
+ * means "no sources", never an error. Only https sources count. Exported for tests.
  */
 export function groundingFromResponse(body: GeminiResponseBody): Omit<GroundedText, "text"> {
   const meta = body.candidates?.[0]?.groundingMetadata;
   const sources: WebSource[] = [];
   const seen = new Set<string>();
+  let searched = false;
   const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
   for (const chunk of chunks) {
     const web = (chunk as { web?: { uri?: unknown; title?: unknown } } | null)?.web;
     const uri = typeof web?.uri === "string" ? web.uri.trim() : "";
+    if (!/^https:\/\//i.test(uri)) continue;
+    searched = true;
     const title = typeof web?.title === "string" ? web.title.trim().slice(0, MAX_SOURCE_TITLE_LENGTH) : "";
-    if (!title || !/^https:\/\//i.test(uri)) continue;
     const key = title.toLowerCase();
-    if (seen.has(key)) continue;
+    if (!SITE_NAME.test(title) || seen.has(key) || sources.length >= MAX_WEB_SOURCES) continue;
     seen.add(key);
     sources.push({ title, uri });
-    if (sources.length >= MAX_WEB_SOURCES) break;
   }
   const html = meta?.searchEntryPoint?.renderedContent;
   const searchSuggestionHtml =
     typeof html === "string" && html.trim() && html.length <= MAX_SUGGESTION_HTML_LENGTH ? html : null;
-  const queries = Array.isArray(meta?.webSearchQueries) ? meta.webSearchQueries : [];
-  return { sources, searchSuggestionHtml, searched: sources.length > 0 || queries.length > 0 };
+  return { sources, searchSuggestionHtml, searched };
 }
 
 /**

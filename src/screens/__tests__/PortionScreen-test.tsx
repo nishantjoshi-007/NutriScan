@@ -511,7 +511,34 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: false });
   });
 
-  test("a single estimate has no switch; a dry or cooked one says which form it is", async () => {
+  test("a lone dry or cooked estimate the text did not name is offered, never assumed: nothing until the user selects it", async () => {
+    const navigation = makeNavigation();
+    const screen = await renderLookup({ estimates: [cooked], preselected: null }, navigation);
+    expect(await screen.findByText("Which form are you weighing?")).toBeTruthy();
+    expect(selected(screen.getByTestId("portion-form-0"))).toBe(false);
+    expect(screen.getByTestId("portion-choose-form")).toHaveTextContent(
+      "Only numbers for this form were found. Select it only if it is what you are weighing: 100 g of a dry food has roughly three times as much potassium, phosphorus and sodium as 100 g of the same food cooked."
+    );
+    // No amount, number or verdict from the cooked values, even with grams typed.
+    expect(screen.getByTestId("portion-grams").props.value).toBe("");
+    await fireEvent.changeText(screen.getByTestId("portion-grams"), "100");
+    expect(screen.queryByTestId("portion-preview")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+    expect(screen.queryByTestId("portion-form-line")).toBeNull();
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId("portion-form-0"));
+    expect(screen.queryByTestId("portion-choose-form")).toBeNull();
+    expect(screen.getByTestId("portion-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 266 mg, /);
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Results",
+      expect.objectContaining({ grams: 100, modelEstimate: cooked })
+    );
+  });
+
+  test("a single estimate the text named has no switch; a line says which form it is", async () => {
     const navigation = makeNavigation();
     const screen = await renderLookup({ estimates: [dry], preselected: 0 }, navigation);
     expect(await screen.findByText("In 50 g, about")).toBeTruthy();
@@ -526,12 +553,12 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     );
   });
 
-  test("a single as-eaten estimate has no switch and no form line; without a portion guess nothing is prefilled", async () => {
+  test("a single as-eaten estimate has no switch and says so; without a portion guess nothing is prefilled", async () => {
     const banana: ModelEstimate = { ...cooked, dishName: "Banana", state: "as_eaten", portionGrams: null };
     const screen = await renderLookup({ estimates: [banana], preselected: 0 });
     expect(await screen.findByText("Choose an amount")).toBeTruthy();
     expect(screen.queryByTestId("portion-form")).toBeNull();
-    expect(screen.queryByTestId("portion-form-line")).toBeNull();
+    expect(screen.getByTestId("portion-form-line")).toHaveTextContent("Numbers are for the food as eaten");
     expect(screen.queryByTestId("portion-preview")).toBeNull();
     expect(screen.getByTestId("portion-show").props.accessibilityState).toMatchObject({ disabled: true });
 
@@ -576,6 +603,23 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
     expect(screen.queryByTestId("portion-web-sources")).toBeNull();
     expect(screen.queryByTestId("portion-search-suggestion")).toBeNull();
+    await screen.unmount();
+
+    // Google's chip goes with any answer the search call produced, even one no web page backs.
+    const withChip = await renderLookup({ estimates: [fromMemory(dry), fromMemory(cooked)], sources: [] });
+    expect(await withChip.findByText("AI estimate, not verified")).toBeTruthy();
+    expect(withChip.getByTestId("portion-search-suggestion")).toBeTruthy();
+    expect(withChip.queryByTestId("portion-web-sources")).toBeNull();
+  });
+
+  test("an answer from memory still has its form picked before any number", async () => {
+    const fromMemory = (e: ModelEstimate): ModelEstimate => ({ ...e, basis: "memory" });
+    const screen = await renderLookup({
+      estimates: [fromMemory(dry), fromMemory(cooked)],
+      sources: [],
+      searchSuggestionHtml: undefined,
+    });
+    await screen.findByText("AI estimate, not verified");
     // The form still has to be picked.
     expect(screen.getByTestId("portion-choose-form")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("portion-form-1"));

@@ -136,7 +136,7 @@ describe("<SettingsScreen />", () => {
     expect(screen.getByText("Public domain (CC0 1.0).")).toBeTruthy();
     expect(screen.getByText(/Open Database License \(ODbL\)/)).toBeTruthy();
     expect(screen.getByText("Food table version 2026.10.1")).toBeTruthy();
-    expect(screen.getByText("NutriScan 1.3.0")).toBeTruthy();
+    expect(screen.getByText("NutriScan 1.4.0")).toBeTruthy();
     expect(screen.getByText("Not medical advice")).toBeTruthy();
   });
 

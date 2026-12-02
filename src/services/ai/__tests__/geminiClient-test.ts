@@ -206,13 +206,12 @@ describe("Google Search grounding", () => {
     expect(buildGroundedBody({ prompt: "p" }).generationConfig).toEqual({});
   });
 
-  test("sources: https only, titled, deduplicated by title, capped", () => {
+  test("sources: https only, named by site, deduplicated by title, capped", () => {
     const many = Array.from({ length: 10 }, (_, i) => chunk(`site${i}.example`, `https://r.example/${i}`));
     const g = groundingFromResponse({
       candidates: [
         {
           groundingMetadata: {
-            webSearchQueries: ["q"],
             groundingChunks: [
               chunk("usda.gov", "https://r.example/a"),
               chunk("USDA.gov", "https://r.example/b"),
@@ -220,6 +219,9 @@ describe("Google Search grounding", () => {
               chunk("script.example", "javascript:alert(1)"),
               chunk("", "https://r.example/d"),
               chunk(42, "https://r.example/e"),
+              // A page title is page-controlled text: only a bare site name is shown.
+              chunk("Potassium is safe for everyone", "https://r.example/f"),
+              chunk("evil.example <b>x</b>", "https://r.example/g"),
               null,
               { retrievedContext: {} },
               ...many,
@@ -231,7 +233,16 @@ describe("Google Search grounding", () => {
     expect(g.sources).toHaveLength(MAX_WEB_SOURCES);
     expect(g.sources[0]).toEqual({ title: "usda.gov", uri: "https://r.example/a" });
     expect(g.sources.map((s) => s.title)).not.toEqual(expect.arrayContaining(["USDA.gov", "plain.example"]));
+    expect(g.sources.every((s) => /^[a-z0-9.-]+$/i.test(s.title))).toBe(true);
     expect(g.searched).toBe(true);
+  });
+
+  test("searched means a web page backs the answer: an https source, whatever its title", () => {
+    const of = (groundingChunks: unknown[]) =>
+      groundingFromResponse({ candidates: [{ groundingMetadata: { groundingChunks } }] });
+    expect(of([chunk("A page title", "https://r.example/a")])).toMatchObject({ sources: [], searched: true });
+    expect(of([chunk("plain.example", "http://r.example/c")]).searched).toBe(false);
+    expect(of([]).searched).toBe(false);
   });
 
   test("missing or odd metadata means no sources, no chip and not searched, never an error", () => {
@@ -241,7 +252,6 @@ describe("Google Search grounding", () => {
         candidates: [
           {
             groundingMetadata: {
-              webSearchQueries: "q",
               groundingChunks: "x",
               searchEntryPoint: { renderedContent: 7 },
             },
@@ -251,14 +261,11 @@ describe("Google Search grounding", () => {
     ).toEqual({ sources: [], searchSuggestionHtml: null, searched: false });
   });
 
-  test("an oversized chip is dropped; queries alone count as searched", () => {
-    const g = groundingFromResponse({
-      candidates: [
-        { groundingMetadata: { webSearchQueries: ["q"], searchEntryPoint: { renderedContent: "x".repeat(30_001) } } },
-      ],
-    });
-    expect(g.searchSuggestionHtml).toBeNull();
-    expect(g.searched).toBe(true);
+  test("an oversized chip is dropped; a chip alone does not count as searched", () => {
+    const chip = (renderedContent: string) =>
+      groundingFromResponse({ candidates: [{ groundingMetadata: { searchEntryPoint: { renderedContent } } }] });
+    expect(chip("x".repeat(30_001)).searchSuggestionHtml).toBeNull();
+    expect(chip("<div>chip</div>")).toEqual({ sources: [], searchSuggestionHtml: "<div>chip</div>", searched: false });
   });
 
   test("generateGroundedText returns the text with its sources and chip, and maps failures to AiError", async () => {
@@ -269,7 +276,6 @@ describe("Google Search grounding", () => {
             finishReason: "STOP",
             content: { parts: [{ text: "347 kcal" }] },
             groundingMetadata: {
-              webSearchQueries: ["mung"],
               searchEntryPoint: { renderedContent: "<div>chip</div>" },
               groundingChunks: [chunk("usda.gov", "https://r.example/a")],
             },

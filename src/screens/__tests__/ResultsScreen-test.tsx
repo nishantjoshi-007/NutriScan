@@ -588,10 +588,10 @@ describe("<ResultsScreen /> typed Ask AI estimate (D-061)", () => {
     expect(screen.queryByTestId("results-search-suggestion")).toBeNull();
   });
 
-  test("an as-eaten estimate has no form line", async () => {
+  test("an as-eaten estimate says so; an estimate without a state claims nothing", async () => {
     const screen = await renderLookup({ ...dry, state: "as_eaten" }, { webSources, searchSuggestionHtml: CHIP });
     expect(await screen.findByText("AI estimate from web sources, not verified")).toBeTruthy();
-    expect(screen.queryByTestId("results-form-line")).toBeNull();
+    expect(screen.getByTestId("results-form-line")).toHaveTextContent("Numbers are for the food as eaten");
     expect(screen.getByTestId("results-web-sources")).toBeTruthy();
   });
 

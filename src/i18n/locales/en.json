@@ -139,7 +139,8 @@
     },
     "form": {
       "dry": "Numbers are for the dry, uncooked food",
-      "cooked": "Numbers are for the cooked food"
+      "cooked": "Numbers are for the cooked food",
+      "as_eaten": "Numbers are for the food as eaten"
     },
     "sources": "Sources: {{list}}",
     "basis": {
@@ -768,6 +769,7 @@
       "as_eaten": "As eaten"
     },
     "chooseForm": "Choose the form first. 100 g of a dry food has roughly three times as much potassium, phosphorus and sodium as 100 g of the same food cooked.",
-    "showResult": "Show result"
+    "showResult": "Show result",
+    "confirmForm": "Only numbers for this form were found. Select it only if it is what you are weighing: 100 g of a dry food has roughly three times as much potassium, phosphorus and sodium as 100 g of the same food cooked."
   }
 }

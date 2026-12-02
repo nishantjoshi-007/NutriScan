@@ -43,43 +43,49 @@ const useStyles = makeStyles((t) => ({
 }));
 
 /**
- * One AI call that needs a connection (D-036): it runs while pending and online; offline it waits and
- * runs by itself when the connection returns. `key` lists what `call` reads with (compared by value);
- * `failure` is logged with the error kind.
+ * One AI call that needs a connection (D-036): it starts while pending and online; offline it waits
+ * and starts by itself when the connection returns. A call in flight is left to finish when the
+ * connection flickers: its answer is used, and it is not started a second time (a web lookup is
+ * billed per search). `key` lists what `call` reads (compared by value); `failure` is logged with the
+ * error kind.
  */
 function useAiCall<T>(call: () => Promise<T>, key: string, failure: string) {
   const online = useIsOnline();
   const [phase, setPhase] = useState<Phase<T>>({ kind: "pending" });
   const [attempt, setAttempt] = useState(0);
 
-  // Read only inside the async callback, to tell a dropped connection from a failed call.
-  const onlineRef = useRef(online);
+  // The latest props, read only inside the effect below and its callbacks.
+  const latest = useRef({ call, failure, online });
   useEffect(() => {
-    onlineRef.current = online;
-  }, [online]);
+    latest.current = { call, failure, online };
+  });
+  // The run in flight (`key` and attempt), or null. Its answer counts only while it is still the one.
+  const running = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      running.current = null;
+    },
+    []
+  );
 
-  // Runs while pending and online; offline it waits (the effect re-runs when `online` flips back).
   useEffect(() => {
     if (phase.kind !== "pending" || !online) return;
-    let cancelled = false;
-    const run = async () => {
-      try {
-        const value = await call();
-        if (!cancelled) setPhase({ kind: "done", value });
-      } catch (error) {
-        logger.warn(failure, isAiError(error) ? error.kind : "unexpected");
-        if (cancelled) return;
-        // Offline by now: back to waiting, so the reconnect retries once by itself. Online: a real failure.
-        const dropped = isAiError(error) && error.kind === "network" && !onlineRef.current;
-        setPhase(dropped ? { kind: "pending" } : { kind: "error", error });
+    const run = `${attempt}|${key}`;
+    if (running.current === run) return;
+    running.current = run;
+    const isCurrent = () => running.current === run;
+    latest.current.call().then(
+      (value) => {
+        if (isCurrent()) setPhase({ kind: "done", value });
+      },
+      (error: unknown) => {
+        logger.warn(latest.current.failure, isAiError(error) ? error.kind : "unexpected");
+        if (!isCurrent()) return;
+        // The connection dropped under the call: keep waiting, and the reconnect starts it again.
+        if (isAiError(error) && error.kind === "network" && !latest.current.online) running.current = null;
+        else setPhase({ kind: "error", error });
       }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // `key` stands in for `call`; `attempt` re-runs after Try again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    );
   }, [phase.kind, online, attempt, key]);
 
   const retry = () => {
@@ -225,7 +231,7 @@ function TypedLookup({ navigation, query }: { navigation: Navigation; query: str
   }
   if (lookup && lookup.estimates.length === 0) {
     return (
-      <NothingFound onBack={goBack} onType={() => navigation.navigate("TextSearch")} title={t("confirm.emptyText")} />
+      <NothingFound onBack={goBack} onType={() => navigation.popTo("TextSearch")} title={t("confirm.emptyText")} />
     );
   }
   if (phase.kind === "pending" && !online) {

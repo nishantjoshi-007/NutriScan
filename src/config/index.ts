@@ -38,6 +38,8 @@ export const config = {
     lookupThinkingLevel: "low" as const,
     lookupTimeoutMs: 40_000,
     lookupMaxRetries: 1,
+    /** The lookup's second call (extraction, or the estimate from memory): short, so the two waits stay bounded. */
+    lookupExtractTimeoutMs: 25_000,
     /** Shorter timeout for the optional explanation text: it is never worth a long wait. */
     explanationTimeoutMs: 20_000,
     /** Barcode gap estimate (D-060): the label numbers are already on screen, so it is not worth a long wait either. */
