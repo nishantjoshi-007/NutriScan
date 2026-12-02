@@ -118,9 +118,7 @@ describe("<TextSearchScreen />", () => {
     const screen = await render(<TextSearchScreen navigation={navigation} route={route} />);
     await fireEvent.changeText(screen.getByTestId("text-input"), "quinoa upma");
 
-    expect(
-      await screen.findByText("“quinoa upma” isn’t in the dish table. Ask AI to estimate the numbers.")
-    ).toBeTruthy();
+    expect(await screen.findByText("“quinoa upma” isn’t in the dish table. Ask AI to look it up online.")).toBeTruthy();
     await fireEvent.press(screen.getByText("Ask AI about “quinoa upma”"));
     expect(navigation.navigate).toHaveBeenCalledWith("Confirm", { query: "quinoa upma" });
   });

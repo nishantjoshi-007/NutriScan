@@ -3,7 +3,8 @@ import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps, PortionParams } from "../types/navigation";
 import type { DishCandidate } from "../types/analysis";
-import recognitionService, { type Recognition } from "../services/recognitionService";
+import recognitionService from "../services/recognitionService";
+import nutritionLookupService from "../services/nutritionLookupService";
 import { aiErrorMessageKey, isAiError } from "../services/ai/errors";
 import { useIsOnline } from "../network/NetworkProvider";
 import { localNames, sourceTagOf } from "../utils/dishAnalysis";
@@ -28,7 +29,8 @@ import {
   useAppLanguage,
 } from "../components/ui";
 
-type Phase = { kind: "pending" } | { kind: "done"; recognition: Recognition } | { kind: "error"; error: unknown };
+type Phase<T> = { kind: "pending" } | { kind: "done"; value: T } | { kind: "error"; error: unknown };
+type Navigation = ScreenProps<"Confirm">["navigation"];
 
 const useStyles = makeStyles((t) => ({
   ask: { flexDirection: "row", alignItems: "center", gap: t.spacing.md, marginTop: 6, marginBottom: t.spacing.lg },
@@ -41,49 +43,31 @@ const useStyles = makeStyles((t) => ({
 }));
 
 /**
- * Dish confirmation (confirm.html): the model names the dish, the food table offers candidates, the
- * user picks one. "None of these" takes the model's own reading, which stays flagged as an unverified
- * estimate on every screen after this one. Needs a connection; offline it waits and retries by itself
- * when the connection returns (D-036).
+ * One AI call that needs a connection (D-036): it runs while pending and online; offline it waits and
+ * runs by itself when the connection returns. `key` lists what `call` reads with (compared by value);
+ * `failure` is logged with the error kind.
  */
-export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confirm">) {
-  const { t } = useTranslation();
-  const styles = useStyles();
+function useAiCall<T>(call: () => Promise<T>, key: string, failure: string) {
   const online = useIsOnline();
-  const { photoUri, barcode } = route.params ?? {};
-  const query = route.params?.query?.trim() ?? "";
-  const language = useAppLanguage();
-  // Nothing to recognise: a barcode belongs to the scanner, an empty query to "Type a dish".
-  const redirect = !photoUri && !query ? (barcode ? "Barcode" : "TextSearch") : null;
-
-  const [phase, setPhase] = useState<Phase>({ kind: "pending" });
+  const [phase, setPhase] = useState<Phase<T>>({ kind: "pending" });
   const [attempt, setAttempt] = useState(0);
-  const [selected, setSelected] = useState(0);
 
-  // Read only inside the async recognition callback, to tell a dropped connection from a failed call.
+  // Read only inside the async callback, to tell a dropped connection from a failed call.
   const onlineRef = useRef(online);
   useEffect(() => {
     onlineRef.current = online;
   }, [online]);
 
-  useEffect(() => {
-    if (redirect) navigation.replace(redirect);
-  }, [redirect, navigation]);
-
   // Runs while pending and online; offline it waits (the effect re-runs when `online` flips back).
   useEffect(() => {
-    if (redirect || phase.kind !== "pending" || !online) return;
+    if (phase.kind !== "pending" || !online) return;
     let cancelled = false;
     const run = async () => {
       try {
-        const recognition = await recognitionService.recognizeDish({
-          photoUri: photoUri || undefined,
-          text: query || undefined,
-          language,
-        });
-        if (!cancelled) setPhase({ kind: "done", recognition });
+        const value = await call();
+        if (!cancelled) setPhase({ kind: "done", value });
       } catch (error) {
-        logger.warn("Recognition failed", isAiError(error) ? error.kind : "unexpected");
+        logger.warn(failure, isAiError(error) ? error.kind : "unexpected");
         if (cancelled) return;
         // Offline by now: back to waiting, so the reconnect retries once by itself. Online: a real failure.
         const dropped = isAiError(error) && error.kind === "network" && !onlineRef.current;
@@ -94,71 +78,227 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
     return () => {
       cancelled = true;
     };
-    // `attempt` re-runs after Try again.
-  }, [redirect, phase.kind, online, attempt, photoUri, query, language]);
+    // `key` stands in for `call`; `attempt` re-runs after Try again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase.kind, online, attempt, key]);
 
-  const goBack = () => navigation.goBack();
   const retry = () => {
     setPhase({ kind: "pending" });
     setAttempt((n) => n + 1);
   };
-  const typeInstead = () => navigation.navigate("TextSearch");
-  const source = photoUri ? "camera" : "text";
+  return { phase, online, retry };
+}
 
-  const header = <ScreenHeader onBack={goBack} />;
-
-  const ask = (sub?: React.ReactNode) => (
+/** The screen's heading: the photo (when there is one), the title and a line under it. */
+function Heading({ title, photoUri, children }: { title: string; photoUri?: string; children?: React.ReactNode }) {
+  const styles = useStyles();
+  return (
     <View style={styles.ask}>
       {photoUri ? <Thumb uri={photoUri} testID="photo-thumb" /> : null}
       <View style={styles.askText}>
         <AppText variant="screenTitle" accessibilityRole="header">
-          {t("confirm.ask")}
+          {title}
         </AppText>
-        {sub}
+        {children}
       </View>
     </View>
   );
-  const typedLine = query ? (
-    <AppText variant="bodySmall" color="inkMuted">
-      {t("confirm.youTyped", { query })}
-    </AppText>
-  ) : null;
+}
 
-  if (redirect) return <Screen header={header}>{null}</Screen>;
+/** The line under the heading while the call runs, announced as progress. */
+function Progress({ text }: { text: string }) {
+  return (
+    <AppText variant="bodySmall" color="inkMuted" accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+      {text}
+    </AppText>
+  );
+}
+
+/** Offline: the input stays, a notice says why nothing happens yet, the action is disabled (D-036). */
+function OfflineWait(props: { onBack: () => void; heading: React.ReactNode; message: string; action: string }) {
+  const styles = useStyles();
+  return (
+    <View style={{ flex: 1 }}>
+      <Screen header={<ScreenHeader onBack={props.onBack} />} bottomSpace={FOOTER_SPACE} testID="confirm-offline">
+        {props.heading}
+        <Notice tone="warning" message={props.message} style={styles.notice} testID="confirm-offline-notice" />
+      </Screen>
+      <FooterBar variant="attached">
+        <Button label={props.action} disabled fullWidth />
+      </FooterBar>
+    </View>
+  );
+}
+
+/** The call failed: what happened, Try again and Back (D-038). */
+function Failed(props: { onBack: () => void; onRetry: () => void; title: string; error: unknown }) {
+  const { t } = useTranslation();
+  return (
+    <Screen header={<ScreenHeader onBack={props.onBack} />} scroll={false} testID="confirm-error">
+      <ErrorState
+        title={props.title}
+        message={t(aiErrorMessageKey(props.error))}
+        onRetry={props.onRetry}
+        onBack={props.onBack}
+      />
+    </Screen>
+  );
+}
+
+/** Nothing to go on with: one sentence, "Type the name instead" and Back. */
+function NothingFound(props: { onBack: () => void; onType: () => void; title: string }) {
+  const { t } = useTranslation();
+  return (
+    <Screen header={<ScreenHeader onBack={props.onBack} />} scroll={false} testID="confirm-empty">
+      <EmptyState
+        symbol="bowl"
+        title={props.title}
+        action={{ label: t("confirm.typeInstead"), onPress: props.onType }}
+        secondaryAction={{ label: t("common.back"), onPress: props.onBack }}
+      />
+    </Screen>
+  );
+}
+
+/**
+ * The step after a photo or after "Ask AI" on typed text. Both need a connection; offline they wait
+ * and retry by themselves when the connection returns (D-036).
+ * - A photo (`photoUri`): dish confirmation (confirm.html), see `PhotoConfirm`.
+ * - Typed text (`query`): an online lookup that goes straight on to "How much?", see `TypedLookup`.
+ */
+export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confirm">) {
+  const { photoUri, barcode } = route.params ?? {};
+  const query = route.params?.query?.trim() ?? "";
+  // Nothing to work on: a barcode belongs to the scanner, an empty query to "Type a dish".
+  const redirect = !photoUri && !query ? (barcode ? "Barcode" : "TextSearch") : null;
+
+  useEffect(() => {
+    if (redirect) navigation.replace(redirect);
+  }, [redirect, navigation]);
+
+  if (redirect) return <Screen header={<ScreenHeader onBack={() => navigation.goBack()} />}>{null}</Screen>;
+  return photoUri ? (
+    <PhotoConfirm navigation={navigation} photoUri={photoUri} />
+  ) : (
+    <TypedLookup navigation={navigation} query={query} />
+  );
+}
+
+/**
+ * Typed "Ask AI" (D-061): the user searched the food table, found nothing and asked the AI, so no
+ * table rows are offered again. The lookup runs online and its answer replaces this screen with
+ * "How much?" (Back from there returns to typing). The user chooses nothing here: this is a lookup in
+ * progress, a failure with Try again, or "nothing found".
+ */
+function TypedLookup({ navigation, query }: { navigation: Navigation; query: string }) {
+  const { t } = useTranslation();
+  const styles = useStyles();
+  const language = useAppLanguage();
+  const { phase, online, retry } = useAiCall(
+    () => nutritionLookupService.lookupNutrition({ text: query, language }),
+    `${language}|${query}`,
+    "Nutrition lookup failed"
+  );
+  const lookup = phase.kind === "done" ? phase.value : null;
+
+  useEffect(() => {
+    if (!lookup || lookup.estimates.length === 0) return;
+    navigation.replace("Portion", {
+      foodId: null,
+      dishName: lookup.dishNameEn,
+      source: "text",
+      aiLookup: {
+        query,
+        estimates: lookup.estimates,
+        preselected: lookup.preselected,
+        dishNameGu: lookup.dishNameGu,
+        sources: lookup.sources,
+        searchSuggestionHtml: lookup.searchSuggestionHtml ?? undefined,
+      },
+    });
+  }, [lookup, navigation, query]);
+
+  const goBack = () => navigation.goBack();
+
+  if (phase.kind === "error") {
+    return <Failed onBack={goBack} onRetry={retry} title={t("confirm.errorText")} error={phase.error} />;
+  }
+  if (lookup && lookup.estimates.length === 0) {
+    return (
+      <NothingFound onBack={goBack} onType={() => navigation.navigate("TextSearch")} title={t("confirm.emptyText")} />
+    );
+  }
+  if (phase.kind === "pending" && !online) {
+    return (
+      <OfflineWait
+        onBack={goBack}
+        heading={
+          <Heading title={t("confirm.askingAi")}>
+            <AppText variant="bodySmall" color="inkMuted">
+              {t("confirm.youTyped", { query })}
+            </AppText>
+          </Heading>
+        }
+        message={t("confirm.offlineText")}
+        action={t("confirm.checkText")}
+      />
+    );
+  }
+  // Looking up, or the answer is in and "How much?" is about to take this screen's place.
+  return (
+    <Screen header={<ScreenHeader onBack={goBack} />} testID="confirm-loading">
+      <Heading title={t("confirm.askingAi")}>
+        <Progress text={t("confirm.searchingWeb", { query })} />
+      </Heading>
+      <View style={styles.sk} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <Skeleton width="46%" height={16} />
+        <Skeleton height={96} radius={22} />
+      </View>
+    </Screen>
+  );
+}
+
+/**
+ * Dish confirmation for a photo (confirm.html): the model names the dish, the food table offers
+ * candidates, the user picks one. "None of these, use AI estimate" takes the model's own reading,
+ * which stays flagged as an unverified estimate on every screen after this one.
+ */
+function PhotoConfirm({ navigation, photoUri }: { navigation: Navigation; photoUri: string }) {
+  const { t } = useTranslation();
+  const styles = useStyles();
+  const language = useAppLanguage();
+  const { phase, online, retry } = useAiCall(
+    () => recognitionService.recognizeDish({ photoUri, language }),
+    `${language}|${photoUri}`,
+    "Recognition failed"
+  );
+  const [selected, setSelected] = useState(0);
+
+  const goBack = () => navigation.goBack();
+  const typeInstead = () => navigation.navigate("TextSearch");
+  const header = <ScreenHeader onBack={goBack} />;
+  const ask = (sub?: React.ReactNode) => (
+    <Heading title={t("confirm.ask")} photoUri={photoUri}>
+      {sub}
+    </Heading>
+  );
 
   // ---- Waiting: offline, or recognising ----
   if (phase.kind === "pending") {
     if (!online) {
       return (
-        <View style={{ flex: 1 }}>
-          <Screen header={header} bottomSpace={FOOTER_SPACE} testID="confirm-offline">
-            {ask(typedLine)}
-            <Notice
-              tone="warning"
-              message={t(photoUri ? "confirm.offlinePhoto" : "confirm.offlineText")}
-              style={styles.notice}
-              testID="confirm-offline-notice"
-            />
-          </Screen>
-          <FooterBar variant="attached">
-            <Button label={t(photoUri ? "confirm.checkPhoto" : "confirm.checkText")} disabled fullWidth />
-          </FooterBar>
-        </View>
+        <OfflineWait
+          onBack={goBack}
+          heading={ask()}
+          message={t("confirm.offlinePhoto")}
+          action={t("confirm.checkPhoto")}
+        />
       );
     }
     return (
       <View style={{ flex: 1 }}>
         <Screen header={header} bottomSpace={FOOTER_SPACE} testID="confirm-loading">
-          {ask(
-            <AppText
-              variant="bodySmall"
-              color="inkMuted"
-              accessibilityRole="progressbar"
-              accessibilityLiveRegion="polite"
-            >
-              {t(photoUri ? "confirm.lookingPhoto" : "confirm.lookingText")}
-            </AppText>
-          )}
+          {ask(<Progress text={t("confirm.lookingPhoto")} />)}
           <View style={styles.sk} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
             <Skeleton height={96} radius={22} />
             <Skeleton width="46%" height={16} />
@@ -175,20 +315,11 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
 
   // ---- Failed ----
   if (phase.kind === "error") {
-    return (
-      <Screen header={header} scroll={false} testID="confirm-error">
-        <ErrorState
-          title={t(photoUri ? "confirm.errorPhoto" : "confirm.errorText")}
-          message={t(aiErrorMessageKey(phase.error))}
-          onRetry={retry}
-          onBack={goBack}
-        />
-      </Screen>
-    );
+    return <Failed onBack={goBack} onRetry={retry} title={t("confirm.errorPhoto")} error={phase.error} />;
   }
 
   // ---- Candidates ----
-  const { recognition } = phase;
+  const recognition = phase.value;
   const tableCandidates = recognition.candidates.filter((c) => c.foodId !== null);
   const modelCandidate = recognition.candidates.find((c) => c.foodId === null) ?? null;
   const estimate = recognition.modelEstimate;
@@ -199,16 +330,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   const choices: DishCandidate[] = aiOnly ? (modelCandidate && estimate ? [modelCandidate] : []) : tableCandidates;
 
   if (choices.length === 0) {
-    return (
-      <Screen header={header} scroll={false} testID="confirm-empty">
-        <EmptyState
-          symbol="bowl"
-          title={t(photoUri ? "confirm.emptyPhoto" : "confirm.emptyText")}
-          action={{ label: t("confirm.typeInstead"), onPress: typeInstead }}
-          secondaryAction={{ label: t("common.back"), onPress: goBack }}
-        />
-      </Screen>
-    );
+    return <NothingFound onBack={goBack} onType={typeInstead} title={t("confirm.emptyPhoto")} />;
   }
 
   const nameOf = (c: DishCandidate) => localNames(c, language).name;
@@ -223,14 +345,15 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
           photoUri,
           suggestedGrams,
           modelEstimate: estimate ?? undefined,
-          source,
+          source: "camera",
         }
-      : { foodId: c.foodId, dishName: c.nameEn, photoUri, suggestedGrams, source };
+      : { foodId: c.foodId, dishName: c.nameEn, photoUri, suggestedGrams, source: "camera" };
 
   const proceed = () => navigation.navigate("Portion", portionFor(current));
-  // "None of these": the model's own reading when it gave numbers, else type the name.
+  // "None of these": the model's own reading when it gave numbers (the button says so), else type the name.
+  const aiCandidate = modelCandidate && estimate ? modelCandidate : null;
   const noneOfThese = () => {
-    if (modelCandidate && estimate) navigation.navigate("Portion", portionFor(modelCandidate));
+    if (aiCandidate) navigation.navigate("Portion", portionFor(aiCandidate));
     else typeInstead();
   };
 
@@ -241,12 +364,12 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
   return (
     <View style={{ flex: 1 }}>
       <Screen header={header} bottomSpace={FOOTER_SPACE + 16} testID="confirm-candidates">
-        {ask(typedLine)}
+        {ask()}
         {aiOnly ? (
           <SourceLine
             kind="estimate"
             text={t("confirm.estWill")}
-            note={t(photoUri ? "confirm.estWillNotePhoto" : "confirm.estWillNoteText")}
+            note={t("confirm.estWillNotePhoto")}
             style={styles.notice}
             testID="confirm-ai-only"
           />
@@ -291,7 +414,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
         </View>
         {!aiOnly ? (
           <Button
-            label={t("confirm.none")}
+            label={t(aiCandidate ? "confirm.noneUseAi" : "confirm.none")}
             variant="secondary"
             onPress={noneOfThese}
             style={styles.none}
@@ -301,7 +424,7 @@ export default function ConfirmScreen({ navigation, route }: ScreenProps<"Confir
           <Button label={t("confirm.typeInstead")} variant="secondary" onPress={typeInstead} style={styles.none} />
         )}
         <AppText variant="caption" color="inkMuted" style={styles.quiet}>
-          {t(aiOnly ? "confirm.quietAi" : photoUri ? "confirm.quietPhoto" : "confirm.quietTyped")}
+          {t(aiOnly ? "confirm.quietAi" : "confirm.quietPhoto")}
         </AppText>
       </Screen>
       <FooterBar variant="attached">

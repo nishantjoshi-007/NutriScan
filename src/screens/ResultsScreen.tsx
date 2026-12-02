@@ -17,6 +17,7 @@ import {
   atDisplayPrecision,
   dayAtDisplayPrecision,
   analysePortionAmounts,
+  formLineKeyOf,
   isEstimateSource,
   numbersSourceOf,
   perHundredOf,
@@ -44,6 +45,7 @@ import {
 } from "../utils/nutrientSources";
 import { makeStyles, useAppTheme } from "../theme/ThemeProvider";
 import PhosphateNotices from "../components/PhosphateNotices";
+import WebSources from "../components/WebSources";
 import {
   APPROX,
   AppText,
@@ -86,6 +88,8 @@ const DIGITS: Record<string, number> = { mg: 0, kcal: 0, iu: 0, g: 1, mcg: 1 };
 const useStyles = makeStyles((t) => ({
   dish: { paddingTop: 6, paddingHorizontal: 2 },
   portion: { marginTop: 6 },
+  form: { marginTop: t.spacing.sm },
+  web: { marginTop: t.spacing.sm },
   section: { marginTop: 26, marginBottom: 10, marginHorizontal: 2 },
   sub: { marginTop: -4, marginBottom: t.spacing.md, marginHorizontal: 2 },
   verdict: { marginTop: 18 },
@@ -139,6 +143,11 @@ function isV2(params: ResultsParams): boolean {
  * food table (verified), a model reading or an INDB row (estimates), or a package label (exact, with
  * any value the label lacks estimated and tagged per value, D-060). Older
  * history and recipe items that carry `nutritionData` go through the same verdict functions.
+ *
+ * A typed "Ask AI" estimate (D-061) says how the AI got its numbers (`modelEstimate.basis`: a web
+ * search or its own knowledge) and which form of the food they describe (`modelEstimate.state`). Both
+ * are saved inside the stored estimate, so a history item reads the same. The sources and Google's
+ * search chip (`webSources`, `searchSuggestionHtml`) come with a fresh answer only and are never stored.
  */
 export default function ResultsScreen({ navigation, route }: ScreenProps<"Results">) {
   const { t } = useTranslation();
@@ -210,7 +219,9 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const estimatedKeys = estimatedKeysOf(valueSources);
   const isEstimated = (key: string) => estimate || isEstimatedSource(valueSources?.[key as Per100gKey]);
   const nameEn = food?.nameEn ?? params.foodName ?? modelEstimate?.dishName ?? legacyData?.food ?? "";
-  const dishName = food && language === "gu" && food.nameGu ? food.nameGu : nameEn;
+  // Gujarati name: the table's, else the one a typed "Ask AI" answer carried.
+  const nameGu = (food ? food.nameGu : params.foodNameGu) ?? null;
+  const dishName = language === "gu" && nameGu ? nameGu : nameEn;
   // Ready to explain once the day settled (loaded or failed).
   const daySettled = currentDay !== null;
   // The explanation describes the day fit too, so a changed usual day or limit (status or amount
@@ -289,7 +300,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
         foodId,
         grams,
         source,
-        dishNameGu: food?.nameGu ?? null,
+        dishNameGu: nameGu,
         modelEstimate: food ? undefined : modelEstimate,
         barcode,
         band: analysis.verdict.overall,
@@ -348,11 +359,21 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
     : `${formatNumber(grams)} ${unitG}`;
 
   const sourceKind = sourceKindOf(numbers);
+  // A typed "Ask AI" estimate: from a web search or from what the model knows. Other model readings have neither.
+  const lookupBasis = numbers === "model" ? modelEstimate?.basis : undefined;
   const sourceText =
     numbers === "label" && estimatedKeys.length > 0
       ? t("kit.source.labelMixed", { count: estimatedKeys.length })
-      : t(`results.source.${numbers}`);
-  const sourceNote = estimate ? t(`results.sourceNote.${numbers}`) : undefined;
+      : lookupBasis === "web"
+        ? t("results.lookup.web")
+        : t(`results.source.${numbers}`);
+  const sourceNote = !estimate
+    ? undefined
+    : lookupBasis
+      ? t(`results.lookupNote.${lookupBasis}`)
+      : t(`results.sourceNote.${numbers}`);
+  // Which form the numbers describe (dry or cooked); nothing to say for "as eaten" or without a state.
+  const formLineKey = numbers === "model" ? formLineKeyOf(modelEstimate) : null;
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
   const basisText =
     basisKey === "label" && estimatedKeys.length > 0 ? t("results.basis.labelMixed") : t(`results.basis.${basisKey}`);
@@ -439,6 +460,19 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
             {portionLine}
           </AppText>
           <SourceLine kind={sourceKind} text={sourceText} note={sourceNote} testID="results-source" />
+          {formLineKey ? (
+            <AppText variant="bodySmall" color="inkSecondary" style={styles.form} testID="results-form-line">
+              {t(formLineKey)}
+            </AppText>
+          ) : null}
+          {numbers === "model" ? (
+            <WebSources
+              sources={params.webSources}
+              searchSuggestionHtml={params.searchSuggestionHtml}
+              testIDPrefix="results"
+              style={styles.web}
+            />
+          ) : null}
         </View>
 
         <VerdictBlock

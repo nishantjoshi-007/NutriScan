@@ -56,6 +56,17 @@ export function numbersSourceOf(input: { food: Food | null; source: ResultsSourc
   return "model";
 }
 
+/**
+ * Locale key of the line saying which form a typed "Ask AI" estimate describes (D-061). Dry and cooked
+ * differ about threefold per 100 g, so the form is said wherever the numbers show. Null for "as eaten"
+ * and for an estimate without a state (photo, recipe, label, saved before D-061): nothing is claimed.
+ */
+export function formLineKeyOf(estimate: ModelEstimate | null | undefined): string | null {
+  if (estimate?.state === "dry") return "results.form.dry";
+  if (estimate?.state === "cooked") return "results.form.cooked";
+  return null;
+}
+
 /** Estimates get the dashed treatment and "≈"; label numbers do not. */
 export function isEstimateSource(source: NumbersSource): boolean {
   return source === "model" || source === "uncurated" || source === "earlier";

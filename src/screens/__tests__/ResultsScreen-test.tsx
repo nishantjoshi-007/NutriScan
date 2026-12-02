@@ -6,6 +6,8 @@ import { NUTRIENT_KEYS } from "../../services/db/foodSchema";
 import type { Food, Nutrients } from "../../services/foodTableService";
 import type { ModelEstimate } from "../../types/analysis";
 import type { NutritionData } from "../../types/nutrition";
+import type { SearchHistoryItem } from "../../types/searchHistory";
+import { historyResultsParams } from "../../navigation/historyResults";
 
 let mockOnline = true;
 const mockGetById = jest.fn();
@@ -468,7 +470,12 @@ describe("<ResultsScreen /> estimates and labels", () => {
     expect(await screen.findByText("Handvo")).toBeTruthy();
     expect(mockGetById).not.toHaveBeenCalled();
     expect(screen.getByText("AI estimate, not verified")).toBeTruthy();
-    expect(screen.getByText(/these numbers are the AI’s guess/)).toBeTruthy();
+    expect(screen.getByText(/These numbers are the AI’s estimate, not from the food table/)).toBeTruthy();
+    // A photo reading has no web basis, no form, no sources and no search chip.
+    expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
+    expect(screen.queryByTestId("results-form-line")).toBeNull();
+    expect(screen.queryByTestId("results-web-sources")).toBeNull();
+    expect(screen.queryByTestId("results-search-suggestion")).toBeNull();
     expect(screen.getByText("≈150")).toBeTruthy();
     // "sodium phosphate" is in the model's guessed ingredients, but only a package label can show it.
     expect(screen.getByTestId("results-additive-unknown")).toBeTruthy();
@@ -507,6 +514,172 @@ describe("<ResultsScreen /> estimates and labels", () => {
     expect(screen.queryByText("AI estimate, not verified")).toBeNull();
     expect(screen.queryByText(/≈/)).toBeNull();
     expect(screen.getByLabelText("Phosphorus. Not available. US labels rarely list phosphorus")).toBeTruthy();
+  });
+});
+
+describe("<ResultsScreen /> typed Ask AI estimate (D-061)", () => {
+  // Per 100 g; at 50 g: K 625, P 185, Na 8.
+  const dry: ModelEstimate = {
+    dishName: "Split mung beans",
+    per100g: {
+      kcal: 347,
+      protein_g: 24,
+      carbs_g: 63,
+      fat_g: 1.2,
+      potassium_mg: 1250,
+      phosphorus_mg: 370,
+      sodium_mg: 15,
+      calcium_mg: 130,
+      magnesium_mg: 190,
+    },
+    state: "dry",
+    basis: "web",
+    ingredients: ["split mung beans"],
+    portionGrams: 50,
+  };
+  const CHIP = '<a class="chip" href="https://www.google.com/search?q=mung">mung beans nutrition</a>';
+  const webSources = [
+    { title: "fdc.nal.usda.gov", uri: "https://fdc.nal.usda.gov/food/1" },
+    { title: "ifct2017.com", uri: "https://ifct2017.com/frame.php?page=food" },
+  ];
+  const lookupParams = (modelEstimate: ModelEstimate, extra: object = {}) => ({
+    source: "text",
+    weight: 50,
+    grams: 50,
+    foodId: null,
+    foodName: "Split mung beans",
+    modelEstimate,
+    ...extra,
+  });
+  const renderLookup = (modelEstimate: ModelEstimate, extra: object = {}) =>
+    render(<ResultsScreen navigation={makeNavigation()} route={routeOf(lookupParams(modelEstimate, extra))} />);
+
+  test("a fresh web answer: web wording, the form, the sources by title and Google's chip", async () => {
+    const screen = await renderLookup(dry, { webSources, searchSuggestionHtml: CHIP });
+    expect(await screen.findByText("Split mung beans")).toBeTruthy();
+    expect(mockGetById).not.toHaveBeenCalled();
+    expect(screen.getByText("AI estimate from web sources, not verified")).toBeTruthy();
+    expect(
+      screen.getByText("The AI found these numbers by searching the web. They are rough and have not been checked.")
+    ).toBeTruthy();
+    expect(screen.queryByText(/No dish in the table matched/)).toBeNull();
+    expect(screen.getByTestId("results-form-line")).toHaveTextContent("Numbers are for the dry, uncooked food");
+    expect(screen.getByTestId("results-web-sources")).toHaveTextContent("Sources: fdc.nal.usda.gov, ifct2017.com");
+    expect(screen.queryByText(/https:/)).toBeNull();
+    expect(screen.getByTestId("results-search-suggestion-web").props.source.html).toContain(CHIP);
+    // Still an estimate everywhere: "≈" numbers, the estimate basis on the verdict.
+    expect(screen.getByText("≈625")).toBeTruthy();
+    expect(screen.getByTestId("results-potassium").props.accessibilityLabel).toMatch(/^Potassium, about 625 mg, /);
+    expect(screen.getByTestId("results-verdict").props.accessibilityLabel).toMatch(/from the estimate/);
+    await waitFor(() => expect(mockExplain).toHaveBeenCalled());
+    expect(mockExplain.mock.calls[0][0]).toMatchObject({ numbersSource: "model", additive: "unknown" });
+  });
+
+  test("an answer from the model's memory says so; the cooked form is named", async () => {
+    const cookedMemory: ModelEstimate = { ...dry, state: "cooked", basis: "memory" };
+    const screen = await renderLookup(cookedMemory, { webSources: [] });
+    expect(await screen.findByText("AI estimate, not verified")).toBeTruthy();
+    expect(
+      screen.getByText("The web search didn’t answer, so these numbers are the AI’s own estimate. Treat them as rough.")
+    ).toBeTruthy();
+    expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
+    expect(screen.getByTestId("results-form-line")).toHaveTextContent("Numbers are for the cooked food");
+    expect(screen.queryByTestId("results-web-sources")).toBeNull();
+    expect(screen.queryByTestId("results-search-suggestion")).toBeNull();
+  });
+
+  test("an as-eaten estimate has no form line", async () => {
+    const screen = await renderLookup({ ...dry, state: "as_eaten" }, { webSources, searchSuggestionHtml: CHIP });
+    expect(await screen.findByText("AI estimate from web sources, not verified")).toBeTruthy();
+    expect(screen.queryByTestId("results-form-line")).toBeNull();
+    expect(screen.getByTestId("results-web-sources")).toBeTruthy();
+  });
+
+  test.each([
+    ["sources without a chip", { webSources }, true, false],
+    ["a chip without sources", { searchSuggestionHtml: CHIP }, false, true],
+    ["neither", {}, false, false],
+  ] as const)(
+    "shows the sources and the chip only when the params carry them (%s)",
+    async (_case, extra, hasSources, hasChip) => {
+      const screen = await renderLookup(dry, extra);
+      expect(await screen.findByText("AI estimate from web sources, not verified")).toBeTruthy();
+      expect(screen.queryByTestId("results-web-sources") !== null).toBe(hasSources);
+      expect(screen.queryByTestId("results-search-suggestion") !== null).toBe(hasChip);
+    }
+  );
+
+  test("Save keeps the form and the basis inside the stored estimate; the sources and the chip are not stored", async () => {
+    const screen = await renderLookup(dry, { webSources, searchSuggestionHtml: CHIP });
+    await screen.findByText("Split mung beans");
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+
+    const saved = mockSaveSearch.mock.calls[0][0];
+    expect(saved).toMatchObject({
+      foodName: "Split mung beans",
+      weight: 50,
+      searchType: "text_search",
+      analysis: { foodId: null, grams: 50, source: "text", modelEstimate: dry },
+    });
+    expect(saved.analysis.modelEstimate.state).toBe("dry");
+    expect(saved.analysis.modelEstimate.basis).toBe("web");
+    const stored = JSON.stringify(saved);
+    expect(stored).not.toContain("fdc.nal.usda.gov");
+    expect(stored).not.toContain("ifct2017.com");
+    expect(stored).not.toContain("chip");
+    expect(stored).not.toContain("webSources");
+    expect(stored).not.toContain("searchSuggestionHtml");
+  });
+
+  test("a history item opened later reads the same source and form, without sources or chip", async () => {
+    const item: SearchHistoryItem = {
+      id: "h7",
+      timestamp: 1_760_000_000_000,
+      imageUri: "",
+      weight: 50,
+      foodName: "Split mung beans",
+      calories: 174,
+      searchType: "text_search",
+      nutritionData: {} as SearchHistoryItem["nutritionData"],
+      analysis: { foodId: null, grams: 50, source: "text", dishNameGu: null, modelEstimate: dry, band: "high" },
+    };
+    const params = historyResultsParams(item);
+    expect(params.webSources).toBeUndefined();
+    expect(params.searchSuggestionHtml).toBeUndefined();
+
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    expect(await screen.findByText("Split mung beans")).toBeTruthy();
+    expect(screen.getByText("AI estimate from web sources, not verified")).toBeTruthy();
+    expect(
+      screen.getByText("The AI found these numbers by searching the web. They are rough and have not been checked.")
+    ).toBeTruthy();
+    expect(screen.getByTestId("results-form-line")).toHaveTextContent("Numbers are for the dry, uncooked food");
+    expect(screen.queryByTestId("results-web-sources")).toBeNull();
+    expect(screen.queryByTestId("results-search-suggestion")).toBeNull();
+    expect(screen.getByText("≈625")).toBeTruthy();
+    // Already saved.
+    expect(screen.getByTestId("results-save").props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  test("Gujarati: the web wording and the form line are translated", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup(dry, { webSources });
+    expect(await screen.findByText("વેબ સ્રોતો પરથી AI અંદાજ, ચકાસેલું નથી")).toBeTruthy();
+    expect(screen.getByTestId("results-form-line")).toHaveTextContent("આંકડા સૂકા, કાચા ખોરાકના છે");
+    expect(screen.getByTestId("results-web-sources")).toHaveTextContent("સ્રોતો: fdc.nal.usda.gov, ifct2017.com");
+  });
+
+  test("Gujarati: the name the AI gave is shown", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup(dry, { foodNameGu: "મગની દાળ" });
+    expect(await screen.findByText("મગની દાળ")).toBeTruthy();
+  });
+
+  test("Gujarati: without a Gujarati name from the AI the English name stays", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup(dry, { foodNameGu: null });
+    expect(await screen.findByText(dry.dishName)).toBeTruthy();
   });
 });
 

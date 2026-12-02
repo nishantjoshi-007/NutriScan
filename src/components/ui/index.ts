@@ -34,6 +34,8 @@ export { default as Gauge, GaugeLegend } from "./Gauge";
 export type { GaugeProps, GaugeLegendProps, GaugeUnit } from "./Gauge";
 export { default as SourceLine } from "./SourceLine";
 export type { SourceLineProps } from "./SourceLine";
+export { default as SearchSuggestion, googleLinkOf } from "./SearchSuggestion";
+export type { SearchSuggestionProps } from "./SearchSuggestion";
 export { BandTag, SourceTag } from "./Tag";
 export type { BandTagProps, SourceTagProps, SourceKind } from "./Tag";
 export { default as ListRow } from "./ListRow";

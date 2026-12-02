@@ -23,7 +23,10 @@ export type RootStackParamList = {
   Reminders: undefined;
   Results: ResultsParams;
   // ---- Rebuild routes (D-046 screen inventory). ----
-  /** Dish confirmation: candidates from a photo, a typed query or a barcode. Exactly one input is set. */
+  /**
+   * A photo: dish confirmation (food-table candidates and the model's reading). A typed query ("Ask AI",
+   * D-061): only the waiting screen of the web lookup, which replaces itself with Portion. Exactly one input is set.
+   */
   Confirm: { photoUri?: string; query?: string; barcode?: string };
   /** Portion picker for a confirmed dish (or the model's unverified reading when `foodId` is null). */
   Portion: PortionParams;
@@ -107,6 +110,8 @@ export interface ResultsParams {
   nutritionData?: NutritionData | null;
   /** Name to show when the table has no row (stored history name, recipe or label name). */
   foodName?: string;
+  /** The same name in Gujarati script, when the table has no row and the AI gave one (typed "Ask AI"). */
+  foodNameGu?: string | null;
   /** Search-history id: the item is already saved. */
   historyId?: string;
   /** Food-table id of the confirmed dish; null for an unverified model estimate or a label. */

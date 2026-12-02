@@ -90,7 +90,8 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   (one `NetworkProvider` in `App.tsx`; screens read `useIsOnline()`, D-036), expo-haptics,
   expo-system-ui, expo-updates, expo-splash-screen (config plugin, not the old `splash` key),
   expo-font (static TTFs in `assets/fonts/` via its config plugin), `@expo/ui` (the date-time picker
-  only), react-native-svg, react-native-reanimated + worklets (splash and press motion).
+  only), react-native-svg, react-native-reanimated + worklets (splash and press motion),
+  react-native-webview (only the kit `SearchSuggestion`: Google's search chip, scripts off, D-061).
 - **Expo Go for SDK 57 is not on the app stores.** Run the app with a development build
   (`npx eas-cli build --profile development`) or install Expo Go for SDK 57 from Expo CLI on
   Android. Android edge-to-edge is mandatory; all screens use `useSafeAreaInsets()`.
@@ -107,7 +108,7 @@ src/
                             #   TextSearch, RecipeSearch, RecipeDetails, UsualDay, Settings,
                             #   History, HistoryRemove, Reminders, AddReminder; KitGallery (dev only)
   components/               # HistoryParts (History and HistoryRemove rows); MedicalDisclaimer
-                            #   (Settings)
+                            #   (Settings); WebSources (Portion and Results: sources + Google's chip)
     ui/                     #   the component kit (see Conventions); icons/paths.ts is generated
   services/                 # singletons, default-exported instances
     ai/                     #   geminiClient (transport), schemas (zod + units), errors (AiError)
@@ -237,7 +238,7 @@ screens and Phase 4 adds the validation layer.
   `ThemeModePicker`, `LanguageToggle`, `Notice`, `OfflineBanner`, `LoadingState` / `Skeleton` /
   `Spinner`, `EmptyState`, `ErrorState`, `FooterBar`, `Dock`, `Gauge` / `GaugeLegend`,
   `NutrientCard`, `VerdictBlock`, `SourceLine`, `BrandMark`, `ListRow`, `BandTag` / `SourceTag`,
-  `Tile`, `Thumb`); there is no person chip, avatar or person row (D-059). They never define
+  `Tile`, `Thumb`, `SearchSuggestion`); there is no person chip, avatar or person row (D-059). They never define
   their own header, footer, card, chip, spinner, empty state or nutrient card. Missing variant →
   extend the kit, used from at least two places. Icons are kit `symbol` names only (no icon font).
 - No hex / rgba literals in `src/screens` or `src/components` (ESLint `no-restricted-syntax`):

@@ -22,3 +22,12 @@ jest.mock("expo-network", () => ({
 // Reanimated runs its JS implementation, driven by Jest's fake timers.
 jest.mock("react-native-worklets", () => require("react-native-worklets/lib/module/mock"));
 require("react-native-reanimated").setUpTests();
+
+// react-native-webview needs its native module at import time and has no Jest mock of its own. A View
+// stands in and keeps the props, so a test can read `source` and call `onShouldStartLoadWithRequest`.
+jest.mock("react-native-webview", () => {
+  const React = require("react");
+  const { View } = require("react-native");
+  const WebView = (props) => React.createElement(View, props);
+  return { __esModule: true, WebView, default: WebView };
+});
