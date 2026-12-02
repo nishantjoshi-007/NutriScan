@@ -11,7 +11,6 @@ import * as Network from "expo-network";
 import { config } from "../../config";
 import { AiError } from "./errors";
 import { toGeminiResponseSchema } from "./schemas";
-import type { WebSource } from "../../types/analysis";
 
 export interface GenerateJsonOptions<T> {
   /** zod schema the response must satisfy; also sent to the model as responseSchema. */
@@ -242,12 +241,9 @@ export async function generateJson<T>(opts: GenerateJsonOptions<T>): Promise<T> 
 // -------------------------------------------------------------------------------------------------
 // Google Search grounding (D-061)
 
-export interface GroundedTextOptions {
+export interface GroundedTextOptions extends TransportOptions {
   prompt: string;
-  model?: string;
   thinkingLevel?: ThinkingLevel;
-  timeoutMs?: number;
-  maxRetries?: number;
 }
 
 export interface GroundedText {
@@ -257,7 +253,7 @@ export interface GroundedText {
    * The pages the answer drew on, for display: only those titled with a plain site name ("usda.gov").
    * A page's own title is text that page controls, so it is never shown.
    */
-  sources: WebSource[];
+  sources: string[];
   /**
    * Google's Search Suggestions chip (HTML + CSS). Its terms require showing it with the answer:
    * https://ai.google.dev/gemini-api/docs/terms#grounding-with-google-search
@@ -301,7 +297,7 @@ export function buildGroundedBody(opts: GroundedTextOptions) {
  */
 export function groundingFromResponse(body: GeminiResponseBody): Omit<GroundedText, "text"> {
   const meta = body.candidates?.[0]?.groundingMetadata;
-  const sources: WebSource[] = [];
+  const sources: string[] = [];
   const seen = new Set<string>();
   let searched = false;
   const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
@@ -314,7 +310,7 @@ export function groundingFromResponse(body: GeminiResponseBody): Omit<GroundedTe
     const key = title.toLowerCase();
     if (!SITE_NAME.test(title) || seen.has(key) || sources.length >= MAX_WEB_SOURCES) continue;
     seen.add(key);
-    sources.push({ title, uri });
+    sources.push(title);
   }
   const html = meta?.searchEntryPoint?.renderedContent;
   const searchSuggestionHtml =

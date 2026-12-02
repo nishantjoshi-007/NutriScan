@@ -52,14 +52,13 @@ const useStyles = makeStyles((t) => ({
 function useAiCall<T>(call: () => Promise<T>, key: string, failure: string) {
   const online = useIsOnline();
   const [phase, setPhase] = useState<Phase<T>>({ kind: "pending" });
-  const [attempt, setAttempt] = useState(0);
 
   // The latest props, read only inside the effect below and its callbacks.
   const latest = useRef({ call, failure, online });
   useEffect(() => {
     latest.current = { call, failure, online };
   });
-  // The run in flight (`key` and attempt), or null. Its answer counts only while it is still the one.
+  // The `key` of the run in flight, or null. Its answer counts only while it is still the one.
   const running = useRef<string | null>(null);
   useEffect(
     () => () => {
@@ -70,28 +69,29 @@ function useAiCall<T>(call: () => Promise<T>, key: string, failure: string) {
 
   useEffect(() => {
     if (phase.kind !== "pending" || !online) return;
-    const run = `${attempt}|${key}`;
-    if (running.current === run) return;
-    running.current = run;
-    const isCurrent = () => running.current === run;
+    if (running.current === key) return;
+    running.current = key;
+    // True for the run still in flight, which is over either way; false for one that was replaced.
+    const settle = () => {
+      if (running.current !== key) return false;
+      running.current = null;
+      return true;
+    };
     latest.current.call().then(
       (value) => {
-        if (isCurrent()) setPhase({ kind: "done", value });
+        if (settle()) setPhase({ kind: "done", value });
       },
       (error: unknown) => {
         logger.warn(latest.current.failure, isAiError(error) ? error.kind : "unexpected");
-        if (!isCurrent()) return;
-        // The connection dropped under the call: keep waiting, and the reconnect starts it again.
-        if (isAiError(error) && error.kind === "network" && !latest.current.online) running.current = null;
-        else setPhase({ kind: "error", error });
+        if (!settle()) return;
+        // The connection dropped under the call: stay pending, and the reconnect starts it again.
+        const dropped = isAiError(error) && error.kind === "network" && !latest.current.online;
+        if (!dropped) setPhase({ kind: "error", error });
       }
     );
-  }, [phase.kind, online, attempt, key]);
+  }, [phase.kind, online, key]);
 
-  const retry = () => {
-    setPhase({ kind: "pending" });
-    setAttempt((n) => n + 1);
-  };
+  const retry = () => setPhase({ kind: "pending" });
   return { phase, online, retry };
 }
 
@@ -213,14 +213,7 @@ function TypedLookup({ navigation, query }: { navigation: Navigation; query: str
       foodId: null,
       dishName: lookup.dishNameEn,
       source: "text",
-      aiLookup: {
-        query,
-        estimates: lookup.estimates,
-        preselected: lookup.preselected,
-        dishNameGu: lookup.dishNameGu,
-        sources: lookup.sources,
-        searchSuggestionHtml: lookup.searchSuggestionHtml ?? undefined,
-      },
+      aiLookup: { ...lookup, query },
     });
   }, [lookup, navigation, query]);
 

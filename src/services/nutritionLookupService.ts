@@ -37,12 +37,12 @@
  * Failures: `AiError` from either call (an answer that fails the schema is `invalid_response`).
  * Never logs the typed text, the notes or the answer.
  */
-import type { EstimateBasis, FoodState, ModelEstimate, WebSource } from "../types/analysis";
+import type { EstimateBasis, FoodState, LookupEstimate, NutritionLookup } from "../types/analysis";
 import { isUsableAmount, type Amount } from "../utils/verdict";
 import { config } from "../config";
 import { isAiError, type AiErrorKind } from "./ai/errors";
 import { generateGroundedText, generateJson, type GroundedText } from "./ai/geminiClient";
-import { NutritionLookupResponseSchema, type NutritionLookupResponse } from "./ai/schemas";
+import { FoodStateSchema, NutritionLookupResponseSchema, type NutritionLookupResponse } from "./ai/schemas";
 import { MAX_TEXT_LENGTH, usablePortion, type RecognitionLanguage } from "./recognitionService";
 import { capPer100g } from "../utils/nutrientSources";
 import { logger } from "../utils/logger";
@@ -53,26 +53,7 @@ export interface LookupInput {
   language: RecognitionLanguage;
 }
 
-export interface NutritionLookup {
-  dishNameEn: string;
-  /** Gujarati script, when the app is in Gujarati and the model gave one. */
-  dishNameGu: string | null;
-  /**
-   * One estimate per state, each with `state` and `basis` set, dry before cooked before as-eaten.
-   * Empty when the model found no value at all (the screen says so; nothing is shown as a number).
-   */
-  estimates: ModelEstimate[];
-  /**
-   * Index into `estimates` to start on (`preselectedIndex`): the state the typed text names, or a lone
-   * as-eaten estimate. Null otherwise; the user picks, the app never assumes dry or cooked.
-   */
-  preselected: number | null;
-  basis: EstimateBasis;
-  /** Pages the search drew on, by site name; empty for "memory". */
-  sources: WebSource[];
-  /** Google's Search Suggestions chip, whenever the search call returned one, or null. */
-  searchSuggestionHtml: string | null;
-}
+export type { NutritionLookup };
 
 /** The search notes are cut to about this length (at a line break) before they go into the second prompt. */
 export const MAX_NOTES_LENGTH = 8000;
@@ -87,8 +68,8 @@ export const MIN_DRY_TO_COOKED = 1.5;
 /** A food with at least this much protein per 100 g has potassium and phosphorus; 0 means "not found". */
 const PROTEIN_MEANS_MINERALS_G = 1;
 
-/** Order the states are offered in. */
-const STATE_ORDER: readonly FoodState[] = ["dry", "cooked", "as_eaten"];
+/** Order the states are offered in: dry, cooked, as eaten. */
+const STATE_ORDER: readonly FoodState[] = FoodStateSchema.options;
 
 /**
  * Failures of the search call that the fallback would hit as well: no connection, a rejected key.
@@ -209,7 +190,7 @@ function ratio(a: Amount, b: Amount): number | null {
  * True when a dry and a cooked form cannot both be right: the dry one is not clearly denser, by energy
  * or, where energy is missing, by potassium or phosphorus. Nothing comparable means nothing to object to.
  */
-function formsDisagree(dry: ModelEstimate, cooked: ModelEstimate): boolean {
+function formsDisagree(dry: LookupEstimate, cooked: LookupEstimate): boolean {
   const r =
     ratio(dry.per100g.kcal, cooked.per100g.kcal) ??
     ratio(dry.per100g.potassium_mg, cooked.per100g.potassium_mg) ??
@@ -223,8 +204,8 @@ function formsDisagree(dry: ModelEstimate, cooked: ModelEstimate): boolean {
  * those with at least one value. A dry and a cooked form that disagree (`formsDisagree`) are both
  * dropped: one of them is wrong and there is no telling which. Never a default for a missing value.
  */
-export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): ModelEstimate[] {
-  const byState = new Map<FoodState, ModelEstimate>();
+export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): LookupEstimate[] {
+  const byState = new Map<FoodState, LookupEstimate>();
   for (const variant of r.variants) {
     if (byState.has(variant.state)) continue;
     const per100g = capPer100g({ ...variant.per100g });
@@ -256,7 +237,7 @@ export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): M
  * estimate (a dish, a fruit: nothing to choose), unless the text says "dry". Else null: the user
  * picks, and a lone dry or cooked estimate waits for them to confirm it is what they are weighing.
  */
-export function preselectedIndex(estimates: readonly ModelEstimate[], stated: "dry" | "cooked" | null): number | null {
+export function preselectedIndex(estimates: readonly LookupEstimate[], stated: "dry" | "cooked" | null): number | null {
   const named = stated ? estimates.findIndex((e) => e.state === stated) : -1;
   if (named >= 0) return named;
   if (estimates.length === 1 && estimates[0].state === "as_eaten" && stated !== "dry") return 0;
@@ -268,7 +249,8 @@ export function clipNotes(notes: string): string {
   if (notes.length <= MAX_NOTES_LENGTH) return notes;
   const cut = notes.slice(0, MAX_NOTES_LENGTH);
   // The last whole line; with no line break, the last whole word; with neither, the plain cut.
-  const end = Math.max(cut.lastIndexOf("\n"), 0) || cut.lastIndexOf(" ");
+  const lineEnd = cut.lastIndexOf("\n");
+  const end = lineEnd > 0 ? lineEnd : cut.lastIndexOf(" ");
   return end > 0 ? cut.slice(0, end) : cut;
 }
 
@@ -276,11 +258,22 @@ export function clipNotes(notes: string): string {
 // Service
 
 export class NutritionLookupService {
+  /**
+   * A search answer whose extraction did not finish (timeout, an answer that failed the schema, the
+   * connection dropping between the two calls). Trying the same text again uses it once instead of
+   * paying for the search a second time. In memory only, and dropped as soon as it is used.
+   */
+  private unextracted: { text: string; grounded: GroundedText } | null = null;
+
   async lookupNutrition(input: LookupInput): Promise<NutritionLookup> {
     const text = input.text.trim().slice(0, MAX_TEXT_LENGTH);
     if (!text) throw new Error("lookupNutrition needs a text description");
 
-    const grounded = await this.search(text);
+    const kept = this.unextracted?.text === text ? this.unextracted.grounded : null;
+    this.unextracted = null;
+    const grounded = kept ?? (await this.search(text));
+    // Kept only for the first attempt on these notes: a second failure searches afresh.
+    if (grounded && !kept) this.unextracted = { text, grounded };
     const response = await generateJson({
       schema: NutritionLookupResponseSchema,
       prompt: grounded
@@ -291,6 +284,7 @@ export class NutritionLookupService {
       timeoutMs: config.gemini.lookupExtractTimeoutMs,
       maxRetries: config.gemini.lookupMaxRetries,
     });
+    this.unextracted = null;
 
     // "web" only when a web page backs the answer: the model may answer the grounded call from memory.
     const basis: EstimateBasis = grounded?.searched ? "web" : "memory";

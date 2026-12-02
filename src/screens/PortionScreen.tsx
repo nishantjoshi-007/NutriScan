@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "../types/navigation";
-import type { ModelEstimate } from "../types/analysis";
+import type { LookupEstimate } from "../types/analysis";
 import foodTableService, { type Portion } from "../services/foodTableService";
 import { config } from "../config";
 import { useLoad } from "../hooks/useLoad";
@@ -11,6 +11,8 @@ import {
   atDisplayPrecision,
   formLineKeyOf,
   isEstimateSource,
+  localNames,
+  lookupSourceKeysOf,
   numbersSourceOf,
   parseGrams,
   perHundredOf,
@@ -148,7 +150,7 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   const food = load.data;
   const portions = food?.portions ?? [];
   // ---- Typed "Ask AI": the estimate of the chosen form ----
-  const forms: ModelEstimate[] = aiLookup?.estimates ?? [];
+  const forms: LookupEstimate[] = aiLookup?.estimates ?? [];
   const chosenForm = pickedForm !== null ? (forms[pickedForm] ?? null) : null;
   // The form is asked when there is a choice, and when the lookup did not start on one: a lone dry or
   // cooked estimate is confirmed by the user, not assumed.
@@ -158,24 +160,13 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
   /** The model's numbers in use: the chosen form's on the "Ask AI" path, else the photo or label reading. */
   const estimateInUse = aiLookup ? (chosenForm ?? undefined) : modelEstimate;
   // The prefilled amount follows the chosen form's portion guess until the user sets one (`picked`).
-  const formGrams = chosenForm?.portionGrams;
-  const suggestedGrams = aiLookup
-    ? isUsableAmount(formGrams) && formGrams > 0
-      ? formGrams
-      : undefined
-    : route.params.suggestedGrams;
+  const suggestedGrams = aiLookup ? (chosenForm?.portionGrams ?? undefined) : route.params.suggestedGrams;
   const { choice, text: gramsText } = picked ?? initialChoice(portions, suggestedGrams);
   const setChoice = (next: Choice) => setPicked({ choice: next, text: gramsText });
   const numbers: NumbersSource = numbersSourceOf({ food, source });
   const estimate = isEstimateSource(numbers);
   const perHundred = perHundredOf(food, estimateInUse);
-  const name = food
-    ? language === "gu" && food.nameGu
-      ? food.nameGu
-      : food.nameEn
-    : language === "gu" && aiLookup?.dishNameGu
-      ? aiLookup.dishNameGu
-      : dishName;
+  const name = localNames(food ?? { nameEn: dishName, nameGu: aiLookup?.dishNameGu ?? null }, language).name;
   const portionLabel = (p: Portion) => portionLabelOf(p, language);
 
   const grams =
@@ -184,7 +175,9 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
       : choice
         ? parseGrams(gramsText, maxGrams)
         : null;
-  const analysis = grams !== null && !formPending ? analysePortion(perHundred, grams) : null;
+  /** The amount to work with: none while the form is still to be picked. */
+  const usableGrams = formPending ? null : grams;
+  const analysis = usableGrams !== null ? analysePortion(perHundred, usableGrams) : null;
 
   const choosePortion = (index: number) => {
     setPicked({ choice: { kind: "portion", index }, text: formatNumber(portions[index].grams) });
@@ -200,13 +193,12 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
     setGramsError(value === null ? t("portion.gramsError", { max: formatNumber(maxGrams) }) : null);
   };
 
-  const canShowResult = grams !== null && !formPending;
   const showResult = () => {
-    if (grams === null || formPending) return;
+    if (usableGrams === null) return;
     navigation.navigate("Results", {
       source,
-      weight: grams,
-      grams,
+      weight: usableGrams,
+      grams: usableGrams,
       foodId: food ? food.id : null,
       modelEstimate: food ? undefined : estimateInUse,
       photoUri,
@@ -287,13 +279,13 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
     basisKey === "label" && mixedCount > 0 ? t("results.basis.labelMixed") : t(`results.basis.${basisKey}`);
 
   // ---- Typed "Ask AI": where the numbers come from, and which form they describe ----
-  // Every estimate of one answer has the same basis, so the line shows before a form is picked.
-  const lookupBasis = aiLookup ? (chosenForm ?? forms[0])?.basis : undefined;
+  // One basis for the whole answer, so the line shows before a form is picked.
+  const lookupSource = lookupSourceKeysOf(aiLookup?.basis);
   // Without the switch, a line says which form the numbers describe.
   const formLineKey = askForm ? null : formLineKeyOf(chosenForm);
   const formOptions = forms.map((form, index) => ({
     value: String(index),
-    label: form.state ? t(`portion.form.${form.state}`) : t("verdict.notAvailable"),
+    label: t(`portion.form.${form.state}`),
   }));
 
   return (
@@ -317,8 +309,8 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
         {numbers === "model" ? (
           <SourceLine
             kind="estimate"
-            text={lookupBasis === "web" ? t("results.lookup.web") : undefined}
-            note={lookupBasis ? t(`results.lookupNote.${lookupBasis}`) : t("portion.estimateNote")}
+            text={lookupSource?.text ? t(lookupSource.text) : undefined}
+            note={t(lookupSource?.note ?? "portion.estimateNote")}
             testID="portion-source"
           />
         ) : numbers === "label" ? (
@@ -520,7 +512,12 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
             </AppText>
           ) : null}
         </View>
-        <Button label={t("portion.showResult")} onPress={showResult} disabled={!canShowResult} testID="portion-show" />
+        <Button
+          label={t("portion.showResult")}
+          onPress={showResult}
+          disabled={usableGrams === null}
+          testID="portion-show"
+        />
       </FooterBar>
     </View>
   );

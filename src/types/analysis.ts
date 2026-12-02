@@ -53,12 +53,6 @@ export type FoodState = "dry" | "cooked" | "as_eaten";
  */
 export type EstimateBasis = "web" | "memory";
 
-/** A web page the grounded lookup drew on. Shown by title only. */
-export interface WebSource {
-  title: string;
-  uri: string;
-}
-
 export interface ModelEstimate {
   /** Dish name as the model read it (EN); shown with the estimate flag. */
   dishName: string;
@@ -89,4 +83,34 @@ export interface DishCandidate {
   quality: "reference" | "uncurated" | "household" | "model";
   /** Why this candidate is offered (matched alias, model label, barcode). Dev/debug and the source line. */
   matchedBy: string;
+}
+
+/** A typed "Ask AI" estimate (D-061): it always says which state it describes and where it came from. */
+export type LookupEstimate = ModelEstimate & { state: FoodState; basis: EstimateBasis };
+
+/**
+ * A typed "Ask AI" answer (D-061), as `nutritionLookupService` returns it and as it travels to
+ * Portion in navigation params. The sources and Google's search chip are shown with the fresh answer
+ * and never stored.
+ */
+export interface NutritionLookup {
+  dishNameEn: string;
+  /** Gujarati script, when the app is in Gujarati and the model gave one. */
+  dishNameGu: string | null;
+  /**
+   * One estimate per state, dry before cooked before as-eaten. Empty when the model found no value
+   * at all (the screen says so; nothing is shown as a number).
+   */
+  estimates: LookupEstimate[];
+  /**
+   * Index into `estimates` to start on: the state the typed text names, or a lone as-eaten estimate.
+   * Null otherwise; the user picks, and the app never assumes dry or cooked.
+   */
+  preselected: number | null;
+  /** Where every estimate of this answer came from. */
+  basis: EstimateBasis;
+  /** The sites the search drew on, by name ("usda.gov"); empty for "memory". Names only: no links are kept. */
+  sources: string[];
+  /** Google's Search Suggestions chip (HTML + CSS), whenever the search call returned one, or null. */
+  searchSuggestionHtml: string | null;
 }

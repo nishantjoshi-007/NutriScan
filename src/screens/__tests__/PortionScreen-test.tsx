@@ -385,10 +385,7 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     portionGrams: 150,
   };
   const CHIP = '<a class="chip" href="https://www.google.com/search?q=mung">mung beans nutrition</a>';
-  const sources = [
-    { title: "fdc.nal.usda.gov", uri: "https://fdc.nal.usda.gov/food/1" },
-    { title: "ifct2017.com", uri: "https://ifct2017.com/frame.php?page=food" },
-  ];
+  const sources = ["fdc.nal.usda.gov", "ifct2017.com"];
   const lookupParams = (aiLookup: object = {}) => ({
     foodId: null,
     dishName: "Split mung beans",
@@ -398,6 +395,7 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
       estimates: [dry, cooked],
       preselected: null,
       dishNameGu: null,
+      basis: "web",
       sources,
       searchSuggestionHtml: CHIP,
       ...aiLookup,
@@ -593,6 +591,7 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     const fromMemory = (e: ModelEstimate): ModelEstimate => ({ ...e, basis: "memory" });
     const screen = await renderLookup({
       estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
       sources: [],
       searchSuggestionHtml: undefined,
     });
@@ -606,7 +605,11 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     await screen.unmount();
 
     // Google's chip goes with any answer the search call produced, even one no web page backs.
-    const withChip = await renderLookup({ estimates: [fromMemory(dry), fromMemory(cooked)], sources: [] });
+    const withChip = await renderLookup({
+      estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
+      sources: [],
+    });
     expect(await withChip.findByText("AI estimate, not verified")).toBeTruthy();
     expect(withChip.getByTestId("portion-search-suggestion")).toBeTruthy();
     expect(withChip.queryByTestId("portion-web-sources")).toBeNull();
@@ -616,6 +619,7 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     const fromMemory = (e: ModelEstimate): ModelEstimate => ({ ...e, basis: "memory" });
     const screen = await renderLookup({
       estimates: [fromMemory(dry), fromMemory(cooked)],
+      basis: "memory",
       sources: [],
       searchSuggestionHtml: undefined,
     });

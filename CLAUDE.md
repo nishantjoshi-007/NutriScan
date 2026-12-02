@@ -211,7 +211,8 @@ screens and Phase 4 adds the validation layer.
   a lone dry or cooked estimate is offered for the user to confirm, not used. A dry and a cooked
   estimate that are not about threefold apart are both dropped (`MIN_DRY_TO_COOKED`).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
-  with a grounded answer; the chip HTML and the source links are never stored (navigation params only).
+  with any answer the search call produced; the chip HTML is never stored (navigation params only) and
+  source links are not kept at all (`sources` is site names).
 - Default daily CKD limits live in `src/constants/ckdLimits.ts` (`CKD_DAILY_LIMITS`,
   `DAILY_LIMIT_UNITS`, per-serving `SERVING_BANDS`); the person's own limits are in `user.db`
   (`peopleService.getLimits()` / `setLimits()`). Never hardcode 2000 / 800 / 1500 in a screen or prompt again.

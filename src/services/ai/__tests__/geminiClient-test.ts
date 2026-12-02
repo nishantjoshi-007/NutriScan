@@ -231,9 +231,10 @@ describe("Google Search grounding", () => {
       ],
     });
     expect(g.sources).toHaveLength(MAX_WEB_SOURCES);
-    expect(g.sources[0]).toEqual({ title: "usda.gov", uri: "https://r.example/a" });
-    expect(g.sources.map((s) => s.title)).not.toEqual(expect.arrayContaining(["USDA.gov", "plain.example"]));
-    expect(g.sources.every((s) => /^[a-z0-9.-]+$/i.test(s.title))).toBe(true);
+    // The name of the site only: the link is not kept.
+    expect(g.sources[0]).toBe("usda.gov");
+    expect(g.sources).not.toEqual(expect.arrayContaining(["USDA.gov", "plain.example"]));
+    expect(g.sources.every((name) => /^[a-z0-9.-]+$/i.test(name))).toBe(true);
     expect(g.searched).toBe(true);
   });
 
@@ -285,7 +286,7 @@ describe("Google Search grounding", () => {
     );
     await expect(generateGroundedText({ prompt: "p" })).resolves.toEqual({
       text: "347 kcal",
-      sources: [{ title: "usda.gov", uri: "https://r.example/a" }],
+      sources: ["usda.gov"],
       searchSuggestionHtml: "<div>chip</div>",
       searched: true,
     });

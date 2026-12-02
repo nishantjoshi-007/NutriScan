@@ -296,7 +296,7 @@ const lookupPer100 = (unit: string, max: number) =>
     .nullable()
     .describe(`${unit} per 100 g of the food in this state, or null when it was not found`);
 
-export const LookupVariantSchema = z.object({
+const LookupVariantSchema = z.object({
   state: FoodStateSchema.describe(
     "dry: raw and uncooked, as sold dry. cooked: the same food cooked plain (boiled or steamed, nothing added). as_eaten: a prepared dish, or a food eaten as it is"
   ),

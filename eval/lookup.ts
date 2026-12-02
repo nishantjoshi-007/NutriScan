@@ -7,7 +7,7 @@
 import type { NutritionLookup } from "../src/services/nutritionLookupService";
 import type { LookupRecord } from "./types";
 
-/** A source title that is itself a link is counted but not kept. */
+/** A source name that is itself a link is counted but not kept. */
 const LOOKS_LIKE_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 export function toLookupRecord(lookup: NutritionLookup): LookupRecord {
@@ -15,11 +15,13 @@ export function toLookupRecord(lookup: NutritionLookup): LookupRecord {
     dishNameEn: lookup.dishNameEn,
     basis: lookup.basis,
     sourceCount: lookup.sources.length,
-    sourceTitles: lookup.sources.map((s) => s.title.trim()).filter((t) => t && !LOOKS_LIKE_URL.test(t)),
+    sourceTitles: lookup.sources.filter((name) => !LOOKS_LIKE_URL.test(name)),
     preselectedState: lookup.preselected === null ? null : (lookup.estimates[lookup.preselected]?.state ?? null),
     // Field by field: an estimate also carries the dish name, ingredients and basis, which are not scored.
-    estimates: lookup.estimates.flatMap((e) =>
-      e.state ? [{ state: e.state, per100g: { ...e.per100g }, portionGrams: e.portionGrams ?? null }] : []
-    ),
+    estimates: lookup.estimates.map((e) => ({
+      state: e.state,
+      per100g: { ...e.per100g },
+      portionGrams: e.portionGrams ?? null,
+    })),
   };
 }

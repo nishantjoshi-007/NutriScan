@@ -132,10 +132,7 @@ describe("toLookupRecord", () => {
     ],
     preselected: 1,
     basis: "web",
-    sources: [
-      { title: "usda.gov", uri: "https://vertexaisearch.example/redirect/abc" },
-      { title: "https://example.org/mung", uri: "https://vertexaisearch.example/redirect/def" },
-    ],
+    sources: ["usda.gov", "https://example.org/mung"],
     searchSuggestionHtml: '<div class="chip"><a href="https://www.google.com/search?q=mung">mung</a></div>',
   };
 

@@ -18,6 +18,8 @@ import {
   dayAtDisplayPrecision,
   analysePortionAmounts,
   formLineKeyOf,
+  localNames,
+  lookupSourceKeysOf,
   isEstimateSource,
   numbersSourceOf,
   perHundredOf,
@@ -221,7 +223,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
   const nameEn = food?.nameEn ?? params.foodName ?? modelEstimate?.dishName ?? legacyData?.food ?? "";
   // Gujarati name: the table's, else the one a typed "Ask AI" answer carried.
   const nameGu = (food ? food.nameGu : params.foodNameGu) ?? null;
-  const dishName = language === "gu" && nameGu ? nameGu : nameEn;
+  const dishName = localNames({ nameEn, nameGu }, language).name;
   // Ready to explain once the day settled (loaded or failed).
   const daySettled = currentDay !== null;
   // The explanation describes the day fit too, so a changed usual day or limit (status or amount
@@ -360,19 +362,13 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
 
   const sourceKind = sourceKindOf(numbers);
   // A typed "Ask AI" estimate: from a web search or from what the model knows. Other model readings have neither.
-  const lookupBasis = numbers === "model" ? modelEstimate?.basis : undefined;
+  const lookupSource = lookupSourceKeysOf(numbers === "model" ? modelEstimate?.basis : undefined);
   const sourceText =
     numbers === "label" && estimatedKeys.length > 0
       ? t("kit.source.labelMixed", { count: estimatedKeys.length })
-      : lookupBasis === "web"
-        ? t("results.lookup.web")
-        : t(`results.source.${numbers}`);
-  const sourceNote = !estimate
-    ? undefined
-    : lookupBasis
-      ? t(`results.lookupNote.${lookupBasis}`)
-      : t(`results.sourceNote.${numbers}`);
-  // Which form the numbers describe (dry or cooked); nothing to say for "as eaten" or without a state.
+      : t(lookupSource?.text ?? `results.source.${numbers}`);
+  const sourceNote = estimate ? t(lookupSource?.note ?? `results.sourceNote.${numbers}`) : undefined;
+  // Which form the numbers describe (dry, cooked, as eaten); nothing is claimed without a state.
   const formLineKey = numbers === "model" ? formLineKeyOf(modelEstimate) : null;
   const basisKey = numbers === "label" ? "label" : estimate ? "estimate" : "verified";
   const basisText =

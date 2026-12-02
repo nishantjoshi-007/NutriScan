@@ -1,12 +1,11 @@
 import { StyleProp, View, ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
-import type { WebSource } from "../types/analysis";
 import { makeStyles } from "../theme/ThemeProvider";
 import { AppText, SearchSuggestion } from "./ui";
 
 export interface WebSourcesProps {
-  /** Pages the web lookup drew on. Named by title, as text: they are not links. */
-  sources?: readonly WebSource[];
+  /** The sites the web lookup drew on, by name. Text, not links. */
+  sources?: readonly string[];
   /** Google's Search Suggestions chip for the same answer. */
   searchSuggestionHtml?: string | null;
   /** Prefix for `<prefix>-web-sources` and `<prefix>-search-suggestion`. */
@@ -27,7 +26,7 @@ const useStyles = makeStyles((t) => ({
 export default function WebSources({ sources, searchSuggestionHtml, testIDPrefix, style }: WebSourcesProps) {
   const { t } = useTranslation();
   const styles = useStyles();
-  const titles = (sources ?? []).map((source) => source.title.trim()).filter(Boolean);
+  const titles = sources ?? [];
   if (titles.length === 0 && !searchSuggestionHtml) return null;
   return (
     <View style={[styles.box, style]}>

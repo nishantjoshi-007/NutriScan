@@ -9,7 +9,7 @@
  */
 import { NUTRIENT_COLUMNS, NUTRIENT_KEYS, type NutrientKey, type NutrientUnit } from "../services/db/foodSchema";
 import type { Food } from "../services/foodTableService";
-import type { ModelEstimate } from "../types/analysis";
+import type { EstimateBasis, ModelEstimate } from "../types/analysis";
 import type { ResultsSource } from "../types/navigation";
 import type { NutritionData } from "../types/nutrition";
 import type { StoredNutrition } from "../types/searchHistory";
@@ -63,6 +63,16 @@ export function numbersSourceOf(input: { food: Food | null; source: ResultsSourc
  */
 export function formLineKeyOf(estimate: ModelEstimate | null | undefined): string | null {
   return estimate?.state ? `results.form.${estimate.state}` : null;
+}
+
+/**
+ * Locale keys of the source line for a typed "Ask AI" estimate (D-061), by where its numbers came
+ * from. `text` is null where the plain "AI estimate, not verified" wording stands; null altogether
+ * for a model reading without a basis (photo, recipe, saved before D-061).
+ */
+export function lookupSourceKeysOf(basis: EstimateBasis | undefined): { text: string | null; note: string } | null {
+  if (!basis) return null;
+  return { text: basis === "web" ? "results.lookup.web" : null, note: `results.lookupNote.${basis}` };
 }
 
 /** Estimates get the dashed treatment and "≈"; label numbers do not. */

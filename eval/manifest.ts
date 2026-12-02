@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import type { FoodState } from "../src/types/analysis";
+import { FoodStateSchema } from "../src/services/ai/schemas";
 import { Bands, bandsFor } from "./bands";
 
 const nonNeg = z.number().min(0);
@@ -19,7 +20,7 @@ export const NutrientsSchema = z.object({
 export type Nutrients = z.infer<typeof NutrientsSchema>;
 
 /** The states a typed lookup reports (`FoodState` in src/types/analysis.ts). */
-export const LOOKUP_STATES = ["dry", "cooked", "as_eaten"] as const satisfies readonly FoodState[];
+export const LOOKUP_STATES = FoodStateSchema.options;
 
 export const PhotoSchema = z.object({
   /** File name under eval/photos/ (gitignored). JPEG only: the client sends image/jpeg. */
@@ -99,7 +100,7 @@ export const ItemSchema = z.object({
    * Optional, read through `lookupStateOf` (default `as_eaten`): results written before the field
    * existed carry item snapshots without it.
    */
-  lookupState: z.enum(LOOKUP_STATES).optional(),
+  lookupState: FoodStateSchema.optional(),
   /** Where the truth comes from, specific enough to re-derive it. */
   source: z.string().min(1),
   /**

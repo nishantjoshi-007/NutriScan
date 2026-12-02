@@ -5,7 +5,7 @@ import ConfirmScreen from "../ConfirmScreen";
 import { AiError } from "../../services/ai/errors";
 import type { Recognition } from "../../services/recognitionService";
 import type { NutritionLookup } from "../../services/nutritionLookupService";
-import type { ModelEstimate } from "../../types/analysis";
+import type { LookupEstimate, ModelEstimate } from "../../types/analysis";
 
 let mockOnline = true;
 const mockRecognize = jest.fn();
@@ -68,7 +68,7 @@ const aiOnly: Recognition = {
 };
 
 // A typed "Ask AI" answer: a pulse comes dry and cooked, and the text did not say which.
-const dry: ModelEstimate = {
+const dry: LookupEstimate = {
   dishName: "Split mung beans",
   per100g: {
     kcal: 347,
@@ -86,7 +86,7 @@ const dry: ModelEstimate = {
   ingredients: ["split mung beans"],
   portionGrams: 50,
 };
-const cooked: ModelEstimate = {
+const cooked: LookupEstimate = {
   ...dry,
   per100g: { ...dry.per100g, kcal: 105, protein_g: 7, potassium_mg: 266, phosphorus_mg: 99, sodium_mg: 2 },
   state: "cooked",
@@ -98,7 +98,7 @@ const lookup: NutritionLookup = {
   estimates: [dry, cooked],
   preselected: null,
   basis: "web",
-  sources: [{ title: "fdc.nal.usda.gov", uri: "https://fdc.nal.usda.gov/food/1" }],
+  sources: ["fdc.nal.usda.gov"],
   searchSuggestionHtml: '<div class="chip">mung beans nutrition</div>',
 };
 
@@ -283,14 +283,8 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
       foodId: null,
       dishName: "Split mung beans",
       source: "text",
-      aiLookup: {
-        query: "split mung beans",
-        estimates: [dry, cooked],
-        preselected: null,
-        dishNameGu: null,
-        sources: lookup.sources,
-        searchSuggestionHtml: lookup.searchSuggestionHtml,
-      },
+      // The whole answer, with what was typed.
+      aiLookup: { ...lookup, query: "split mung beans" },
     });
     expect(navigation.navigate).not.toHaveBeenCalled();
     // No candidates, no table rows, nothing to confirm.
@@ -313,8 +307,13 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
     expect(mockLookup).toHaveBeenCalledWith({ text: "split mung beans", language: "gu" });
     const params = navigation.replace.mock.calls[0][1];
-    expect(params.aiLookup).toMatchObject({ preselected: 1, dishNameGu: "મગની દાળ", sources: [] });
-    expect(params.aiLookup.searchSuggestionHtml).toBeUndefined();
+    expect(params.aiLookup).toMatchObject({
+      preselected: 1,
+      dishNameGu: "મગની દાળ",
+      basis: "memory",
+      sources: [],
+      searchSuggestionHtml: null,
+    });
   });
 
   test("no numbers found: one sentence, a way to type the name, and Back; never Portion", async () => {

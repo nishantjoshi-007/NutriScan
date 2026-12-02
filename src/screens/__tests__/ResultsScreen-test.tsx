@@ -538,10 +538,7 @@ describe("<ResultsScreen /> typed Ask AI estimate (D-061)", () => {
     portionGrams: 50,
   };
   const CHIP = '<a class="chip" href="https://www.google.com/search?q=mung">mung beans nutrition</a>';
-  const webSources = [
-    { title: "fdc.nal.usda.gov", uri: "https://fdc.nal.usda.gov/food/1" },
-    { title: "ifct2017.com", uri: "https://ifct2017.com/frame.php?page=food" },
-  ];
+  const webSources = ["fdc.nal.usda.gov", "ifct2017.com"];
   const lookupParams = (modelEstimate: ModelEstimate, extra: object = {}) => ({
     source: "text",
     weight: 50,

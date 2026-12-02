@@ -333,14 +333,14 @@ describe("lookupNutrition", () => {
       ["cooked", "web", 105],
     ]);
     expect(result.preselected).toBeNull();
-    expect(result.sources.map((s) => s.title)).toEqual(["usda.gov", "myfooddata.com"]);
+    expect(result.sources).toEqual(["usda.gov", "myfooddata.com"]);
     expect(result.searchSuggestionHtml).toContain("chip");
   });
 
   test("the state comes from the typed text, never from the model's answer", async () => {
     fetchMock
       .mockResolvedValueOnce(response(200, groundedBody(NOTES, SEARCHED)))
-      // A field the schema no longer has is ignored: the answer cannot choose the form.
+      // A field the schema does not have is ignored: the answer cannot choose the form.
       .mockResolvedValueOnce(response(200, jsonBody({ ...mung, statedState: "dry", dishNameGu: "મગની દાળ" })));
     const result = await new NutritionLookupService().lookupNutrition({ text: "cooked moong dal", language: "gu" });
     expect(result.preselected).toBe(1);
@@ -440,6 +440,51 @@ describe("lookupNutrition", () => {
     await expect(
       new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" })
     ).rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
+  test("a failed extraction keeps the search notes: trying again does not search (or pay) a second time", async () => {
+    const service = new NutritionLookupService();
+    const isSearch = (call: number) => "tools" in sentBody(call);
+    fetchMock
+      .mockResolvedValueOnce(response(200, groundedBody(NOTES, SEARCHED)))
+      .mockResolvedValueOnce(response(200, jsonBody({ ...mung, variants: [] })))
+      .mockResolvedValueOnce(response(200, jsonBody(mung)));
+    await expect(service.lookupNutrition({ text: "split mung beans", language: "en" })).rejects.toMatchObject({
+      kind: "invalid_response",
+    });
+    const result = await service.lookupNutrition({ text: "split mung beans", language: "en" });
+    expect([0, 1, 2].map(isSearch)).toEqual([true, false, false]);
+    expect(sentBody(2).contents[0].parts[0].text).toContain(JSON.stringify(NOTES));
+    // Still a web answer, with its sources and chip.
+    expect(result).toMatchObject({ basis: "web", sources: ["usda.gov", "myfooddata.com"] });
+    expect(result.searchSuggestionHtml).toContain("chip");
+  });
+
+  test("kept notes are used once, only for the same text, and not after a success", async () => {
+    const service = new NutritionLookupService();
+    const searches = () => fetchMock.mock.calls.filter((call) => "tools" in JSON.parse(call[1].body as string)).length;
+    const search = () => response(200, groundedBody(NOTES, SEARCHED));
+    const bad = () => response(200, jsonBody({ ...mung, variants: [] }));
+    const good = () => response(200, jsonBody(mung));
+    const ask = (text: string) => service.lookupNutrition({ text, language: "en" });
+
+    // Two failures in a row on the same notes: the third attempt searches afresh.
+    fetchMock.mockResolvedValueOnce(search()).mockResolvedValueOnce(bad()).mockResolvedValueOnce(bad());
+    await expect(ask("mung")).rejects.toMatchObject({ kind: "invalid_response" });
+    await expect(ask("mung")).rejects.toMatchObject({ kind: "invalid_response" });
+    expect(searches()).toBe(1);
+    fetchMock.mockResolvedValueOnce(search()).mockResolvedValueOnce(bad());
+    await expect(ask("mung")).rejects.toMatchObject({ kind: "invalid_response" });
+    expect(searches()).toBe(2);
+
+    // Another text never gets these notes.
+    fetchMock.mockResolvedValueOnce(search()).mockResolvedValueOnce(good());
+    await ask("rice");
+    expect(searches()).toBe(3);
+    // After a success nothing is kept: the same text searches again.
+    fetchMock.mockResolvedValueOnce(search()).mockResolvedValueOnce(good());
+    await ask("rice");
+    expect(searches()).toBe(4);
   });
 
   test("no value found at all: no estimates and nothing preselected", async () => {

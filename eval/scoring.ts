@@ -15,8 +15,10 @@
  *   never as an error of 0 and never left out.
  */
 import type { NutritionData } from "../src/types/nutrition";
+import { isUsableAmount } from "../src/utils/verdict";
 import {
   Band,
+  BAND_RANK,
   Bands,
   BAND_THRESHOLDS,
   bandFor,
@@ -87,7 +89,6 @@ const HEADLINE_KEYS: Record<HeadlineNutrient, NutrientKey> = {
   phosphorus: "phosphorusMg",
   sodium: "sodiumMg",
 };
-const BAND_RANK: Record<Band, number> = { low: 0, medium: 1, high: 2 };
 
 /** Barcode flow: % error is computed only when the label truth is at least this much (mg minerals, g macros, kcal). */
 export const BARCODE_PCT_MIN_TRUTH: Record<PackagedKey, number> = {
@@ -308,7 +309,7 @@ export function scoreEstimate(
   const values = Object.fromEntries(
     NUTRIENT_KEYS.map((k) => {
       const raw = per100g ? per100g[PER100_KEYS[k]] : null;
-      const model = typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
+      const model = isUsableAmount(raw) ? raw : null;
       const value: Per100Value = {
         truth: truth[k],
         model,
