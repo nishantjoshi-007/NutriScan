@@ -311,6 +311,11 @@ function stripUnsupported(node: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       if (UNSUPPORTED_KEYS.has(k)) continue;
+      // zod writes ±(2^53 − 1) as the bound of every `.int()` that sets none. It says nothing about
+      // the value, and it is outside the 32-bit range an integer bound can take.
+      if ((k === "maximum" || k === "minimum") && typeof v === "number" && Math.abs(v) >= Number.MAX_SAFE_INTEGER) {
+        continue;
+      }
       out[k] = stripUnsupported(v);
     }
     return out;

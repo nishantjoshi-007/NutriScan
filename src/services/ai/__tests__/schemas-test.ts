@@ -26,6 +26,21 @@ describe("toGeminiResponseSchema", () => {
     );
   });
 
+  test("an integer keeps the bounds the schema sets; zod's automatic ±(2^53 − 1) bound is not sent", () => {
+    const search = toGeminiResponseSchema(RecipeSearchResponseSchema) as never as {
+      properties: { recipes: { items: { properties: Record<string, Record<string, unknown>> } } };
+    };
+    expect(search.properties.recipes.items.properties.servings).toEqual({ type: "integer", minimum: 1 });
+    const details = toGeminiResponseSchema(RecipeDetailsResponseSchema) as never as {
+      properties: Record<string, Record<string, unknown>>;
+    };
+    expect(details.properties.servings).toEqual({ type: "integer", minimum: 1 });
+    expect(details.properties.kidneyFriendlyScore).toMatchObject({ type: "integer", minimum: 1, maximum: 10 });
+    for (const schema of [search, details]) {
+      expect(JSON.stringify(schema)).not.toContain(String(Number.MAX_SAFE_INTEGER));
+    }
+  });
+
   test("recipe search asks for nullable per-serving mg amounts, no levels; unit descriptions survive", () => {
     const json = toGeminiResponseSchema(RecipeSearchResponseSchema) as never as {
       properties: { recipes: { items: { properties: Record<string, Record<string, unknown>> } } };
