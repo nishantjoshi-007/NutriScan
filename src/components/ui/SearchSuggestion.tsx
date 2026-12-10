@@ -137,7 +137,9 @@ export default function SearchSuggestion({ html, style, testID }: SearchSuggesti
         thirdPartyCookiesEnabled={false}
         allowFileAccess={false}
         allowsLinkPreview={false}
-        dataDetectorTypes="none"
+        // An array, never the bare string: the native spec declares an array, and on Android the
+        // library passes a string through as it is, which crashes the app when the view is created.
+        dataDetectorTypes={["none"]}
         setBuiltInZoomControls={false}
         textZoom={100}
         bounces={false}
