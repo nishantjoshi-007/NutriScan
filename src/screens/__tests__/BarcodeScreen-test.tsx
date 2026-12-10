@@ -105,6 +105,9 @@ const cheese: BarcodeProduct = {
   per100gAmounts: amountsOf(cheeseValues),
   servingGrams: 19,
   ingredientsText: "Milk, whey, salt, emulsifier: sodium phosphate, lactic acid",
+  quantityText: null,
+  category: null,
+  additiveCodes: [],
   source: "openfoodfacts",
 };
 
@@ -126,6 +129,9 @@ beforeEach(async () => {
     per100g: input.per100g,
     status: "failed",
     requestedKeys: [],
+    basis: null,
+    sources: [],
+    searchSuggestionHtml: null,
   }));
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await i18n.changeLanguage("en");
@@ -345,6 +351,9 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
               },
               status: "estimated",
               requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+              basis: "ai_estimate",
+              sources: [],
+              searchSuggestionHtml: null,
             });
         })
     );
@@ -363,6 +372,10 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
       productName: "American slices",
       brand: "Kraft Singles",
       ingredientsText: cheese.ingredientsText,
+      code: cheese.code,
+      category: null,
+      quantityText: null,
+      additiveCodes: [],
       per100g: cheeseValues,
     });
 
@@ -386,6 +399,73 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
       magnesium_mg: "ai_estimate",
       potassium_mg: "label",
     });
+  });
+
+  test("web-backed estimate (D-062): sources and Google's chip under the source line, carried to Portion", async () => {
+    mockFillGaps.mockImplementationOnce(async (input: LabelEstimateInput) => ({
+      per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_estimate" } },
+      status: "estimated",
+      requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+      basis: "ai_estimate",
+      sources: ["kraftheinz.com"],
+      searchSuggestionHtml: '<div class="chip">kraft singles</div>',
+    }));
+    mockLookup.mockResolvedValueOnce(
+      product(cheeseValues, { category: "Processed cheeses", quantityText: "340 g", additiveCodes: ["E339"] })
+    );
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByText("Sources: kraftheinz.com")).toBeTruthy();
+    expect(screen.getByTestId("barcode-search-suggestion")).toBeTruthy();
+    expect(screen.getByTestId("barcode-details").props.children).toBe("Processed cheeses · 340 g");
+    expect(mockFillGaps.mock.calls[0][0]).toMatchObject({
+      category: "Processed cheeses",
+      quantityText: "340 g",
+      additiveCodes: ["E339"],
+    });
+
+    await fireEvent.press(screen.getByText("Use this"));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Portion",
+      expect.objectContaining({
+        webSources: ["kraftheinz.com"],
+        searchSuggestionHtml: '<div class="chip">kraft singles</div>',
+        // The additive codes travel with the ingredient list, so Results can flag phosphate too.
+        modelEstimate: expect.objectContaining({ ingredients: [cheese.ingredientsText, "E339"] }),
+      })
+    );
+  });
+
+  test("no ingredient list (D-062): the estimate still runs and reads 'Rough AI guess'; codes alone raise the flag", async () => {
+    mockFillGaps.mockImplementationOnce(async (input: LabelEstimateInput) => ({
+      per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_guess" } },
+      status: "estimated",
+      requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+      basis: "ai_guess",
+      sources: [],
+      searchSuggestionHtml: null,
+    }));
+    mockLookup.mockResolvedValueOnce(product(cheeseValues, { ingredientsText: null, additiveCodes: ["E339"] }));
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+
+    expect(mockFillGaps).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId("barcode-phosphorus")).props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, Rough AI guess"
+    );
+    expect(screen.getByTestId("barcode-phosphorus-source").props.children).toBe("Rough AI guess");
+    expect(screen.queryByTestId("barcode-web-sources")).toBeNull();
+    expect(screen.queryByTestId("barcode-search-suggestion")).toBeNull();
+    expect(screen.queryByTestId("barcode-details")).toBeNull();
+
+    await fireEvent.press(screen.getByText("Use this"));
+    const params = navigation.navigate.mock.calls[0][1];
+    expect(params.modelEstimate.per100gSources.phosphorus_mg).toBe("ai_guess");
+    expect(params.modelEstimate.ingredients).toEqual(["E339"]);
+    expect(params).not.toHaveProperty("webSources");
   });
 
   test("no phosphate additive: an estimated phosphorus has no 'may be higher' note", async () => {
@@ -459,6 +539,9 @@ describe("<BarcodeScreen /> one estimate per product, Use this waits", () => {
               per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_estimate" } },
               status: "estimated",
               requestedKeys: ["phosphorus_mg", "magnesium_mg"],
+              basis: "ai_estimate",
+              sources: [],
+              searchSuggestionHtml: null,
             });
         })
     );

@@ -427,6 +427,7 @@
       "label": "From the package label",
       "offEstimate": "Estimated from ingredients",
       "aiEstimate": "AI estimate",
+      "aiGuess": "Rough AI guess",
       "labelMixed_one": "From the label · {{count}} value estimated",
       "labelMixed_other": "From the label · {{count}} values estimated"
     },

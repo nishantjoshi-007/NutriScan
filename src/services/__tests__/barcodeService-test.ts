@@ -1,4 +1,7 @@
 import barcodeService, {
+  additiveCheckText,
+  additiveCodesOf,
+  categoryOf,
   BarcodeLookupError,
   OFF_PRODUCT_URL,
   OFF_USER_AGENT,
@@ -103,8 +106,44 @@ describe("barcodeService.lookup", () => {
       },
       servingGrams: 19,
       ingredientsText: "Milk, whey, salt, sodium phosphate, lactic acid",
+      quantityText: null,
+      category: null,
+      additiveCodes: [],
       source: "openfoodfacts",
     });
+  });
+
+  test("reads the package size, the most specific English category and the additive codes (D-062)", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({
+        status: 1,
+        product: {
+          product_name: "Toasted oat cereal",
+          quantity: "18 oz (510 g)",
+          categories_tags: ["en:plant-based-foods", "en:breakfasts", "fr:cereales", "en:breakfast-cereals"],
+          additives_tags: ["en:e340", "en:e340iii", "en:e160b", "junk", 7],
+          nutriments: { "energy-kcal_100g": 380 },
+        },
+      })
+    );
+    const product = await barcodeService.lookup("0016000275287");
+    expect(product.quantityText).toBe("18 oz (510 g)");
+    expect(product.category).toBe("Breakfast cereals");
+    // Base E-numbers only, once each: what the phosphate check reads.
+    expect(product.additiveCodes).toEqual(["E340", "E160"]);
+    expect(additiveCheckText(product)).toEqual(["E340, E160"]);
+  });
+
+  test("odd tag fields are ignored, never an error", () => {
+    expect(categoryOf("en:cheeses")).toBeNull();
+    expect(categoryOf(["fr:fromages", 3, null])).toBeNull();
+    expect(categoryOf(["en:cheeses<script>"])).toBeNull();
+    expect(additiveCodesOf({ a: 1 })).toEqual([]);
+    expect(additiveCodesOf(["en:e12", "en:e12345", "e340"])).toEqual([]);
+    expect(additiveCheckText({ ingredientsText: "Milk, salt", additiveCodes: ["E339"] })).toEqual([
+      "Milk, salt",
+      "E339",
+    ]);
   });
 
   test("sends OFF's custom User-Agent and asks only for the fields it reads", async () => {

@@ -43,6 +43,12 @@
  * object is ignored. An estimated macro that pushes the merged protein + carbs + fat over 105 g is
  * dropped (`dropInconsistentEstimates`).
  *
+ * Product details beyond the numbers (verified on a live read-only request, 2026-12-10, code
+ * 0016000275287): `quantity` is the printed package size ("18 oz (510 g)"); `categories_tags` lists
+ * category ids from general to specific ("en:breakfast-cereals" last); `additives_tags` lists the
+ * additives OFF parsed from the ingredients ("en:e340", "en:e340iii"). They feed the AI estimate
+ * (labelEstimateService) and the phosphate-additive check; all three are optional and read leniently.
+ *
  * Failures throw `BarcodeLookupError` (`not_found`, `network`, `invalid_response`); the service
  * never shows UI.
  */
@@ -73,6 +79,9 @@ const OFF_FIELDS = [
   "serving_quantity_unit",
   "ingredients_text",
   "ingredients_text_en",
+  "quantity",
+  "categories_tags",
+  "additives_tags",
   "nutriments",
   "nutriments_estimated",
 ].join(",");
@@ -98,6 +107,12 @@ export interface BarcodeProduct {
   /** One serving in grams, from the label; null when absent or not given in grams. */
   servingGrams: number | null;
   ingredientsText: string | null;
+  /** Package size as printed ("18 oz (510 g)"); null when OFF has none. */
+  quantityText: string | null;
+  /** The most specific English category OFF files the product under ("Breakfast cereals"); null when it has none. */
+  category: string | null;
+  /** Additive codes OFF parsed from the ingredients, as E-numbers ("E340", "E450"); empty when it lists none. */
+  additiveCodes: string[];
   source: "openfoodfacts";
 }
 
@@ -135,6 +150,10 @@ const envelopeSchema = z.looseObject({
       serving_quantity_unit: looseValue,
       ingredients_text: looseValue,
       ingredients_text_en: looseValue,
+      quantity: looseValue,
+      // Read leniently: tags that are not a list of strings are ignored, never a failed lookup.
+      categories_tags: z.unknown().optional(),
+      additives_tags: z.unknown().optional(),
       nutriments: z.record(z.string(), z.unknown()).optional(),
       // Read leniently: a malformed estimate block is ignored, never a failed lookup.
       nutriments_estimated: z.unknown().optional(),
@@ -224,6 +243,56 @@ function firstBrand(value: unknown): string | null {
   return text(all.split(",")[0]);
 }
 
+/** Text fields are cut to this length: they are shown and sent to the model as data. */
+export const MAX_TAG_TEXT_LENGTH = 80;
+export const MAX_ADDITIVE_CODES = 40;
+
+function tagList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/**
+ * The most specific English category from OFF's `categories_tags` (ordered general → specific, ids
+ * like "en:breakfast-cereals"), as words: "Breakfast cereals". Tags in another language are skipped;
+ * null when there is no English one. Live sample 2026-12-10 (0016000275287): the last tag is
+ * "en:breakfast-cereals".
+ */
+export function categoryOf(tags: unknown): string | null {
+  const english = tagList(tags).filter((tag) => /^en:[a-z0-9-]+$/.test(tag));
+  const last = english[english.length - 1];
+  if (!last) return null;
+  const words = last.slice(3).replace(/-+/g, " ").trim().slice(0, MAX_TAG_TEXT_LENGTH);
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : null;
+}
+
+/**
+ * Additive codes from OFF's `additives_tags` ("en:e340", "en:e340iii", "en:e450i") as plain E-numbers
+ * ("E340", "E450"): the sub-class suffix is dropped, so the list has no duplicates and the app's
+ * phosphate pattern (whole numbers) reads it. Anything that is not an E-number tag is dropped.
+ */
+export function additiveCodesOf(tags: unknown): string[] {
+  const out: string[] = [];
+  for (const tag of tagList(tags)) {
+    const match = /^en:e(\d{3,4})[a-z]{0,5}$/i.exec(tag.trim());
+    if (!match) continue;
+    const code = `E${match[1]}`;
+    if (!out.includes(code) && out.length < MAX_ADDITIVE_CODES) out.push(code);
+  }
+  return out;
+}
+
+/**
+ * The text the phosphate-additive check reads (`phosphateAdditiveFlag`): the ingredient list, then
+ * the additive codes OFF parsed, so a phosphate OFF recognised counts even when the printed list
+ * names it in a way the app's own pattern misses. Empty when the product has neither.
+ */
+export function additiveCheckText(product: Pick<BarcodeProduct, "ingredientsText" | "additiveCodes">): string[] {
+  const parts: string[] = [];
+  if (product.ingredientsText) parts.push(product.ingredientsText);
+  if (product.additiveCodes.length > 0) parts.push(product.additiveCodes.join(", "));
+  return parts;
+}
+
 export interface LookupOptions {
   timeoutMs?: number;
 }
@@ -304,6 +373,9 @@ class BarcodeService {
       per100gAmounts: amountsOf(per100g),
       servingGrams: servingGrams(product.serving_quantity, product.serving_quantity_unit),
       ingredientsText: text(product.ingredients_text_en) ?? text(product.ingredients_text),
+      quantityText: text(product.quantity)?.slice(0, MAX_TAG_TEXT_LENGTH) ?? null,
+      category: categoryOf(product.categories_tags),
+      additiveCodes: additiveCodesOf(product.additives_tags),
       source: "openfoodfacts",
     };
   }

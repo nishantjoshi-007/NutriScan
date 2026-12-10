@@ -232,7 +232,7 @@ const labelPer100 = (unit: string, max: number) =>
     .max(max)
     .nullable()
     .describe(
-      `${unit} per 100 g of the product as sold, estimated from its ingredient list; null when the ingredients do not support an estimate`
+      `${unit} per 100 g of the product as sold, estimated from the product information given; null when it does not support an estimate`
     );
 
 export const LabelEstimatePer100gSchema = per100gObject(labelPer100);

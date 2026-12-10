@@ -23,12 +23,16 @@ export interface ModelEstimatePer100g {
  * - `label`: printed on the package (exact, as Open Food Facts has it);
  * - `off_estimate`: Open Food Facts' estimate from the ingredient list (CIQUAL), used only where the
  *   label has no value;
- * - `ai_estimate`: the model's estimate from the ingredient list, anchored on the label values, used
- *   only where neither of the above has one;
+ * - `ai_estimate`: the model's estimate from the ingredient list and, when a web search found pages
+ *   about the product, from those pages; anchored on the label values, used only where neither of the
+ *   above has one;
+ * - `ai_guess`: the model's estimate with no ingredient list and no web page behind it, only the
+ *   product's name, brand and category. The weakest layer: it has its own tag so it is never read as
+ *   an estimate that rests on the product's own data;
  * - `unknown`: no layer could give a value; the amount is null and renders "Not available".
- * The two estimates render with "≈" and a source tag; the verdict runs on the mixed set.
+ * The estimates render with "≈" and a source tag; the verdict runs on the mixed set.
  */
-export type NutrientSource = "label" | "off_estimate" | "ai_estimate" | "unknown";
+export type NutrientSource = "label" | "off_estimate" | "ai_estimate" | "ai_guess" | "unknown";
 
 /** One per-100 g value with its source. `unknown` always carries a null amount. */
 export interface SourcedAmount {

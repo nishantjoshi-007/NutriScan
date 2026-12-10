@@ -210,6 +210,12 @@ screens and Phase 4 adds the validation layer.
   The app reads that from the text itself (`statedStateOf`, a fixed word list), never from the model;
   a lone dry or cooked estimate is offered for the user to confirm, not used. A dry and a cooked
   estimate that are not about threefold apart are both dropped (`MIN_DRY_TO_COOKED`).
+- A barcode product's values each carry a source (`NutrientSource`): `label` → `off_estimate` (Open
+  Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
+  or a web search for the product's own nutrition facts) → `ai_guess` (no ingredient list and no web
+  page: name, brand and category only; shown as "Rough AI guess") → `unknown`. A lower layer never
+  replaces a higher one, every estimate shows "≈" with its source tag, and caps and the macro check
+  still apply (D-060, D-062).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with any answer the search call produced; the chip HTML is never stored (navigation params only) and
   source links are not kept at all (`sources` is site names).
