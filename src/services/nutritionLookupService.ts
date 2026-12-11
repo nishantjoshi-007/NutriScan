@@ -27,12 +27,15 @@
  *
  * The answer is untrusted too, and a number that is too LOW is the dangerous error here, so beyond the
  * schema and the physical limits per 100 g (`capPer100g`):
- * - potassium or phosphorus of exactly 0 in a food with protein is unknown, not "none";
- * - when both a dry and a cooked form came back, the dry one must be clearly denser (`MIN_DRY_TO_COOKED`);
- *   if it is not, the forms were swapped or copied and both are dropped;
- * - the form is never taken from the model: `statedStateOf` reads it from the typed text with a fixed
- *   word list, and `preselectedIndex` starts on a form only when that text names it. A lone dry or
- *   cooked estimate is not used until the user confirms it is what they are weighing.
+ * - potassium or phosphorus of exactly 0 is unknown, not "none", unless the food is known to have
+ *   almost no protein (oil, sugar);
+ * - when both a dry and a cooked form came back, the dry one must be clearly denser
+ *   (`MIN_DRY_TO_COOKED`), by energy and by potassium and phosphorus each (`reconcileForms`);
+ * - the form the app STARTS on is never taken from the model: `statedStateOf` reads it from the typed
+ *   text with a fixed word list, and `preselectedIndex` starts on a form only when that text names
+ *   it. A lone dry or cooked estimate is not used until the user confirms it is what they are
+ *   weighing. Which form each estimate is labelled as (dry, cooked, as eaten) IS the model's word;
+ *   the only check on it is `reconcileForms`.
  *
  * Failures: `AiError` from either call (an answer that fails the schema is `invalid_response`).
  * Never logs the typed text, the notes or the answer.
@@ -65,7 +68,16 @@ export const MAX_NOTES_LENGTH = 8000;
  */
 export const MIN_DRY_TO_COOKED = 1.5;
 
-/** A food with at least this much protein per 100 g has potassium and phosphorus; 0 means "not found". */
+/**
+ * From this much energy per 100 g a food is a dry good (pulses, rice, pasta, oats and flour are
+ * 330 to 380 kcal). Fresh raw foods (potato 77, chicken 120) are far below it.
+ */
+const DRY_GOOD_MIN_KCAL = 250;
+
+/**
+ * Under this much protein per 100 g a food can really have no potassium or phosphorus (oil, sugar).
+ * At or above it, or with protein unknown, a 0 means "not found".
+ */
 const PROTEIN_MEANS_MINERALS_G = 1;
 
 /** Order the states are offered in: dry, cooked, as eaten. */
@@ -169,12 +181,23 @@ const DRY_SCRIPT = [
 ];
 
 /**
+ * Words that turn a form word round or water it down ("rice not cooked", "un-cooked", "half cooked",
+ * "to be boiled", "bina bafela"). The list cannot tell what they attach to, so with any of them the
+ * text names no form and the user is asked.
+ */
+const NOT_SO_WORDS =
+  /\b(?:not|non|un|no|never|without|before|half|semi|partly|partially|pre|par|under|to be|bina|vina|vagar|nahi|nahin|nathi|adadh[aiu]|adh[aiu])\b/;
+const NOT_SO_SCRIPT = ["વગર", "વિના", "નથી", "નહીં", "નહિ", "અડધ", "અધકચ", "बिना", "नहीं", "आधा", "आधी", "आधे", "अध"];
+
+/**
  * The form the typed text itself names, read by the app from a fixed word list: "dry" (dry, raw,
- * uncooked, kacha…), "cooked" (cooked, boiled, bafela…), or null when it names neither or both.
+ * uncooked, kacha…), "cooked" (cooked, boiled, bafela…), or null when it names neither or both, or
+ * carries a negation or qualifier (`NOT_SO_WORDS`). Null only means the user is asked.
  * Never taken from the model: what the app starts on must not rest on a field a web page can steer.
  */
 export function statedStateOf(text: string): "dry" | "cooked" | null {
   const t = text.normalize("NFC").toLowerCase();
+  if (NOT_SO_WORDS.test(t) || NOT_SO_SCRIPT.some((w) => t.includes(w))) return null;
   const cooked = COOKED_WORDS.test(t) || COOKED_SCRIPT.some((w) => t.includes(w));
   const dry = DRY_WORDS.test(t) || DRY_SCRIPT.some((w) => t.includes(w));
   if (cooked === dry) return null;
@@ -187,29 +210,61 @@ function ratio(a: Amount, b: Amount): number | null {
 }
 
 /**
- * True when a dry and a cooked form cannot both be right: the dry one is not clearly denser, by energy
- * or, where energy is missing, by potassium or phosphorus. Nothing comparable means nothing to object to.
+ * Checks a dry and a cooked form against each other and removes what cannot be right. Dry goods are
+ * about three times as dense as the same food cooked, in energy and in potassium and phosphorus alike.
+ * - Energy not clearly apart, and either form has a dry good's energy: swapped or copied forms, and
+ *   no telling which is right. Both go.
+ * - Energy not clearly apart, and neither has: the "dry" form is not a dry good (raw potato against
+ *   boiled, or cooked values copied into it). It goes; the cooked form stays, for the user to confirm.
+ * - Energy apart as it should be, but potassium or phosphorus is not: that mineral was copied
+ *   between the forms. It is unknown in both.
+ * - No energy to compare: potassium or phosphorus not clearly apart drops both forms.
+ * Nothing comparable means nothing to object to.
  */
-function formsDisagree(dry: LookupEstimate, cooked: LookupEstimate): boolean {
-  const r =
-    ratio(dry.per100g.kcal, cooked.per100g.kcal) ??
-    ratio(dry.per100g.potassium_mg, cooked.per100g.potassium_mg) ??
-    ratio(dry.per100g.phosphorus_mg, cooked.per100g.phosphorus_mg);
-  return r !== null && r < MIN_DRY_TO_COOKED;
+function reconcileForms(byState: Map<FoodState, LookupEstimate>): void {
+  const dry = byState.get("dry");
+  const cooked = byState.get("cooked");
+  if (!dry || !cooked) return;
+  const minerals = ["potassium_mg", "phosphorus_mg"] as const;
+  const tooClose = (key: keyof LookupEstimate["per100g"]) => {
+    const r = ratio(dry.per100g[key], cooked.per100g[key]);
+    return r !== null && r < MIN_DRY_TO_COOKED;
+  };
+
+  if (ratio(dry.per100g.kcal, cooked.per100g.kcal) === null) {
+    if (minerals.some(tooClose)) {
+      byState.delete("dry");
+      byState.delete("cooked");
+    }
+    return;
+  }
+  if (tooClose("kcal")) {
+    byState.delete("dry");
+    const densest = Math.max(dry.per100g.kcal ?? 0, cooked.per100g.kcal ?? 0);
+    if (densest >= DRY_GOOD_MIN_KCAL) byState.delete("cooked");
+    return;
+  }
+  for (const key of minerals) {
+    if (!tooClose(key)) continue;
+    dry.per100g[key] = null;
+    cooked.per100g[key] = null;
+  }
 }
 
 /**
  * The response's variants as app estimates: physical limits applied, a 0 for potassium or phosphorus
- * in a food with protein made unknown, one per state (the first wins), in `STATE_ORDER`, and only
- * those with at least one value. A dry and a cooked form that disagree (`formsDisagree`) are both
- * dropped: one of them is wrong and there is no telling which. Never a default for a missing value.
+ * made unknown unless the food is known to have almost no protein, one per state (the first wins),
+ * in `STATE_ORDER`, and only those with at least one value. A dry and a cooked form are checked
+ * against each other (`reconcileForms`). Never a default for a missing value.
  */
 export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): LookupEstimate[] {
   const byState = new Map<FoodState, LookupEstimate>();
   for (const variant of r.variants) {
     if (byState.has(variant.state)) continue;
     const per100g = capPer100g({ ...variant.per100g });
-    if ((per100g.protein_g ?? 0) >= PROTEIN_MEANS_MINERALS_G) {
+    const protein = per100g.protein_g;
+    // Protein unknown (also when its value was over the limit) proves nothing: the 0 stays suspect.
+    if (!(isUsableAmount(protein) && protein < PROTEIN_MEANS_MINERALS_G)) {
       if (per100g.potassium_mg === 0) per100g.potassium_mg = null;
       if (per100g.phosphorus_mg === 0) per100g.phosphorus_mg = null;
     }
@@ -223,25 +278,26 @@ export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): L
       portionGrams: usablePortion(variant.portionGrams),
     });
   }
-  const dry = byState.get("dry");
-  const cooked = byState.get("cooked");
-  if (dry && cooked && formsDisagree(dry, cooked)) {
-    byState.delete("dry");
-    byState.delete("cooked");
-  }
+  reconcileForms(byState);
   return STATE_ORDER.flatMap((state) => byState.get(state) ?? []);
 }
 
 /**
  * Where to start. The form the typed text names, when an estimate for it exists. Else a lone as-eaten
- * estimate (a dish, a fruit: nothing to choose), unless the text says "dry". Else null: the user
- * picks, and a lone dry or cooked estimate waits for them to confirm it is what they are weighing.
+ * estimate (a dish, a fruit: nothing to choose), unless the text says "dry" or the answer also
+ * reported a dry or cooked form (`otherForms`: it was dropped, so the answer is not one to start
+ * on unasked). Else null: the user picks, and a lone dry or cooked estimate waits for them to confirm
+ * it is what they are weighing.
  */
-export function preselectedIndex(estimates: readonly LookupEstimate[], stated: "dry" | "cooked" | null): number | null {
+export function preselectedIndex(
+  estimates: readonly LookupEstimate[],
+  stated: "dry" | "cooked" | null,
+  otherForms = false
+): number | null {
   const named = stated ? estimates.findIndex((e) => e.state === stated) : -1;
   if (named >= 0) return named;
-  if (estimates.length === 1 && estimates[0].state === "as_eaten" && stated !== "dry") return 0;
-  return null;
+  const loneAsEaten = estimates.length === 1 && estimates[0].state === "as_eaten";
+  return loneAsEaten && stated !== "dry" && !otherForms ? 0 : null;
 }
 
 /** The notes cut to `MAX_NOTES_LENGTH` at the last line break before it, so no number is cut in half. */
@@ -289,11 +345,13 @@ export class NutritionLookupService {
     // "web" only when a web page backs the answer: the model may answer the grounded call from memory.
     const basis: EstimateBasis = grounded?.searched ? "web" : "memory";
     const estimates = toEstimates(response, basis);
+    // The answer reported a dry or cooked form, whether or not it survived the checks.
+    const otherForms = response.variants.some((v) => v.state !== "as_eaten");
     return {
       dishNameEn: response.dishNameEn,
       dishNameGu: response.dishNameGu,
       estimates,
-      preselected: preselectedIndex(estimates, statedStateOf(text)),
+      preselected: preselectedIndex(estimates, statedStateOf(text), otherForms),
       basis,
       sources: grounded?.sources ?? [],
       // Google's terms: the chip goes with any answer the search call produced, whatever the basis.
