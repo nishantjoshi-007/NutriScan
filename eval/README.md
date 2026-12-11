@@ -200,8 +200,9 @@ an error.
 
 `lookup_text` is two calls, as in the app: a Google Search grounded call (billed per search query on the
 paid tier; thinking level, timeout and retries are the app's `config.gemini.lookup*`) and a structured call that turns its notes into numbers.
-When the search fails in a way a retry would not fix, the service falls back to one ungrounded call and the
-record says `basis: "memory"`; a timeout or other error is recorded as an error like in any flow. The record
+When the search call fails for any reason but no connection or a rejected key (a timeout, a 429, a 5xx, a
+blocked or empty answer), the service falls back to one ungrounded call and the record says
+`basis: "memory"`. Only those two failures, or a failed second call, are recorded as an error. The record
 keeps the basis, the **number of sources and their titles**, the state the service would preselect, and each
 estimate's state, per-100 g values and portion guess. It never holds a source URL or Google's
 search-suggestion HTML: Google's grounding terms forbid storing them, and `toLookupRecord` (`lookup.ts`,
