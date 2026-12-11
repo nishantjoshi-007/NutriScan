@@ -175,7 +175,7 @@ describe("<BarcodeScreen /> scanning", () => {
     });
 
     expect(mockLookup).toHaveBeenCalledTimes(1);
-    expect(mockLookup).toHaveBeenCalledWith("0021000604113");
+    expect(mockLookup).toHaveBeenCalledWith("0021000604113", { symbology: "ean13" });
     // Looking up: a skeleton and the code, with a way back.
     expect(screen.getByText("Looking up barcode 0021000604113")).toBeTruthy();
     expect(screen.getByLabelText("Back")).toBeTruthy();
@@ -312,6 +312,24 @@ describe("<BarcodeScreen /> data sources (USDA FoodData Central)", () => {
 
     expect(await screen.findByTestId("barcode-attribution-off")).toBeTruthy();
     expect(screen.getByText("Label data from USDA FoodData Central (Branded Foods), public domain.")).toBeTruthy();
+  });
+
+  test("a value USDA worked out from the % Daily Value is shown as an estimate with its own tag", async () => {
+    mockLookup.mockResolvedValueOnce(
+      product(
+        { ...cheeseValues, phosphorus_mg: { amount: 620, source: "label_dv" } },
+        { dataSources: ["openfoodfacts", "usda"] }
+      )
+    );
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    // 620 mg/100 g × 19 g = 117.8 → 118 mg, with "about" and the tag; the printed values stay exact.
+    expect((await screen.findByTestId("barcode-phosphorus")).props.accessibilityLabel).toBe(
+      "Phosphorus, about 118 mg, Medium, From the label’s % Daily Value"
+    );
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(screen.getByText("From the label · 1 value estimated")).toBeTruthy();
   });
 
   test("a USDA-only product shows its label values as exact and credits USDA only", async () => {
@@ -751,7 +769,7 @@ describe("<BarcodeScreen /> lookup failures", () => {
       await screen.findByText("The product database didn’t answer, so we couldn’t look up this product.")
     ).toBeTruthy();
     await fireEvent.press(screen.getByText("Try again"));
-    await waitFor(() => expect(mockLookup).toHaveBeenLastCalledWith("0021000604113"));
+    await waitFor(() => expect(mockLookup).toHaveBeenLastCalledWith("0021000604113", { symbology: "ean13" }));
     expect(await screen.findByText("American slices")).toBeTruthy();
   });
 

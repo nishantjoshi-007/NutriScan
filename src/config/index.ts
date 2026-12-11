@@ -65,8 +65,13 @@ export const config = {
   fdc: {
     apiKey: process.env.EXPO_PUBLIC_DATA_GOV_API,
     searchUrl: "https://api.nal.usda.gov/fdc/v1/foods/search",
-    /** Shorter than Open Food Facts' 10 s: this lookup is the second source and must not hold the result up. */
+    /** The request's own limit: what a scan waits when Open Food Facts has nothing and USDA is the only hope. */
     timeoutMs: 8_000,
+    /**
+     * Once Open Food Facts has answered with a product, USDA gets this much longer and is then
+     * cancelled, so the second source delays a result by 3 s at most (live answers took 0.2 to 0.9 s).
+     */
+    graceMs: 3_000,
   },
 
   app: {

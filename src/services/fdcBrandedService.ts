@@ -12,18 +12,22 @@
  * string. So one request asks for every zero-padded form of the scanned code (as scanned, 12, 13 and
  * 14 digits; the search ORs the words), and a hit counts only when its `gtinUpc`, leading zeros
  * dropped, equals the scanned code's: the search is full text and can return other foods. A GTIN can
- * have several records (older label versions); the newest `publishedDate` wins.
+ * have several records (older label versions); the newest `publishedDate` wins. A UPC-E scan (8
+ * digits that compress a UPC-A) is expanded first (`expandUpcE`): zero-padding it gives another number.
  *
  * Units. A Branded record's `foodNutrients` are per 100 g, or per 100 ml when the label's serving is
  * a volume (`servingSizeUnit` "ml" / "MLT"), worked out by FDC from the per-serving label values
- * (`derivationCode` LCCS / LCSA). Each row carries `nutrientId`, `unitName` and `value`; a row is read
- * only when its unit is the one the app pins, never converted:
+ * (`derivationCode` LCCS / LCSA / LCGA). Each row carries `nutrientId`, `unitName` and `value`; a row
+ * is read only when its unit is the one the app pins, never converted:
  *   1008 Energy KCAL · 1003 Protein G · 1005 Carbohydrate G · 1004 Total fat G ·
  *   1092 Potassium MG · 1091 Phosphorus MG · 1093 Sodium MG · 1087 Calcium MG · 1090 Magnesium MG.
- * US labels must print potassium (since 2020) and almost never print phosphorus, so potassium is the
- * value this source usually adds. Phosphorus, when present, is mostly worked out from the label's
- * % Daily Value (`derivationCode` LCCD), so it is rounded to the label's 5 % steps. Anything missing, negative or in another unit is null, never 0, and
- * the values pass the same physical limits as every other layer (`capPer100g`).
+ * US labels must print potassium (since 2020) and almost never print phosphorus in mg, so potassium
+ * is the value this source usually adds. Anything missing, negative or in another unit is null, never
+ * 0, and the values pass the same physical limits as every other layer (`capPer100g`).
+ * A row with `derivationCode` LCCD was worked out from the label's % Daily Value (most phosphorus and
+ * magnesium rows). The label rounds that percentage, so the value is not the printed amount: its key
+ * is listed in `fromDailyValue` and barcodeService shows it as an estimate.
+ * A record whose rows disagree is not read at all (`mapFdcNutrients`).
  * Per-100 ml values are used as per-100 g values, as Open Food Facts' `_100g` fields already are for
  * drinks: for water-based liquids (density ≥ 1) that reads a little high per gram, never low. A
  * serving in millilitres is not a gram serving, so `servingGrams` is then null.
@@ -33,7 +37,8 @@
  * `packageWeight` are shown as given. All are cut to a fixed length: they are shown and sent to the
  * model as data.
  *
- * Failures throw `FdcLookupError` (`network`, `invalid_response`); "not in FDC" is null, not an error.
+ * `lookup` never throws: no record, no key, a cancelled request and every failure are null (a failure
+ * is logged with its reason). Its only caller treats them all as "USDA has nothing to add".
  * FDC data is in the public domain (CC0 1.0).
  */
 import { z } from "zod";
@@ -58,35 +63,23 @@ export const FDC_NUTRIENTS: Readonly<Record<number, { key: Per100gKey; unit: "KC
   1090: { key: "magnesium_mg", unit: "MG" },
 });
 
+/** `derivationCode` of a row FDC calculated from the label's % Daily Value. */
+export const FDC_DAILY_VALUE_DERIVATION = "LCCD";
+
 export interface FdcBrandedFood {
-  fdcId: number | null;
   /** Description in title case; null when FDC has none. */
   name: string | null;
   brand: string | null;
-  /** Per 100 g (or per 100 ml, see `perVolume`), app units, capped; null where FDC has no usable row. */
+  /** Per 100 g (per 100 ml when the label's serving is a volume), app units, capped; null where FDC has no usable row. */
   per100g: Per100gAmounts;
+  /** The keys of `per100g` that FDC worked out from the label's % Daily Value: rounded, so not exact. */
+  fromDailyValue: Per100gKey[];
   /** One label serving in grams; null when absent or given as a volume. */
   servingGrams: number | null;
   ingredientsText: string | null;
   /** Package size as given ("14.3 OZ/405 g"). */
   quantityText: string | null;
   category: string | null;
-  /** True when the label's serving is a volume, so the values are per 100 ml. */
-  perVolume: boolean;
-}
-
-export type FdcLookupErrorKind = "network" | "invalid_response";
-
-export class FdcLookupError extends Error {
-  readonly kind: FdcLookupErrorKind;
-  readonly status?: number;
-
-  constructor(kind: FdcLookupErrorKind, message: string, options: { status?: number; cause?: unknown } = {}) {
-    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = "FdcLookupError";
-    this.kind = kind;
-    this.status = options.status;
-  }
 }
 
 const envelopeSchema = z.looseObject({ foods: z.array(z.unknown()) });
@@ -127,6 +120,25 @@ export function gtinVariants(code: string): string[] {
   return out;
 }
 
+/**
+ * A UPC-E code (8 digits: number system 0 or 1, six compressed digits, check digit) as the 12-digit
+ * UPC-A it stands for. Null when the code is not 8 digits, has another number system, or the result
+ * fails the UPC-A check digit (then it was not a UPC-E, and nothing is guessed).
+ */
+export function expandUpcE(code: string): string | null {
+  if (!/^[01]\d{7}$/.test(code)) return null;
+  const [ns, d1, d2, d3, d4, d5, d6, check] = code;
+  let body: string;
+  if (d6 === "0" || d6 === "1" || d6 === "2") body = `${d1}${d2}${d6}0000${d3}${d4}${d5}`;
+  else if (d6 === "3") body = `${d1}${d2}${d3}00000${d4}${d5}`;
+  else if (d6 === "4") body = `${d1}${d2}${d3}${d4}00000${d5}`;
+  else body = `${d1}${d2}${d3}${d4}${d5}0000${d6}`;
+  const digits = `${ns}${body}`;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i += 1) sum += Number(digits[i]) * (i % 2 === 0 ? 3 : 1);
+  return (10 - (sum % 10)) % 10 === Number(check) ? `${digits}${check}` : null;
+}
+
 /** ALL-CAPS label text in title case ("CAMPBELL'S SOUP TOMATO" → "Campbell's Soup Tomato"); mixed case is kept. */
 export function tidyCase(value: string): string {
   if (/\p{Ll}/u.test(value) || !/\p{Lu}/u.test(value)) return value;
@@ -136,58 +148,62 @@ export function tidyCase(value: string): string {
 }
 
 /**
- * FDC `foodNutrients` rows → the app's per-100 g shape, capped. Unknown ids, other units and bad
- * values are skipped. A record can carry several rows for one nutrient (live, 00016000275287: three
- * sets, as packaged and as prepared, potassium 641 / 641 / 278 and magnesium 700 / 154 / 37): when
- * the usable rows for a nutrient do not all agree, there is no telling which is the food in the box,
- * so that nutrient is unknown.
+ * FDC `foodNutrients` rows → the app's per-100 g shape, capped, with the keys that came from a
+ * % Daily Value row. Unknown ids, other units and bad values are skipped.
+ * A record can carry several sets of rows (live, 00016000275287: as packaged twice and as prepared,
+ * potassium 641 / 641 / 278, magnesium 700 / 154 / 37). There is no telling which set a row belongs
+ * to, so when any nutrient id in the record, tracked or not, repeats with different values, none of
+ * the record's numbers is read: a nutrient that appears once could be the as-prepared (lower) one.
  */
-export function mapFdcNutrients(rows: unknown): Per100gAmounts {
+export function mapFdcNutrients(rows: unknown): { per100g: Per100gAmounts; fromDailyValue: Per100gKey[] } {
   const out = {} as Per100gAmounts;
   for (const key of PER100G_KEYS) out[key] = null;
-  if (!Array.isArray(rows)) return out;
-  const conflicting = new Set<Per100gKey>();
+  if (!Array.isArray(rows)) return { per100g: out, fromDailyValue: [] };
+  const seen = new Map<number, number>();
+  const daily = new Set<Per100gKey>();
   for (const row of rows) {
     if (!isRow(row) || typeof row.nutrientId !== "number") continue;
-    const spec = FDC_NUTRIENTS[row.nutrientId];
-    if (!spec || conflicting.has(spec.key)) continue;
-    if (typeof row.unitName !== "string" || row.unitName.trim().toUpperCase() !== spec.unit) continue;
     const value = amount(row.value);
     if (value === null) continue;
-    const seen = out[spec.key];
-    if (seen === null) out[spec.key] = value;
-    else if (seen !== value) conflicting.add(spec.key);
+    const earlier = seen.get(row.nutrientId);
+    // Two sets of rows in one record: nothing in it can be trusted to be the food in the box.
+    if (earlier !== undefined && earlier !== value) {
+      for (const key of PER100G_KEYS) out[key] = null;
+      return { per100g: out, fromDailyValue: [] };
+    }
+    seen.set(row.nutrientId, value);
+    const spec = FDC_NUTRIENTS[row.nutrientId];
+    if (!spec) continue;
+    if (typeof row.unitName !== "string" || row.unitName.trim().toUpperCase() !== spec.unit) continue;
+    out[spec.key] = value;
+    if (row.derivationCode === FDC_DAILY_VALUE_DERIVATION) daily.add(spec.key);
   }
-  for (const key of conflicting) out[key] = null;
-  return capPer100g(out);
+  const per100g = capPer100g(out);
+  return { per100g, fromDailyValue: PER100G_KEYS.filter((key) => daily.has(key) && per100g[key] !== null) };
 }
 
-function servingUnit(value: unknown): "g" | "ml" | null {
+/** True for a serving given in grams ("g" / "GRM"); a volume or anything else is not a gram serving. */
+function isGramUnit(value: unknown): boolean {
   const unit = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (unit === "g" || unit === "grm") return "g";
-  if (unit === "ml" || unit === "mlt") return "ml";
-  return null;
+  return unit === "g" || unit === "grm";
 }
 
 /** One FDC search hit in the app's shape. */
 export function mapFdcFood(food: Row): FdcBrandedFood {
-  const unit = servingUnit(food.servingSizeUnit);
   const serving = amount(food.servingSize);
   const name = text(food.description, FDC_MAX_TEXT_LENGTH);
   const brand = text(food.brandName, FDC_MAX_TEXT_LENGTH) ?? text(food.brandOwner, FDC_MAX_TEXT_LENGTH);
   const ingredients = text(food.ingredients, FDC_MAX_INGREDIENTS_LENGTH + 20);
   return {
-    fdcId: typeof food.fdcId === "number" ? food.fdcId : null,
     name: name ? tidyCase(name) : null,
     brand: brand ? tidyCase(brand) : null,
-    per100g: mapFdcNutrients(food.foodNutrients),
-    servingGrams: unit === "g" && serving !== null && serving > 0 ? serving : null,
+    ...mapFdcNutrients(food.foodNutrients),
+    servingGrams: isGramUnit(food.servingSizeUnit) && serving !== null && serving > 0 ? serving : null,
     ingredientsText: ingredients
       ? text(ingredients.replace(/^ingredients\s*:\s*/i, ""), FDC_MAX_INGREDIENTS_LENGTH)
       : null,
     quantityText: text(food.packageWeight, FDC_MAX_TEXT_LENGTH),
     category: text(food.foodCategory, FDC_MAX_TEXT_LENGTH),
-    perVolume: unit === "ml",
   };
 }
 
@@ -208,8 +224,10 @@ export function pickFdcFood(foods: readonly unknown[], code: string): Row | null
 
 export interface FdcLookupOptions {
   timeoutMs?: number;
-  /** Aborting it cancels the request (the caller no longer needs the answer); the lookup then rejects. */
+  /** Aborting it cancels the request (the caller no longer needs the answer); the lookup then resolves null. */
   signal?: AbortSignal;
+  /** The scanner's barcode type ("upc_e", "ean8"…): an 8-digit "upc_e" code is expanded to its UPC-A. */
+  symbology?: string;
 }
 
 class FdcBrandedService {
@@ -219,14 +237,15 @@ class FdcBrandedService {
   }
 
   /**
-   * Look up one barcode. Resolves with the product, or null when FDC has no Branded record for it
-   * (also when no key is configured or the code is not 8–14 digits, without a request). Throws
-   * `FdcLookupError`: `network` for no answer, a timeout or a non-2xx (a bad key or the hourly rate
-   * limit included), `invalid_response` for a body that is not the expected JSON.
+   * Look up one barcode. Resolves with the product, or null when FDC has no Branded record for it,
+   * when no key is configured or the code is not 8–14 digits (no request), when the caller cancelled,
+   * and on any failure (no answer, a timeout, a non-2xx such as a bad key or the hourly rate limit,
+   * an unreadable body). Never throws.
    */
   async lookup(rawCode: string, options: FdcLookupOptions = {}): Promise<FdcBrandedFood | null> {
-    const code = rawCode.trim();
-    if (!this.isConfigured() || !/^\d{8,14}$/.test(code)) return null;
+    const scanned = rawCode.trim();
+    if (!this.isConfigured() || !/^\d{8,14}$/.test(scanned)) return null;
+    const code = (options.symbology === "upc_e" ? expandUpcE(scanned) : null) ?? scanned;
     const variants = gtinVariants(code);
     if (variants.length === 0) return null;
 
@@ -237,46 +256,29 @@ class FdcBrandedService {
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? config.fdc.timeoutMs);
     const cancel = () => controller.abort();
     options.signal?.addEventListener("abort", cancel);
-    let body: unknown;
+    // The reason and status only: the request carries the key. A cancelled request is not worth a line.
+    const failed = (reason: "http" | "invalid_response" | "network", status?: number) => {
+      if (!options.signal?.aborted) logger.warn("USDA barcode lookup failed", { reason, status });
+      return null;
+    };
     try {
-      if (options.signal?.aborted) controller.abort();
+      if (options.signal?.aborted) return null;
       const response = await fetch(url, {
         method: "GET",
         headers: { Accept: "application/json", "X-Api-Key": (config.fdc.apiKey as string).trim() },
         signal: controller.signal,
       });
-      if (!response.ok) {
-        throw new FdcLookupError("network", "FoodData Central answered with an error", { status: response.status });
-      }
-      try {
-        body = await response.json();
-      } catch (error) {
-        const name = (error as { name?: string } | null)?.name;
-        if (name === "AbortError" || name === "TimeoutError") throw error;
-        throw new FdcLookupError("invalid_response", "FoodData Central sent something unreadable", { cause: error });
-      }
+      if (!response.ok) return failed("http", response.status);
+      const parsed = envelopeSchema.safeParse(await response.json());
+      if (!parsed.success) return failed("invalid_response");
+      const food = pickFdcFood(parsed.data.foods, code);
+      return food ? mapFdcFood(food) : null;
     } catch (error) {
-      const failure =
-        error instanceof FdcLookupError
-          ? error
-          : new FdcLookupError("network", "FoodData Central did not answer", { cause: error });
-      // Kind and status only: the request carries the key. A cancelled request is not worth a line.
-      if (!options.signal?.aborted) {
-        logger.warn("USDA barcode lookup failed", { kind: failure.kind, status: failure.status });
-      }
-      throw failure;
+      return failed(error instanceof SyntaxError ? "invalid_response" : "network");
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
     }
-
-    const parsed = envelopeSchema.safeParse(body);
-    if (!parsed.success) {
-      logger.warn("USDA barcode lookup failed", { kind: "invalid_response" });
-      throw new FdcLookupError("invalid_response", "Unexpected FoodData Central response");
-    }
-    const food = pickFdcFood(parsed.data.foods, code);
-    return food ? mapFdcFood(food) : null;
   }
 }
 

@@ -104,11 +104,11 @@ export function dropInconsistentEstimates(values: SourcedPer100g): SourcedPer100
   return out;
 }
 
-export type EstimatedSource = "off_estimate" | "ai_estimate" | "ai_guess";
+export type EstimatedSource = "label_dv" | "off_estimate" | "ai_estimate" | "ai_guess";
 
 /** OFF's or the model's estimate (or its rough guess): shown with "≈" and a source tag. */
 export function isEstimatedSource(source: NutrientSource | undefined): source is EstimatedSource {
-  return source === "off_estimate" || source === "ai_estimate" || source === "ai_guess";
+  return source === "label_dv" || source === "off_estimate" || source === "ai_estimate" || source === "ai_guess";
 }
 
 /** One value: a usable amount keeps its source; anything else is unknown with a null amount. */
@@ -163,6 +163,7 @@ export function estimatedKeys(sources: Per100gSources | undefined | null): Per10
 
 /** Locale key of the per-card source tag ("Estimated from ingredients" / "AI estimate" / "Rough AI guess"); null for exact or unknown. */
 export function sourceTagKeyOf(source: NutrientSource | undefined): string | null {
+  if (source === "label_dv") return "kit.source.labelDv";
   if (source === "off_estimate") return "kit.source.offEstimate";
   if (source === "ai_estimate") return "kit.source.aiEstimate";
   if (source === "ai_guess") return "kit.source.aiGuess";

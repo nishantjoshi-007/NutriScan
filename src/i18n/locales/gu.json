@@ -426,6 +426,7 @@
       "estimate": "AI અંદાજ, ચકાસેલું નથી",
       "label": "પેકેટના લેબલ પરથી",
       "offEstimate": "સામગ્રી પરથી અંદાજ",
+      "labelDv": "લેબલના % Daily Value પરથી",
       "aiEstimate": "AI અંદાજ",
       "aiGuess": "AI નો આશરે અંદાજ",
       "labelMixed_one": "લેબલ પરથી · {{count}} આંકડો અંદાજે",

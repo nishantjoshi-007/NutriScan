@@ -171,20 +171,21 @@ live in `user.db`, not AsyncStorage.
 
 ## Environment
 
-- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` line only.
+- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` per line.
   Being `EXPO_PUBLIC_`, it is embedded in the JS bundle and extractable from the APK; accepted for
   a personal single-user app with the key restricted to the Gemini API and quota-capped (D-022).
   Jest gets a dummy key from `jest.setup.js`.
-- `EXPO_PUBLIC_DATA_GOV_API` (optional, same `.env`, its own line): the free api.data.gov key for the
-  USDA barcode lookup, sent in the `X-Api-Key` header. Embedded in the bundle like the Gemini key; it
-  only reads public data. Unset, the USDA layer is skipped. Jest leaves it unset; tests that need it set
-  `config.fdc.apiKey` themselves. Set it in EAS with the same `eas env:set` command as below.
-- EAS builds read it from EAS environment variables: each `eas.json` profile sets
+- EAS builds read the Gemini key from EAS environment variables: each `eas.json` profile sets
   `environment` (development / preview / production). **One key is shared by all three**
   (single-user app, no per-env keys). Set it once:
   `eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`
   (also how to rotate it).
   Never put the key in `eas.json`.
+- `EXPO_PUBLIC_DATA_GOV_API` (optional, same `.env`, its own line): the free api.data.gov key for the
+  USDA barcode lookup, sent in the `X-Api-Key` header. Embedded in the bundle like the Gemini key; it
+  only reads public data. Unset, the USDA layer is skipped. Jest leaves it unset; tests that need it set
+  `config.fdc.apiKey` themselves. EAS builds read it from EAS environment variables, set with the same
+  `eas env:set` command as the Gemini key.
 - `.github/workflows/check.yml` runs typecheck, lint, format:check and tests on push / PR.
 
 ## Medical safety rules
@@ -216,11 +217,13 @@ screens and Phase 4 adds the validation layer.
   The app reads that from the text itself (`statedStateOf`, a fixed word list), never from the model;
   a lone dry or cooked estimate is offered for the user to confirm, not used. A dry and a cooked
   estimate that are not about threefold apart are both dropped (`MIN_DRY_TO_COOKED`).
-- A barcode product's values each carry a source (`NutrientSource`): `label` → `off_estimate` (Open
+- A barcode product's values each carry a source (`NutrientSource`): `label` → `label_dv` (USDA, worked
+  out from the label's % Daily Value; shown with "≈") → `off_estimate` (Open
   Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
   or a web search for the product's own nutrition facts) → `ai_guess` (no ingredient list and no web
   page: name, brand and category only; shown as "Rough AI guess") → `unknown`. A lower layer never
-  replaces a higher one, every estimate shows "≈" with its source tag, and caps and the macro check
+  replaces a higher one (one exception, between the two label sources: a mineral on which the Open Food
+  Facts and USDA labels conflict takes the higher value, `mergeLabelLayers`), every estimate shows "≈" with its source tag, and caps and the macro check
   still apply (D-060, D-062).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with any answer the search call produced; the chip HTML is never stored (navigation params only) and

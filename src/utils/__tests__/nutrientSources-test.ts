@@ -61,6 +61,9 @@ describe("nutrientSources", () => {
     // A guess from the name and category alone is an estimate with its own, weaker wording (D-062).
     expect(isEstimatedSource("ai_guess")).toBe(true);
     expect(sourceTagKeyOf("ai_guess")).toBe("kit.source.aiGuess");
+    // Worked out from the label's % Daily Value (USDA): rounded, so an estimate with its own tag.
+    expect(isEstimatedSource("label_dv")).toBe(true);
+    expect(sourceTagKeyOf("label_dv")).toBe("kit.source.labelDv");
     expect(sourceTagKeyOf("label")).toBeNull();
     expect(sourceTagKeyOf("unknown")).toBeNull();
     expect(estimatedKeys(undefined)).toEqual([]);

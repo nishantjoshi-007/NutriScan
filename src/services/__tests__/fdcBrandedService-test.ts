@@ -1,6 +1,6 @@
 import { config } from "../../config";
 import fdcBrandedService, {
-  FdcLookupError,
+  expandUpcE,
   gtinCore,
   gtinVariants,
   mapFdcFood,
@@ -18,7 +18,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) } as unknown as Response;
 }
 
-const row = (nutrientId: number, unitName: string, value: unknown) => ({ nutrientId, unitName, value });
+const row = (nutrientId: number, unitName: string, value: unknown, derivationCode = "LCCS") => ({
+  nutrientId,
+  unitName,
+  value,
+  derivationCode,
+});
+/** The per-100 g values alone. */
+const valuesOf = (rows: unknown) => mapFdcNutrients(rows).per100g;
 
 /** Trimmed from the live answer for 044000032029 on 2026-12-11 (fdcId 2500691). */
 const oreo = {
@@ -103,6 +110,24 @@ describe("barcode spellings", () => {
     expect(gtinVariants("0044000032029")).toEqual(["0044000032029", "044000032029", "00044000032029"]);
     expect(gtinVariants("00000000")).toEqual([]);
   });
+
+  test("gtinVariants for an EAN-8 and a 14-digit case code", () => {
+    expect(gtinVariants("96385074")).toEqual(["96385074", "000096385074", "0000096385074", "00000096385074"]);
+    expect(gtinVariants("00051000273482")).toEqual(["00051000273482", "051000273482", "0051000273482"]);
+    // A full 14-digit GTIN has no shorter spelling.
+    expect(gtinVariants("10051000273489")).toEqual(["10051000273489"]);
+  });
+
+  test("expandUpcE: each compression pattern, checked against the UPC-A check digit", () => {
+    expect(expandUpcE("04252614")).toBe("042100005264"); // last digit 1: manufacturer 421, product 00526
+    expect(expandUpcE("01234531")).toBe("012300000451"); // last digit 3
+    expect(expandUpcE("01234543")).toBe("012340000053"); // last digit 4
+    expect(expandUpcE("01234572")).toBe("012345000072"); // last digit 5 to 9
+    // Wrong check digit, another number system, not 8 digits: not a UPC-E, nothing is guessed.
+    expect(expandUpcE("04252615")).toBeNull();
+    expect(expandUpcE("96385074")).toBeNull();
+    expect(expandUpcE("042100005264")).toBeNull();
+  });
 });
 
 describe("tidyCase", () => {
@@ -120,7 +145,7 @@ describe("tidyCase", () => {
 
 describe("mapFdcNutrients", () => {
   test("reads the nine nutrients by id, already per 100 g in app units", () => {
-    expect(mapFdcNutrients(oreo.foodNutrients)).toEqual({
+    expect(valuesOf(oreo.foodNutrients)).toEqual({
       kcal: 471,
       protein_g: 2.94,
       carbs_g: 73.5,
@@ -134,21 +159,40 @@ describe("mapFdcNutrients", () => {
   });
 
   test("phosphorus and magnesium are read when FDC has them; a zero is a value, not unknown", () => {
-    const values = mapFdcNutrients([row(1091, "MG", 120), row(1090, "MG", 0), row(1093, "mg", 5)]);
+    const values = valuesOf([row(1091, "MG", 120), row(1090, "MG", 0), row(1093, "mg", 5)]);
     expect(values.phosphorus_mg).toBe(120);
     expect(values.magnesium_mg).toBe(0);
     expect(values.sodium_mg).toBe(5);
   });
 
+  test("a row worked out from the % Daily Value is listed in fromDailyValue; printed rows are not", () => {
+    const mapped = mapFdcNutrients([
+      row(1092, "MG", 641, "LCGA"),
+      row(1091, "MG", 256, "LCCD"),
+      row(1090, "MG", 154, "LCCD"),
+      row(1093, "MG", 487, "LCSA"),
+      // Over its cap: unknown, so not listed either.
+      row(1087, "MG", 40_000, "LCCD"),
+    ]);
+    expect(mapped.fromDailyValue).toEqual(["phosphorus_mg", "magnesium_mg"]);
+    expect(mapped.per100g).toMatchObject({
+      potassium_mg: 641,
+      phosphorus_mg: 256,
+      magnesium_mg: 154,
+      calcium_mg: null,
+    });
+    expect(mapFdcNutrients(oreo.foodNutrients).fromDailyValue).toEqual([]);
+  });
+
   test("a row in another unit is never converted: it is unknown", () => {
-    const values = mapFdcNutrients([row(1093, "G", 0.4), row(1008, "kJ", 1970), row(1092, "UG", 147000)]);
+    const values = valuesOf([row(1093, "G", 0.4), row(1008, "kJ", 1970), row(1092, "UG", 147000)]);
     expect(values.sodium_mg).toBeNull();
     expect(values.kcal).toBeNull();
     expect(values.potassium_mg).toBeNull();
   });
 
   test("negative, non-finite, string and missing values are unknown, never 0", () => {
-    const values = mapFdcNutrients([
+    const values = valuesOf([
       row(1093, "MG", -1),
       row(1092, "MG", "147"),
       row(1003, "G", Number.NaN),
@@ -162,42 +206,50 @@ describe("mapFdcNutrients", () => {
   });
 
   test("values over the physical limits are unknown (a provider's unit slip)", () => {
-    const values = mapFdcNutrients([row(1093, "MG", 40_000), row(1092, "MG", 147), row(1008, "KCAL", 4710)]);
+    const values = valuesOf([row(1093, "MG", 40_000), row(1092, "MG", 147), row(1008, "KCAL", 4710)]);
     expect(values.sodium_mg).toBeNull();
     expect(values.kcal).toBeNull();
     expect(values.potassium_mg).toBe(147);
   });
 
   test("macros that add up to more than 105 g are all unknown", () => {
-    const values = mapFdcNutrients([row(1003, "G", 50), row(1004, "G", 40), row(1005, "G", 30), row(1093, "MG", 10)]);
+    const values = valuesOf([row(1003, "G", 50), row(1004, "G", 40), row(1005, "G", 30), row(1093, "MG", 10)]);
     expect(values).toMatchObject({ protein_g: null, fat_g: null, carbs_g: null, sodium_mg: 10 });
   });
 
-  test("repeated rows that agree are that value; rows that disagree make the nutrient unknown", () => {
+  test("a record whose rows disagree is not read at all, even a nutrient that appears once", () => {
     // Shape of the live record for 00016000275287: as packaged twice, then as prepared.
-    const values = mapFdcNutrients([
+    const mapped = mapFdcNutrients([
       row(1092, "MG", 641),
-      row(1090, "MG", 700),
+      row(1090, "MG", 700, "LCCD"),
       row(1093, "MG", 487),
       row(1092, "MG", 641),
-      row(1090, "MG", 154),
+      row(1090, "MG", 154, "LCCD"),
       row(1093, "MG", 487),
       row(1092, "MG", 278),
-      row(1090, "MG", 37),
-      row(1091, "MG", 256),
+      row(1090, "MG", 37, "LCCD"),
+      // Only in one set: it could be the as-prepared (lower) value.
+      row(1091, "MG", 256, "LCCD"),
     ]);
-    expect(values.potassium_mg).toBeNull();
-    expect(values.magnesium_mg).toBeNull();
-    expect(values.sodium_mg).toBe(487);
-    expect(values.phosphorus_mg).toBe(256);
-    // A disagreement is not undone by a later row, and an unusable row is not a disagreement.
-    expect(mapFdcNutrients([row(1093, "MG", 1), row(1093, "MG", 2), row(1093, "MG", 1)]).sodium_mg).toBeNull();
-    expect(mapFdcNutrients([row(1093, "MG", 382), row(1093, "G", 0.4), row(1093, "MG", -1)]).sodium_mg).toBe(382);
+    expect(Object.values(mapped.per100g).every((v) => v === null)).toBe(true);
+    expect(mapped.fromDailyValue).toEqual([]);
+    // A nutrient the app does not track gives the second set away just the same.
+    expect(valuesOf([row(1093, "MG", 382), row(2000, "G", 41.2), row(2000, "G", 12)]).sodium_mg).toBeNull();
+    // The disagreement can come after the single row.
+    expect(valuesOf([row(1091, "MG", 256), row(1093, "MG", 1), row(1093, "MG", 2)]).phosphorus_mg).toBeNull();
+  });
+
+  test("repeated rows that agree are that value; an unusable repeat is not a disagreement", () => {
+    expect(valuesOf([row(1093, "MG", 382), row(1093, "MG", 382), row(1092, "MG", 147)])).toMatchObject({
+      sodium_mg: 382,
+      potassium_mg: 147,
+    });
+    expect(valuesOf([row(1093, "MG", 382), row(1093, "MG", -1), row(1093, "MG", "9")]).sodium_mg).toBe(382);
   });
 
   test("anything that is not a list is all unknown", () => {
     for (const bad of [undefined, null, "rows", { 1093: 382 }]) {
-      expect(Object.values(mapFdcNutrients(bad)).every((v) => v === null)).toBe(true);
+      expect(Object.values(valuesOf(bad)).every((v) => v === null)).toBe(true);
     }
   });
 });
@@ -205,13 +257,12 @@ describe("mapFdcNutrients", () => {
 describe("mapFdcFood", () => {
   test("a gram serving: title-case name and brand, serving, package, category, ingredients", () => {
     expect(mapFdcFood(oreo)).toMatchObject({
-      fdcId: 2500691,
       name: "Chocolate Sandwich Cookies, Chocolate",
       brand: "Oreo",
       servingGrams: 34,
       quantityText: "14.3 OZ/405 g",
       category: "Cookies & Biscuits",
-      perVolume: false,
+      fromDailyValue: [],
     });
     expect(mapFdcFood(oreo).ingredientsText).toContain("CALCIUM PHOSPHATE");
   });
@@ -221,7 +272,6 @@ describe("mapFdcFood", () => {
     expect(food.name).toBe("Campbell's Soup Tomato");
     expect(food.brand).toBe("Campbell's");
     expect(food.servingGrams).toBeNull();
-    expect(food.perVolume).toBe(true);
     expect(food.ingredientsText).toBe(
       "TOMATO PUREE (WATER, TOMATO PASTE), WATER, WHEAT FLOUR, SUGAR, POTASSIUM CHLORIDE, SALT."
     );
@@ -229,16 +279,14 @@ describe("mapFdcFood", () => {
   });
 
   test("the brand owner stands in for a missing brand; empty and wrong-typed fields are null", () => {
-    const food = mapFdcFood({ brandOwner: "CAMPBELL SOUP COMPANY", description: "  ", servingSize: "34", fdcId: "7" });
+    const food = mapFdcFood({ brandOwner: "CAMPBELL SOUP COMPANY", description: "  ", servingSize: "34" });
     expect(food).toMatchObject({
-      fdcId: null,
       name: null,
       brand: "Campbell Soup Company",
       servingGrams: null,
       ingredientsText: null,
       quantityText: null,
       category: null,
-      perVolume: false,
     });
   });
 
@@ -265,10 +313,17 @@ describe("pickFdcFood", () => {
     expect(pickFdcFood([], "044000032029")).toBeNull();
   });
 
+  test("an 8-digit scan matches its padded spelling; a hit without a data type counts", () => {
+    const small = { gtinUpc: "00000096385074", description: "MINTS" };
+    expect(pickFdcFood([small], "96385074")).toBe(small);
+    expect(pickFdcFood([{ ...small, gtinUpc: "96385074" }], "96385074")).not.toBeNull();
+    expect(pickFdcFood([small], "96385075")).toBeNull();
+  });
+
   test("the newest published record wins; a record of another data type is skipped", () => {
-    const old = { ...oreo, fdcId: 1, publishedDate: "2019-04-01" };
-    const undated = { ...oreo, fdcId: 2, publishedDate: undefined };
-    const survey = { ...oreo, fdcId: 3, publishedDate: "2030-01-01", dataType: "Survey (FNDDS)" };
+    const old = { ...oreo, publishedDate: "2019-04-01" };
+    const undated = { ...oreo, publishedDate: undefined };
+    const survey = { ...oreo, publishedDate: "2030-01-01", dataType: "Survey (FNDDS)" };
     expect(pickFdcFood([old, undated, survey, oreo], "044000032029")).toBe(oreo);
   });
 });
@@ -310,28 +365,37 @@ describe("fdcBrandedService.lookup", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  async function lookupError(): Promise<FdcLookupError> {
-    try {
-      await fdcBrandedService.lookup("044000032029", { timeoutMs: 20 });
-    } catch (error) {
-      return error as FdcLookupError;
-    }
-    throw new Error("expected lookup to throw");
-  }
+  test("a UPC-E scan asks for its UPC-A and matches it; the same digits as an EAN-8 are only padded", async () => {
+    const hit = { ...oreo, gtinUpc: "042100005264" };
+    mockFetch.mockResolvedValue(jsonResponse({ foods: [hit] }));
+    expect((await fdcBrandedService.lookup("04252614", { symbology: "upc_e" }))?.name).toBe(
+      "Chocolate Sandwich Cookies, Chocolate"
+    );
+    expect(String(mockFetch.mock.calls[0][0])).toContain("query=042100005264%200042100005264%2000042100005264&");
 
-  test("a bad key (403), the rate limit (429) and a server error are network failures with the status", async () => {
-    for (const status of [403, 429, 500]) {
-      mockFetch.mockResolvedValueOnce(jsonResponse({ error: { code: "API_KEY_INVALID" } }, status));
-      const error = await lookupError();
-      expect(error).toBeInstanceOf(FdcLookupError);
-      expect(error.kind).toBe("network");
-      expect(error.status).toBe(status);
-    }
+    expect(await fdcBrandedService.lookup("04252614", { symbology: "ean8" })).toBeNull();
+    expect(String(mockFetch.mock.calls[1][0])).toContain("query=04252614%20000004252614%20");
+    // Not a valid UPC-E after all: looked up as scanned.
+    expect(await fdcBrandedService.lookup("04252615", { symbology: "upc_e" })).toBeNull();
+    expect(String(mockFetch.mock.calls[2][0])).toContain("query=04252615%20");
   });
 
-  test("no connection and a timeout are network failures", async () => {
+  test("never throws: a bad key (403), the rate limit (429) and a server error are null, logged with the status", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    for (const status of [403, 429, 500]) {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ error: { code: "API_KEY_INVALID" } }, status));
+      expect(await fdcBrandedService.lookup("044000032029")).toBeNull();
+      expect(JSON.stringify(warn.mock.calls.at(-1))).toContain(`"status":${status}`);
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
+    // The reason and status only, never the key.
+    expect(JSON.stringify(warn.mock.calls).includes(TEST_KEY)).toBe(false);
+  });
+
+  test("no connection and a timeout are null", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     mockFetch.mockRejectedValueOnce(new TypeError("Network request failed"));
-    expect((await lookupError()).kind).toBe("network");
+    expect(await fdcBrandedService.lookup("044000032029")).toBeNull();
 
     mockFetch.mockImplementationOnce(
       (_url: string, init: RequestInit) =>
@@ -341,10 +405,12 @@ describe("fdcBrandedService.lookup", () => {
           );
         })
     );
-    expect((await lookupError()).kind).toBe("network");
+    expect(await fdcBrandedService.lookup("044000032029", { timeoutMs: 20 })).toBeNull();
+    expect(JSON.stringify(warn.mock.calls)).toContain('"reason":"network"');
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
-  test("a caller's abort cancels the request and is not logged", async () => {
+  test("a caller's abort cancels the request, resolves null and is not logged", async () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     const caller = new AbortController();
     mockFetch.mockImplementationOnce(
@@ -357,28 +423,27 @@ describe("fdcBrandedService.lookup", () => {
     );
     const pending = fdcBrandedService.lookup("044000032029", { signal: caller.signal });
     caller.abort();
-    await expect(pending).rejects.toBeInstanceOf(FdcLookupError);
+    expect(await pending).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+
+    // Already cancelled: no request at all.
+    expect(await fdcBrandedService.lookup("044000032029", { signal: caller.signal })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  test("a body that is not JSON, or has no foods list, is an invalid response", async () => {
+  test("a body that is not JSON, or has no foods list, is null and logged as an invalid response", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     mockFetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
       json: () => Promise.reject(new SyntaxError("Unexpected token <")),
     } as unknown as Response);
-    expect((await lookupError()).kind).toBe("invalid_response");
+    expect(await fdcBrandedService.lookup("044000032029")).toBeNull();
     for (const body of [["not", "an", "object"], {}, { foods: "none" }]) {
       mockFetch.mockResolvedValueOnce(jsonResponse(body));
-      expect((await lookupError()).kind).toBe("invalid_response");
+      expect(await fdcBrandedService.lookup("044000032029")).toBeNull();
     }
-  });
-
-  test("a failure is logged with its kind and status only, never the key", async () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetch.mockResolvedValueOnce(jsonResponse({}, 403));
-    await lookupError();
-    expect(warn).toHaveBeenCalled();
-    expect(JSON.stringify(warn.mock.calls).includes(TEST_KEY)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn.mock.calls.every((call) => JSON.stringify(call).includes('"reason":"invalid_response"'))).toBe(true);
   });
 });
