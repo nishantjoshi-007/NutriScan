@@ -111,7 +111,10 @@ export interface ResultsParams {
   /** The photo the check started from, saved with the history item. */
   photoUri?: string;
   barcode?: string;
-  /** A fresh typed "Ask AI" answer (D-061): its sources and Google's search chip, shown but never stored. */
+  /**
+   * A fresh typed "Ask AI" answer (D-061), or a barcode product whose gap estimate searched the web
+   * (D-062): the sources and Google's search chip, shown but never stored.
+   */
   webSources?: string[];
   searchSuggestionHtml?: string | null;
 }

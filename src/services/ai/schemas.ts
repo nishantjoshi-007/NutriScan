@@ -245,7 +245,17 @@ export type LabelEstimateKey = keyof z.infer<typeof LabelEstimatePer100gSchema>;
  */
 export function labelEstimateResponseSchema(keys: readonly LabelEstimateKey[]) {
   const mask = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<LabelEstimateKey, true>>;
-  return z.object({ estimatedPer100g: LabelEstimatePer100gSchema.pick(mask) });
+  return z.object({
+    estimatedPer100g: LabelEstimatePer100gSchema.pick(mask),
+    // Which of the answers are a page's own number, not an estimate. Decides the source tag per value.
+    valuesFromNotes: z
+      .array(z.string())
+      .max(keys.length)
+      .optional()
+      .describe(
+        "The names of the values above that the web search notes state for this exact product per 100 g and that you copied as they are; empty when there are no notes or they give none"
+      ),
+  });
 }
 /** The full schema (every key), for fixtures and the eval. */
 export const LabelEstimateResponseSchema = z.object({ estimatedPer100g: LabelEstimatePer100gSchema });

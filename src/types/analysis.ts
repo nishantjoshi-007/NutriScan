@@ -71,7 +71,10 @@ export interface ModelEstimate {
    * whole set is the label's). The numbers stay in `per100g`, so code that only needs numbers is unchanged.
    */
   per100gSources?: Partial<Record<keyof ModelEstimatePer100g, NutrientSource>>;
-  /** Ingredient list as the model read it, for the phosphate-additive flag. */
+  /**
+   * What the phosphate-additive flag reads: the ingredient list as the model read it, or for a barcode
+   * product the label's ingredient text followed by the additive codes Open Food Facts parsed.
+   */
   ingredients: string[];
   /** Portion guess in grams, or null when the model could not tell. */
   portionGrams: Amount;

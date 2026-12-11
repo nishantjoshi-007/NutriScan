@@ -244,10 +244,10 @@ export function preselectedIndex(estimates: readonly LookupEstimate[], stated: "
   return null;
 }
 
-/** The notes cut to `MAX_NOTES_LENGTH` at the last line break before it, so no number is cut in half. */
-export function clipNotes(notes: string): string {
-  if (notes.length <= MAX_NOTES_LENGTH) return notes;
-  const cut = notes.slice(0, MAX_NOTES_LENGTH);
+/** The notes cut to `max` (default `MAX_NOTES_LENGTH`) at the last line break before it, so no number is cut in half. */
+export function clipNotes(notes: string, max: number = MAX_NOTES_LENGTH): string {
+  if (notes.length <= max) return notes;
+  const cut = notes.slice(0, max);
   // The last whole line; with no line break, the last whole word; with neither, the plain cut.
   const lineEnd = cut.lastIndexOf("\n");
   const end = lineEnd > 0 ? lineEnd : cut.lastIndexOf(" ");

@@ -733,6 +733,39 @@ describe("<ResultsScreen /> label with estimated values (D-060)", () => {
     expect(screen.getByLabelText("Calcium: 114 mg")).toBeTruthy();
   });
 
+  test("a rough guess (D-062) reads ≈ with 'Rough AI guess', fresh and when the saved check is reopened", async () => {
+    const guessed: ModelEstimate = {
+      ...mixed,
+      per100gSources: { ...mixed.per100gSources, phosphorus_mg: "ai_guess" },
+    };
+    const screen = await render(
+      <ResultsScreen navigation={makeNavigation()} route={routeOf({ ...params, modelEstimate: guessed })} />
+    );
+    expect((await screen.findByTestId("results-phosphorus")).props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, Rough AI guess"
+    );
+    expect(screen.getByTestId("results-phosphorus-source").props.children).toBe("Rough AI guess");
+    expect(await screen.findByTestId("gauge-phosphorus-portion-est")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const saved = mockSaveSearch.mock.calls[0][0];
+    expect(saved.analysis.modelEstimate.per100gSources.phosphorus_mg).toBe("ai_guess");
+  });
+
+  test("a barcode estimate that searched the web (D-062): sources and Google's chip show; neither is saved", async () => {
+    const web = { webSources: ["kraftheinz.com"], searchSuggestionHtml: '<div class="chip">kraft singles</div>' };
+    const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf({ ...params, ...web })} />);
+    expect(await screen.findByText("Sources: kraftheinz.com")).toBeTruthy();
+    expect(screen.getByTestId("results-search-suggestion")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("results-save"));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const saved = JSON.stringify(mockSaveSearch.mock.calls[0][0]);
+    expect(saved).not.toContain("kraftheinz.com");
+    expect(saved).not.toContain("chip");
+  });
+
   test("PRAL reads ≈ (spoken 'about') when any of its inputs is estimated", async () => {
     const screen = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
     const value = await screen.findByTestId("results-pral");
