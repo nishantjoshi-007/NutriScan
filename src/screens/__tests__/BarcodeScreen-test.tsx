@@ -109,6 +109,7 @@ const cheese: BarcodeProduct = {
   category: null,
   additiveCodes: [],
   source: "openfoodfacts",
+  dataSources: ["openfoodfacts"],
 };
 
 function makeNavigation() {
@@ -291,6 +292,47 @@ describe("<BarcodeScreen /> found", () => {
     expect(screen.getByTestId("camera-view")).toBeTruthy();
     await scan("0021000604113");
     expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("<BarcodeScreen /> data sources (USDA FoodData Central)", () => {
+  test("an Open Food Facts product credits Open Food Facts only", async () => {
+    mockLookup.mockResolvedValueOnce(cheese);
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByTestId("barcode-attribution-off")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-attribution-usda")).toBeNull();
+  });
+
+  test("a product USDA filled in credits both databases", async () => {
+    mockLookup.mockResolvedValueOnce(product(cheeseValues, { dataSources: ["openfoodfacts", "usda"] }));
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByTestId("barcode-attribution-off")).toBeTruthy();
+    expect(screen.getByText("Label data from USDA FoodData Central (Branded Foods), public domain.")).toBeTruthy();
+  });
+
+  test("a USDA-only product shows its label values as exact and credits USDA only", async () => {
+    mockLookup.mockResolvedValueOnce(
+      product(cheeseValues, { name: "Chocolate Sandwich Cookies", source: "usda", dataSources: ["usda"] })
+    );
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+
+    expect(await screen.findByText("Chocolate Sandwich Cookies")).toBeTruthy();
+    expect(screen.getByText("From the package label")).toBeTruthy();
+    expect(screen.getByTestId("barcode-potassium").props.accessibilityLabel).toBe("Potassium, 40 mg, Low");
+    expect(screen.getByTestId("barcode-attribution-usda")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-attribution-off")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("barcode-use"));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      "Portion",
+      expect.objectContaining({ source: "barcode", barcode: "0021000604113", dishName: "Chocolate Sandwich Cookies" })
+    );
   });
 });
 
@@ -690,7 +732,7 @@ describe("<BarcodeScreen /> lookup failures", () => {
     const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
     await scan("0074323095126");
 
-    expect(await screen.findByText("This barcode isn’t in Open Food Facts yet.")).toBeTruthy();
+    expect(await screen.findByText("We couldn’t find a product for this barcode yet.")).toBeTruthy();
     expect(screen.getByText("Barcode 0074323095126")).toBeTruthy();
     await fireEvent.press(screen.getByText("Type the name instead"));
     expect(navigation.navigate).toHaveBeenCalledWith("Confirm", { query: "" });
@@ -705,7 +747,9 @@ describe("<BarcodeScreen /> lookup failures", () => {
     const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
     await scan("0021000604113");
 
-    expect(await screen.findByText("Open Food Facts didn’t answer, so we couldn’t look up this product.")).toBeTruthy();
+    expect(
+      await screen.findByText("The product database didn’t answer, so we couldn’t look up this product.")
+    ).toBeTruthy();
     await fireEvent.press(screen.getByText("Try again"));
     await waitFor(() => expect(mockLookup).toHaveBeenLastCalledWith("0021000604113"));
     expect(await screen.findByText("American slices")).toBeTruthy();
@@ -718,7 +762,7 @@ describe("<BarcodeScreen /> lookup failures", () => {
     await scan("0021000604113");
 
     expect(
-      await screen.findByText("Open Food Facts sent an answer we couldn’t read. Try again in a moment.")
+      await screen.findByText("The product database sent an answer we couldn’t read. Try again in a moment.")
     ).toBeTruthy();
     await fireEvent.press(screen.getAllByText("Back")[screen.getAllByText("Back").length - 1]);
     expect(navigation.goBack).toHaveBeenCalled();

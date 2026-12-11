@@ -6,10 +6,13 @@ import barcodeService, {
   OFF_PRODUCT_URL,
   OFF_USER_AGENT,
   combineLabelAndEstimate,
+  labelsAgree,
   mapEstimatedNutriments,
   mapLabelNutriments,
   mapNutriments,
+  mergeLabelLayers,
 } from "../barcodeService";
+import { config } from "../../config";
 
 const realFetch = global.fetch;
 const mockFetch = jest.fn();
@@ -110,6 +113,7 @@ describe("barcodeService.lookup", () => {
       category: null,
       additiveCodes: [],
       source: "openfoodfacts",
+      dataSources: ["openfoodfacts"],
     });
   });
 
@@ -434,5 +438,290 @@ describe("barcodeService energy in kJ and sanity caps", () => {
     expect(merged.protein_g).toEqual({ amount: 30, source: "label" });
     expect(merged.carbs_g).toEqual({ amount: 60, source: "label" });
     expect(merged.fat_g).toEqual({ amount: null, source: "unknown" });
+  });
+});
+
+describe("barcodeService with USDA FoodData Central as the second source", () => {
+  const realKey = config.fdc.apiKey;
+  const fdcRow = (nutrientId: number, unitName: string, value: number) => ({ nutrientId, unitName, value });
+  /** The same cheese as USDA has it: potassium and phosphorus where OFF's label has gaps, different sodium. */
+  const usdaCheese = {
+    fdcId: 111,
+    dataType: "Branded",
+    gtinUpc: "021000604113",
+    publishedDate: "2025-01-01",
+    description: "AMERICAN SLICES",
+    brandName: "KRAFT",
+    foodCategory: "Cheese",
+    packageWeight: "12 oz/340 g",
+    servingSize: 21,
+    servingSizeUnit: "g",
+    ingredients: "MILK, WHEY, SODIUM PHOSPHATE, SALT.",
+    foodNutrients: [
+      fdcRow(1008, "KCAL", 310),
+      fdcRow(1003, "G", 16),
+      fdcRow(1092, "MG", 250),
+      fdcRow(1091, "MG", 620),
+      fdcRow(1093, "MG", 999),
+    ],
+  };
+  type Answer = Response | Error | (() => Promise<Response>);
+  /** Each source answers by host, whatever the order of the two requests. */
+  function route(answers: { off: Answer; usda: Answer }) {
+    mockFetch.mockImplementation((url: string) => {
+      const answer = url.startsWith(OFF_PRODUCT_URL) ? answers.off : answers.usda;
+      if (answer instanceof Error) return Promise.reject(answer);
+      return typeof answer === "function" ? answer() : Promise.resolve(answer);
+    });
+  }
+  const usdaCalls = () => mockFetch.mock.calls.filter(([url]) => String(url).startsWith(config.fdc.searchUrl));
+  const offNotFound = jsonResponse({ status: 0, status_verbose: "product not found" }, 404);
+  const usdaFound = jsonResponse({ foods: [usdaCheese] });
+  const usdaEmpty = jsonResponse({ foods: [] });
+
+  beforeEach(() => {
+    config.fdc.apiKey = "test-data-gov-key";
+  });
+  afterEach(() => {
+    config.fdc.apiKey = realKey;
+  });
+
+  test("OFF has the product: USDA fills only the empty slots, as label values; OFF's values stay", async () => {
+    route({ off: jsonResponse(withEstimate({ phosphorus_100g: 0.5, magnesium_100g: 0.027 })), usda: usdaFound });
+    const product = await barcodeService.lookup("0021000604113");
+
+    // OFF's own label values are untouched (sodium 1210, not USDA's 999; potassium 211, not 250).
+    expect(product.per100g.sodium_mg).toEqual({ amount: 1210, source: "label" });
+    expect(product.per100g.potassium_mg).toEqual({ amount: 211, source: "label" });
+    expect(product.per100g.kcal).toEqual({ amount: 316, source: "label" });
+    // The gap: USDA's label value wins over OFF's ingredient-based estimate (500).
+    expect(product.per100g.phosphorus_mg).toEqual({ amount: 620, source: "label" });
+    // What neither label has still comes from OFF's estimate.
+    expect(product.per100g.magnesium_mg).toEqual({ amount: 27, source: "off_estimate" });
+    expect(product.per100gAmounts.phosphorus_mg).toBe(620);
+    // OFF's name, brand, serving and ingredient list stay; USDA adds the package size and category OFF lacks.
+    expect(product).toMatchObject({
+      name: "American slices",
+      brand: "Kraft Singles",
+      servingGrams: 19,
+      ingredientsText: "Milk, whey, salt, sodium phosphate, lactic acid",
+      quantityText: "12 oz/340 g",
+      category: "Cheese",
+      source: "openfoodfacts",
+      dataSources: ["openfoodfacts", "usda"],
+    });
+  });
+
+  test("OFF has no ingredient list or serving: USDA's are used, so the additive check has text to read", async () => {
+    route({
+      off: jsonResponse({ status: 1, product: { product_name: "Slices", nutriments: { sodium_100g: 1.2 } } }),
+      usda: usdaFound,
+    });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.ingredientsText).toBe("MILK, WHEY, SODIUM PHOSPHATE, SALT.");
+    expect(product.servingGrams).toBe(21);
+    expect(product.brand).toBe("Kraft");
+    expect(additiveCheckText(product)).toEqual(["MILK, WHEY, SODIUM PHOSPHATE, SALT."]);
+    expect(product.per100g.sodium_mg).toEqual({ amount: 1200, source: "label" });
+    expect(product.per100g.potassium_mg).toEqual({ amount: 250, source: "label" });
+  });
+
+  test("the labels conflict on a mineral: the higher value is shown, and USDA is credited", async () => {
+    const bad = {
+      status: 1,
+      product: { product_name: "Slices", nutriments: { "energy-kcal_100g": 316, sodium_100g: 0.00121 } },
+    };
+    route({ off: jsonResponse(bad), usda: usdaFound });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.sodium_mg).toEqual({ amount: 999, source: "label" });
+    expect(product.dataSources).toEqual(["openfoodfacts", "usda"]);
+  });
+
+  test("the labels disagree on energy: no USDA number is mixed in, the gap stays unknown", async () => {
+    const other = { ...usdaCheese, foodNutrients: [fdcRow(1008, "KCAL", 120), fdcRow(1091, "MG", 620)] };
+    route({ off: jsonResponse(cheese), usda: jsonResponse({ foods: [other] }) });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g.phosphorus_mg).toEqual({ amount: null, source: "unknown" });
+    expect(product.per100g.kcal).toEqual({ amount: 316, source: "label" });
+  });
+
+  test("USDA has nothing, fails or is slow to fail: the OFF product is returned unchanged", async () => {
+    for (const usda of [usdaEmpty, jsonResponse({}, 403), new TypeError("Network request failed")]) {
+      route({ off: jsonResponse(cheese), usda });
+      const product = await barcodeService.lookup("0021000604113");
+      expect(product.per100g).toEqual(cheeseLabel);
+      expect(product.dataSources).toEqual(["openfoodfacts"]);
+    }
+  });
+
+  test("a USDA record for another barcode is ignored", async () => {
+    route({ off: jsonResponse(cheese), usda: jsonResponse({ foods: [{ ...usdaCheese, gtinUpc: "044000032029" }] }) });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g).toEqual(cheeseLabel);
+    expect(product.dataSources).toEqual(["openfoodfacts"]);
+  });
+
+  test("OFF's label is complete: the result does not wait for USDA", async () => {
+    const complete = {
+      status: 1,
+      product: {
+        ...cheese.product,
+        nutriments: { ...cheese.product.nutriments, phosphorus_100g: 0.5, magnesium_100g: 0.027 },
+      },
+    };
+    // USDA never answers; the request is cancelled once OFF's answer shows it is not needed.
+    let usdaSignal: AbortSignal | undefined;
+    mockFetch.mockImplementation((url: string, init: RequestInit) => {
+      if (url.startsWith(OFF_PRODUCT_URL)) return Promise.resolve(jsonResponse(complete));
+      usdaSignal = init.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    });
+    const product = await barcodeService.lookup("0021000604113", { timeoutMs: 50 });
+    expect(usdaSignal?.aborted).toBe(true);
+    expect(product.per100g.phosphorus_mg).toEqual({ amount: 500, source: "label" });
+    expect(product.dataSources).toEqual(["openfoodfacts"]);
+  });
+
+  test("OFF does not have the product: the USDA record alone is the product, all label values", async () => {
+    route({ off: offNotFound, usda: usdaFound });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product).toEqual({
+      code: "0021000604113",
+      name: "American Slices",
+      brand: "Kraft",
+      per100g: {
+        kcal: { amount: 310, source: "label" },
+        protein_g: { amount: 16, source: "label" },
+        carbs_g: { amount: null, source: "unknown" },
+        fat_g: { amount: null, source: "unknown" },
+        potassium_mg: { amount: 250, source: "label" },
+        phosphorus_mg: { amount: 620, source: "label" },
+        sodium_mg: { amount: 999, source: "label" },
+        calcium_mg: { amount: null, source: "unknown" },
+        magnesium_mg: { amount: null, source: "unknown" },
+      },
+      per100gAmounts: {
+        kcal: 310,
+        protein_g: 16,
+        carbs_g: null,
+        fat_g: null,
+        potassium_mg: 250,
+        phosphorus_mg: 620,
+        sodium_mg: 999,
+        calcium_mg: null,
+        magnesium_mg: null,
+      },
+      servingGrams: 21,
+      ingredientsText: "MILK, WHEY, SODIUM PHOSPHATE, SALT.",
+      quantityText: "12 oz/340 g",
+      category: "Cheese",
+      additiveCodes: [],
+      source: "usda",
+      dataSources: ["usda"],
+    });
+  });
+
+  test("OFF is down but USDA has the product: the scan still works", async () => {
+    route({ off: new TypeError("Network request failed"), usda: usdaFound });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.source).toBe("usda");
+    expect(product.per100g.potassium_mg).toEqual({ amount: 250, source: "label" });
+  });
+
+  test("neither has it: OFF's error is the error, whatever USDA did", async () => {
+    route({ off: offNotFound, usda: usdaEmpty });
+    expect((await lookupError("0021000604113")).kind).toBe("not_found");
+    route({ off: offNotFound, usda: jsonResponse({}, 429) });
+    expect((await lookupError("0021000604113")).kind).toBe("not_found");
+    route({ off: jsonResponse({}, 503), usda: usdaEmpty });
+    expect((await lookupError("0021000604113")).kind).toBe("network");
+    route({ off: jsonResponse(["bad"]), usda: new TypeError("Network request failed") });
+    expect((await lookupError("0021000604113")).kind).toBe("invalid_response");
+  });
+
+  test("no key: USDA is never asked and OFF behaves as before", async () => {
+    config.fdc.apiKey = undefined;
+    route({ off: jsonResponse(cheese), usda: usdaFound });
+    const product = await barcodeService.lookup("0021000604113");
+    expect(product.per100g).toEqual(cheeseLabel);
+    expect(usdaCalls()).toHaveLength(0);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  test("a code that is not a product barcode asks neither source", async () => {
+    expect((await lookupError("ABC-123")).kind).toBe("not_found");
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("mergeLabelLayers and labelsAgree", () => {
+  const none = {
+    kcal: null,
+    protein_g: null,
+    carbs_g: null,
+    fat_g: null,
+    potassium_mg: null,
+    phosphorus_mg: null,
+    sodium_mg: null,
+    calcium_mg: null,
+    magnesium_mg: null,
+  };
+
+  test("energy within 25 % or 30 kcal agrees; nothing to compare agrees", () => {
+    expect(labelsAgree({ ...none, kcal: 316 }, { ...none, kcal: 310 })).toBe(true);
+    expect(labelsAgree({ ...none, kcal: 400 }, { ...none, kcal: 300 })).toBe(true);
+    expect(labelsAgree({ ...none, kcal: 20 }, { ...none, kcal: 45 })).toBe(true);
+    expect(labelsAgree({ ...none, kcal: 316 }, { ...none, kcal: 120 })).toBe(false);
+    expect(labelsAgree({ ...none, kcal: 0 }, { ...none, kcal: 60 })).toBe(false);
+    expect(labelsAgree(none, { ...none, kcal: 120 })).toBe(true);
+    expect(labelsAgree({ ...none, kcal: 316 }, none)).toBe(true);
+  });
+
+  test("fills only empty slots; a zero on the first label is a value and stays", () => {
+    const merged = mergeLabelLayers(
+      { ...none, sodium_mg: 0, potassium_mg: 211 },
+      { ...none, sodium_mg: 10, potassium_mg: 250, phosphorus_mg: 620 }
+    );
+    expect(merged).toEqual({ ...none, sodium_mg: 0, potassium_mg: 211, phosphorus_mg: 620 });
+  });
+
+  test("a mineral the labels conflict on takes the higher value; near values keep the first label", () => {
+    // Live shape (044000032029): milligrams typed into OFF's gram fields, against USDA's label.
+    const merged = mergeLabelLayers(
+      { ...none, kcal: 471, sodium_mg: 0.397, potassium_mg: 0.162, calcium_mg: 0.041, phosphorus_mg: 100 },
+      { ...none, kcal: 471, sodium_mg: 382, potassium_mg: 147, calcium_mg: 29, phosphorus_mg: 180 }
+    );
+    expect(merged).toMatchObject({ sodium_mg: 382, potassium_mg: 147, calcium_mg: 29, phosphorus_mg: 100 });
+    // The first label being the higher one is never lowered.
+    expect(
+      mergeLabelLayers({ ...none, sodium_mg: 900, potassium_mg: 30 }, { ...none, sodium_mg: 9, potassium_mg: 50 })
+    ).toMatchObject({ sodium_mg: 900, potassium_mg: 30 });
+    // More than twice but under 25 mg apart is rounding on a small number, not a conflict.
+    expect(mergeLabelLayers({ ...none, magnesium_mg: 5 }, { ...none, magnesium_mg: 20 }).magnesium_mg).toBe(5);
+  });
+
+  test("energy and macros on the first label are never changed, whatever the second says", () => {
+    const merged = mergeLabelLayers(
+      { ...none, kcal: 100, protein_g: 1, carbs_g: 2, fat_g: 3 },
+      { ...none, kcal: 120, protein_g: 20, carbs_g: 30, fat_g: 9 }
+    );
+    expect(merged).toEqual({ ...none, kcal: 100, protein_g: 1, carbs_g: 2, fat_g: 3 });
+  });
+
+  test("labels that disagree on energy are not mixed, conflict or not", () => {
+    const first = { ...none, kcal: 471, sodium_mg: 0.397 };
+    expect(mergeLabelLayers(first, { ...none, kcal: 120, sodium_mg: 382, potassium_mg: 147 })).toEqual(first);
+  });
+
+  test("a second-label value over its cap is not taken", () => {
+    expect(mergeLabelLayers(none, { ...none, sodium_mg: 50_000, potassium_mg: 300 })).toEqual({
+      ...none,
+      potassium_mg: 300,
+    });
+  });
+
+  test("second-label macros that break the macro sum are dropped again; minerals are kept", () => {
+    const merged = mergeLabelLayers({ ...none, carbs_g: 70, fat_g: 20 }, { ...none, protein_g: 30, potassium_mg: 300 });
+    expect(merged).toEqual({ ...none, carbs_g: 70, fat_g: 20, potassium_mg: 300 });
   });
 });

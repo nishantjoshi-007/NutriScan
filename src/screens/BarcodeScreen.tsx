@@ -130,7 +130,7 @@ export function phosphateAdditiveNames(ingredients: string | null): string[] {
 
 /**
  * Barcode scan + packaged-food result (barcode.html, D-046). Scans EAN / UPC / Code 128, looks the
- * code up once in Open Food Facts, and shows K / P / Na per serving with the phosphate-additive flag:
+ * code up once (Open Food Facts, then USDA FoodData Central for what it lacks), and shows K / P / Na per serving with the phosphate-additive flag:
  * exact where the label has a value, estimated (≈, with its source) where it does not (D-060). A value
  * no layer can give is "Not available", never a default.
  * Lookups need the network (D-036): offline, scanning pauses with a notice.
@@ -535,7 +535,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   };
   const flag = phosphateAdditiveFlag(additiveCheckText(product));
   const additives = phosphateAdditiveNames(product.ingredientsText);
-  // What kind of product this is and its package size, as Open Food Facts has them (not translated, like the name).
+  // What kind of product this is and its package size, as the product database has them (not translated, like the name).
   const details = [product.category, product.quantityText].filter(Boolean).join(" · ");
   const portion = [
     product.brand,
@@ -683,9 +683,28 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
         <AppText variant="caption" color="inkMuted" center style={styles.disclaimer}>
           {t("barcode.disclaimer")}
         </AppText>
-        <AppText variant="caption" color="inkMuted" center style={styles.attribution}>
-          {t("barcode.attribution")}
-        </AppText>
+        {product.dataSources.includes("openfoodfacts") ? (
+          <AppText
+            variant="caption"
+            color="inkMuted"
+            center
+            style={styles.attribution}
+            testID="barcode-attribution-off"
+          >
+            {t("barcode.attribution")}
+          </AppText>
+        ) : null}
+        {product.dataSources.includes("usda") ? (
+          <AppText
+            variant="caption"
+            color="inkMuted"
+            center
+            style={styles.attribution}
+            testID="barcode-attribution-usda"
+          >
+            {t("barcode.attributionUsda")}
+          </AppText>
+        ) : null}
       </Screen>
 
       <FooterBar variant="attached" row>

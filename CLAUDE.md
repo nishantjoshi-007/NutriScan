@@ -81,7 +81,8 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   never overwritten). Its `people` / `person_limits` / `usual_day_items` tables stay per person, but
   the app uses one row: `peopleService.ensurePerson()` returns the active person, else makes the
   earliest existing one active, else creates one; every other `peopleService` method takes no
-  person id (D-059). Rows of other people from earlier builds are left untouched. Barcodes go to Open Food Facts (`barcodeService`).
+  person id (D-059). Rows of other people from earlier builds are left untouched. Barcodes go to Open Food Facts first and USDA
+  FoodData Central Branded Foods second (`barcodeService` combines them; `fdcBrandedService` is the USDA call).
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
 - Native modules in use: expo-camera (viewfinder and barcodes), expo-image-picker, expo-image,
@@ -120,7 +121,8 @@ src/
     foodTableService.ts     #   bundled food table: search, getById, scale
     peopleService.ts        #   the one person's limits and usual day (user.db), ensurePerson()
     userDb.ts               #   user.db migrations
-    barcodeService.ts       #   Open Food Facts lookup
+    barcodeService.ts       #   barcode lookup: Open Food Facts, then USDA to fill gaps
+    fdcBrandedService.ts    #   USDA FoodData Central Branded Foods by barcode (api.data.gov key)
     photoPipeline.ts        #   resize + JPEG before upload
     imageGenerationService.ts #  Gemini image model calls, disk cache + serial queue
     searchHistoryService.ts #   AsyncStorage, last 500 checks (v3 envelope)
@@ -173,6 +175,10 @@ live in `user.db`, not AsyncStorage.
   Being `EXPO_PUBLIC_`, it is embedded in the JS bundle and extractable from the APK; accepted for
   a personal single-user app with the key restricted to the Gemini API and quota-capped (D-022).
   Jest gets a dummy key from `jest.setup.js`.
+- `EXPO_PUBLIC_DATA_GOV_API` (optional, same `.env`, its own line): the free api.data.gov key for the
+  USDA barcode lookup, sent in the `X-Api-Key` header. Embedded in the bundle like the Gemini key; it
+  only reads public data. Unset, the USDA layer is skipped. Jest leaves it unset; tests that need it set
+  `config.fdc.apiKey` themselves. Set it in EAS with the same `eas env:set` command as below.
 - EAS builds read it from EAS environment variables: each `eas.json` profile sets
   `environment` (development / preview / production). **One key is shared by all three**
   (single-user app, no per-env keys). Set it once:

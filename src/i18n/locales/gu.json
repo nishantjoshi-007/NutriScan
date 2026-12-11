@@ -589,12 +589,13 @@
     "ingredients": "ઘટકો (લેબલ મુજબ)",
     "disclaimer": "માત્ર માહિતી માટે. તમારા નેફ્રોલોજિસ્ટની સલાહ માનો.",
     "attribution": "પ્રોડક્ટની માહિતી Open Food Facts ના ફાળો આપનારાઓ તરફથી, Open Database License (ODbL) હેઠળ.",
+    "attributionUsda": "લેબલની માહિતી USDA FoodData Central (Branded Foods) તરફથી, જાહેર ક્ષેત્રમાં.",
     "scanAgain": "ફરી સ્કેન કરો",
     "useThis": "આ વાપરો",
-    "notFound": "આ બારકોડ હજી Open Food Facts માં નથી.",
+    "notFound": "આ બારકોડ માટે હજી કોઈ પ્રોડક્ટ મળી નથી.",
     "codeLine": "બારકોડ {{code}}",
-    "errorNetwork": "Open Food Facts તરફથી જવાબ ન આવ્યો, તેથી આ પ્રોડક્ટ શોધી શક્યા નહીં.",
-    "errorInvalid": "Open Food Facts નો જવાબ વાંચી શકાયો નહીં. થોડી વાર પછી ફરી પ્રયાસ કરો.",
+    "errorNetwork": "પ્રોડક્ટ ડેટાબેઝ તરફથી જવાબ ન આવ્યો, તેથી આ પ્રોડક્ટ શોધી શક્યા નહીં.",
+    "errorInvalid": "પ્રોડક્ટ ડેટાબેઝનો જવાબ વાંચી શકાયો નહીં. થોડી વાર પછી ફરી પ્રયાસ કરો.",
     "permissionTitle": "NutriScan માટે કૅમેરા બંધ છે",
     "permissionText": "બારકોડ સ્કેન કરવા, ફોનના સેટિંગ્સમાં કૅમેરાની પરવાનગી આપો. તેના બદલે તમે નામ પણ લખી શકો છો.",
     "allowCamera": "કૅમેરાની પરવાનગી આપો",
@@ -697,6 +698,10 @@
       "off": {
         "name": "Open Food Facts",
         "desc": "પેકેટવાળા ખોરાકની માહિતી © Open Food Facts contributors, Open Database License (ODbL) હેઠળ."
+      },
+      "fdcBranded": {
+        "name": "USDA FoodData Central: Branded Foods",
+        "desc": "બારકોડથી શોધેલા પેકેટવાળા ખોરાકની લેબલ માહિતી. જાહેર ક્ષેત્ર (CC0 1.0)."
       }
     },
     "about": {
