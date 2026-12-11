@@ -135,7 +135,7 @@
     },
     "lookupNote": {
       "web": "The AI found these numbers by searching the web. They are rough and have not been checked.",
-      "memory": "The web search didn’t answer, so these numbers are the AI’s own estimate. Treat them as rough."
+      "memory": "These numbers are the AI’s own estimate, not from a web source. Treat them as rough."
     },
     "form": {
       "dry": "Numbers are for the dry, uncooked food",
@@ -726,14 +726,15 @@
     "askingAi": "Asking AI",
     "searchingWeb": "Searching the web for “{{query}}”…",
     "emptyPhoto": "NutriScan couldn’t find a dish in this photo.",
-    "emptyText": "NutriScan couldn’t find a dish for what you typed.",
+    "emptyText": "The AI found no numbers for “{{query}}”.",
+    "changeText": "Change what you typed",
     "typeInstead": "Type the name instead",
     "errorPhoto": "The photo check didn’t go through; please try again.",
-    "errorText": "The check didn’t go through; please try again.",
+    "errorText": "The lookup didn’t go through; please try again.",
     "offlinePhoto": "Recognising the dish needs a connection. Your photo stays here; it is checked by itself when you’re back online.",
     "offlineText": "Asking AI needs a connection. What you typed stays here; it is looked up by itself when you’re back online.",
     "checkPhoto": "Check this photo",
-    "checkText": "Check this dish"
+    "checkText": "Ask AI"
   },
   "portion": {
     "howMuch": "How much?",

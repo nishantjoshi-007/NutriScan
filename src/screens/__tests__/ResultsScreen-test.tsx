@@ -577,7 +577,7 @@ describe("<ResultsScreen /> typed Ask AI estimate (D-061)", () => {
     const screen = await renderLookup(cookedMemory, { webSources: [] });
     expect(await screen.findByText("AI estimate, not verified")).toBeTruthy();
     expect(
-      screen.getByText("The web search didn’t answer, so these numbers are the AI’s own estimate. Treat them as rough.")
+      screen.getByText("These numbers are the AI’s own estimate, not from a web source. Treat them as rough.")
     ).toBeTruthy();
     expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
     expect(screen.getByTestId("results-form-line")).toHaveTextContent("Numbers are for the cooked food");
@@ -627,6 +627,42 @@ describe("<ResultsScreen /> typed Ask AI estimate (D-061)", () => {
     expect(stored).not.toContain("chip");
     expect(stored).not.toContain("webSources");
     expect(stored).not.toContain("searchSuggestionHtml");
+  });
+
+  test("the Gujarati name of a lookup result is saved with it and shown when the check is opened again", async () => {
+    await i18n.changeLanguage("gu");
+    const screen = await renderLookup(dry, { foodNameGu: "મગની દાળ", webSources, searchSuggestionHtml: CHIP });
+    expect(await screen.findByText("મગની દાળ")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("results-save"));
+    await waitFor(() => expect(mockSaveSearch).toHaveBeenCalledTimes(1));
+    const saved = mockSaveSearch.mock.calls[0][0];
+    // The English name stays the item's name; the Gujarati one travels inside the analysis.
+    expect(saved.foodName).toBe("Split mung beans");
+    expect(saved.analysis.dishNameGu).toBe("મગની દાળ");
+    await screen.unmount();
+
+    // Opened again from history: the stored name comes back, in Gujarati and in English.
+    const item: SearchHistoryItem = {
+      id: "h8",
+      timestamp: 1_760_000_000_000,
+      imageUri: "",
+      weight: 50,
+      foodName: saved.foodName,
+      calories: 174,
+      searchType: "text_search",
+      nutritionData: {} as SearchHistoryItem["nutritionData"],
+      analysis: saved.analysis,
+    };
+    const params = historyResultsParams(item);
+    expect(params.foodNameGu).toBe("મગની દાળ");
+    const reopened = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    expect(await reopened.findByText("મગની દાળ")).toBeTruthy();
+    await reopened.unmount();
+
+    await i18n.changeLanguage("en");
+    const english = await render(<ResultsScreen navigation={makeNavigation()} route={routeOf(params)} />);
+    expect(await english.findByText("Split mung beans")).toBeTruthy();
+    expect(english.queryByText("મગની દાળ")).toBeNull();
   });
 
   test("a history item opened later reads the same source and form, without sources or chip", async () => {

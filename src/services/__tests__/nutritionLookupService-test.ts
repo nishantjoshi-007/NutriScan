@@ -1,3 +1,5 @@
+import { config } from "../../config";
+import * as geminiClient from "../ai/geminiClient";
 import { retryPolicy } from "../ai/geminiClient";
 import type { NutritionLookupResponse } from "../ai/schemas";
 import {
@@ -190,32 +192,74 @@ describe("toEstimates", () => {
     expect(oil.per100g.phosphorus_mg).toBe(0);
   });
 
-  test("a dry form that is not clearly denser than the cooked one drops both (swapped or copied forms)", () => {
-    const swapped = toEstimates(
+  test.each([
+    ["protein unknown", null, null],
+    ["protein over its physical limit (made unknown)", 500, null],
+    ["protein exactly 1 g", 1, null],
+    ["protein just under 1 g", 0.9, 0],
+  ])("a 0 for potassium or phosphorus with %s", (_case, protein_g, kept) => {
+    const [estimate] = toEstimates(
       {
         ...mung,
         variants: [
-          { state: "dry", portionGrams: 50, per100g: COOKED },
-          { state: "cooked", portionGrams: 200, per100g: DRY },
+          {
+            state: "as_eaten",
+            portionGrams: null,
+            per100g: per100g({ kcal: 50, protein_g, potassium_mg: 0, phosphorus_mg: 0 }),
+          },
         ],
       },
       "web"
     );
-    expect(swapped).toEqual([]);
+    expect(estimate.per100g.potassium_mg).toBe(kept);
+    expect(estimate.per100g.phosphorus_mg).toBe(kept);
+  });
 
-    const copied = toEstimates(
+  const forms = (dry: ReturnType<typeof per100g>, cooked: ReturnType<typeof per100g>, asEaten = false) =>
+    toEstimates(
       {
         ...mung,
         variants: [
-          { state: "dry", portionGrams: 50, per100g: COOKED },
-          { state: "cooked", portionGrams: 200, per100g: COOKED },
-          { state: "as_eaten", portionGrams: 200, per100g: COOKED },
+          { state: "dry", portionGrams: 50, per100g: dry },
+          { state: "cooked", portionGrams: 200, per100g: cooked },
+          ...(asEaten ? [{ state: "as_eaten" as const, portionGrams: 200, per100g: cooked }] : []),
         ],
       },
       "web"
     );
-    // The as-eaten form is not part of the comparison and stays.
-    expect(copied.map((e) => e.state)).toEqual(["as_eaten"]);
+
+  test("dry and cooked swapped, or the dry values copied into both: both dropped", () => {
+    expect(forms(COOKED, DRY)).toEqual([]);
+    expect(forms(DRY, DRY)).toEqual([]);
+    // An as-eaten form is not part of the comparison and stays.
+    expect(forms(COOKED, DRY, true).map((e) => e.state)).toEqual(["as_eaten"]);
+  });
+
+  test("a 'dry' form with no dry good's energy is dropped and the cooked one kept", () => {
+    // Cooked values copied into the dry form: showing them as dry would be about 3x too low.
+    expect(forms(COOKED, COOKED).map((e) => e.state)).toEqual(["cooked"]);
+    // Raw potato against boiled: both real, but "dry" is the wrong label for it.
+    const rawPotato = per100g({ kcal: 77, protein_g: 2, potassium_mg: 425, phosphorus_mg: 57 });
+    const boiledPotato = per100g({ kcal: 87, protein_g: 1.9, potassium_mg: 379, phosphorus_mg: 44 });
+    const kept = forms(rawPotato, boiledPotato);
+    expect(kept.map((e) => e.state)).toEqual(["cooked"]);
+    expect(kept[0].per100g.potassium_mg).toBe(379);
+  });
+
+  test("right energy but potassium copied between the forms: potassium is unknown in both, the rest stays", () => {
+    const [dry, cooked] = forms(DRY, { ...COOKED, potassium_mg: DRY.potassium_mg });
+    expect([dry.state, cooked.state]).toEqual(["dry", "cooked"]);
+    expect(dry.per100g.potassium_mg).toBeNull();
+    expect(cooked.per100g.potassium_mg).toBeNull();
+    expect(dry.per100g.phosphorus_mg).toBe(367);
+    expect(cooked.per100g.phosphorus_mg).toBe(99);
+    expect(dry.per100g.kcal).toBe(347);
+
+    // The same for phosphorus, and for the cooked value copied into the dry form.
+    const [dry2, cooked2] = forms({ ...DRY, phosphorus_mg: COOKED.phosphorus_mg }, COOKED);
+    expect(dry2.per100g.phosphorus_mg).toBeNull();
+    expect(cooked2.per100g.phosphorus_mg).toBeNull();
+    expect(dry2.per100g.potassium_mg).toBe(1246);
   });
 
   test("the comparison falls back to potassium when energy is missing, and passes when nothing is comparable", () => {
@@ -250,11 +294,53 @@ describe("statedStateOf", () => {
     ["બાફેલા મગ", "cooked"],
     ["કાચા ચણા", "dry"],
     ["उबले चने", "cooked"],
+    ["steamed rice", "cooked"],
+    ["bafeli dal", "cooked"],
+    ["bafyu", "cooked"],
+    ["randhela chokha", "cooked"],
+    ["ubla chana", "cooked"],
+    ["ubale chane", "cooked"],
+    ["pakavela mag", "cooked"],
+    ["pakaya chawal", "cooked"],
+    ["paka hua chawal", "cooked"],
+    ["dried peas", "dry"],
+    ["kachi dal", "dry"],
+    ["kachcha chana", "dry"],
+    ["suka vatana", "dry"],
+    ["sukha chana", "dry"],
+    ["sookha chana", "dry"],
+    ["રાંધેલા ચોખા", "cooked"],
+    ["પકાવેલા મગ", "cooked"],
+    ["સૂકા વટાણા", "dry"],
+    ["કાચી દાળ", "dry"],
+    ["उबला चना", "cooked"],
+    ["पका हुआ चावल", "cooked"],
+    ["कच्चा चना", "dry"],
+    ["सूखे मटर", "dry"],
     // Both words: the text does not settle it.
     ["dry or cooked lentils", null],
+    // A negation or qualifier: the list cannot tell what it means, so the user is asked.
+    ["rice not cooked", null],
+    ["un-cooked rice", null],
+    ["un cooked rice", null],
+    ["non-cooked dal", null],
+    ["half cooked rice", null],
+    ["half-boiled chana", null],
+    ["pre-cooked rice", null],
+    ["rice to be cooked", null],
+    ["rice before boiled", null],
+    ["not dry lentils", null],
+    ["bina bafela mag", null],
+    ["bafela vagar mag", null],
+    ["બાફ્યા વગર બાફેલા મગ", null],
+    ["बिना उबला चना", null],
+    ["अधपका चावल", null],
     // A word that only contains one of the words is not that word.
     ["strawberry", null],
     ["drywall", null],
+    ["parboiled rice", null],
+    ["undercooked rice", null],
+    ["notebook cooked rice", "cooked"],
   ])("%s → %s", (text, state) => {
     expect(statedStateOf(text)).toBe(state);
   });
@@ -302,6 +388,12 @@ describe("preselectedIndex", () => {
     expect(preselectedIndex(asEaten, null)).toBe(0);
     expect(preselectedIndex(asEaten, "cooked")).toBe(0);
     expect(preselectedIndex(asEaten, "dry")).toBeNull();
+  });
+  test("a lone as-eaten estimate left over from an answer that also reported dry or cooked is asked about", () => {
+    expect(preselectedIndex(asEaten, null, true)).toBeNull();
+    expect(preselectedIndex(asEaten, "cooked", true)).toBeNull();
+    // A named form that exists is still the one to start on.
+    expect(preselectedIndex(two, "cooked", true)).toBe(1);
   });
   test("no estimates: nothing", () => {
     expect(preselectedIndex([], "cooked")).toBeNull();
@@ -401,6 +493,103 @@ describe("lookupNutrition", () => {
     // The log names the failure kind only: never the typed text or the answer.
     expect(warn).toHaveBeenCalledWith(expect.any(String), kind);
     warn.mockRestore();
+  });
+
+  test("the as-eaten form of an answer whose dry and cooked forms were dropped is not started on", async () => {
+    fetchMock.mockResolvedValueOnce(response(200, groundedBody(NOTES, SEARCHED))).mockResolvedValueOnce(
+      response(
+        200,
+        jsonBody({
+          ...mung,
+          variants: [
+            { state: "dry", portionGrams: 50, per100g: COOKED },
+            { state: "cooked", portionGrams: 200, per100g: DRY },
+            { state: "as_eaten", portionGrams: 200, per100g: COOKED },
+          ],
+        })
+      )
+    );
+    const result = await new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" });
+    expect(result.estimates.map((e) => e.state)).toEqual(["as_eaten"]);
+    expect(result.preselected).toBeNull();
+  });
+
+  test.each([
+    ["a blocked prompt", () => response(200, { promptFeedback: { blockReason: "SAFETY" } }), "blocked"],
+    ["a blocked answer", () => response(200, { candidates: [{ finishReason: "SAFETY" }] }), "blocked"],
+    ["no candidates", () => response(200, { candidates: [] }), "blocked"],
+    ["an empty answer", () => response(200, groundedBody("  ")), "invalid_response"],
+    [
+      "an answer cut off (MAX_TOKENS)",
+      () => response(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "347" }] } }] }),
+      "truncated",
+    ],
+  ])("a search that returns %s falls back to one ungrounded call", async (_case, searchAnswer, kind) => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(searchAnswer()).mockResolvedValueOnce(response(200, jsonBody(mung)));
+    const result = await new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentBody(0)).toHaveProperty("tools");
+    expect(sentBody(1)).not.toHaveProperty("tools");
+    expect(sentBody(1).contents[0].parts[0].text).toMatch(/from what you know/);
+    expect(result).toMatchObject({ basis: "memory", sources: [], searchSuggestionHtml: null });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), kind);
+    warn.mockRestore();
+  });
+
+  test("a search that times out is not sent again and falls back to one ungrounded call", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    fetchMock
+      .mockRejectedValueOnce(Object.assign(new Error("The operation timed out"), { name: "TimeoutError" }))
+      .mockResolvedValueOnce(response(200, jsonBody(mung)));
+    const result = await new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentBody(1)).not.toHaveProperty("tools");
+    expect(result.basis).toBe("memory");
+    expect(warn).toHaveBeenCalledWith(expect.any(String), "timeout");
+    warn.mockRestore();
+  });
+
+  test("a failure that is not an AiError is thrown as it is, with no second call", async () => {
+    const bug = new TypeError("not an AiError");
+    const grounded = jest.spyOn(geminiClient, "generateGroundedText").mockRejectedValueOnce(bug);
+    await expect(new NutritionLookupService().lookupNutrition({ text: "x y", language: "en" })).rejects.toBe(bug);
+    expect(fetchMock).not.toHaveBeenCalled();
+    grounded.mockRestore();
+  });
+
+  test("the billed search is sent at most 1 + lookupMaxRetries times, and each call has its own timeout", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const timeout = jest.spyOn(AbortSignal, "timeout");
+    fetchMock.mockImplementation(async (_url, init) =>
+      "tools" in JSON.parse(init.body as string)
+        ? response(500, { error: { status: "INTERNAL" } })
+        : response(200, jsonBody(mung))
+    );
+    await new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" });
+    const searches = fetchMock.mock.calls.filter((call) => "tools" in JSON.parse(call[1].body as string));
+    expect(searches).toHaveLength(1 + config.gemini.lookupMaxRetries);
+    expect(fetchMock).toHaveBeenCalledTimes(searches.length + 1);
+    // The search waits its own, longer time; the second call its own, shorter one.
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([
+      ...searches.map(() => config.gemini.lookupTimeoutMs),
+      config.gemini.lookupExtractTimeoutMs,
+    ]);
+    expect(config.gemini.lookupExtractTimeoutMs).toBeLessThan(config.gemini.lookupTimeoutMs);
+    timeout.mockRestore();
+    warn.mockRestore();
+  });
+
+  test("the extraction call is retried at most lookupMaxRetries times", async () => {
+    fetchMock.mockImplementation(async (_url, init) =>
+      "tools" in JSON.parse(init.body as string)
+        ? response(200, groundedBody(NOTES, SEARCHED))
+        : response(500, { error: { status: "INTERNAL" } })
+    );
+    await expect(
+      new NutritionLookupService().lookupNutrition({ text: "split mung beans", language: "en" })
+    ).rejects.toMatchObject({ kind: "server" });
+    expect(fetchMock).toHaveBeenCalledTimes(1 + 1 + config.gemini.lookupMaxRetries);
   });
 
   test("a rate limit on the fallback as well is thrown as rate_limit", async () => {

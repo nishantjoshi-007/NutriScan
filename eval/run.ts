@@ -400,7 +400,9 @@ async function main(): Promise<void> {
   // The AI layer that fills label gaps on the barcode flow (D-060): production prompt, schema and client.
   const { default: labelEstimate } = await import("../src/services/labelEstimateService");
   // The typed "Ask AI" lookup (D-061): production prompts, schema and client; two calls, the first with Google Search.
-  const { default: nutritionLookup } = await import("../src/services/nutritionLookupService");
+  // A new instance per lookup: the service keeps the search notes of a failed extraction for the next
+  // attempt on the same text, which would make run 2 of an item depend on run 1.
+  const { NutritionLookupService } = await import("../src/services/nutritionLookupService");
 
   const scratch = args.dryRun ? mkdtempSync(join(tmpdir(), "nutriscan-eval-")) : null;
   const placeholderPhoto = (): string => {
@@ -496,7 +498,9 @@ async function main(): Promise<void> {
         await timed({ ...base, flow: "lookup_text", requestedWeightG: null }, async () => ({
           nutrition: null,
           weightEstimate: null,
-          lookup: toLookupRecord(await nutritionLookup.lookupNutrition({ text: query, language: args.lang })),
+          lookup: toLookupRecord(
+            await new NutritionLookupService().lookupNutrition({ text: query, language: args.lang })
+          ),
         }))
       );
     }

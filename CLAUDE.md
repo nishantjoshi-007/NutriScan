@@ -209,7 +209,10 @@ screens and Phase 4 adds the validation layer.
   with the numbers and chosen by the user; never preselect it unless the typed text states it (D-061).
   The app reads that from the text itself (`statedStateOf`, a fixed word list), never from the model;
   a lone dry or cooked estimate is offered for the user to confirm, not used. A dry and a cooked
-  estimate that are not about threefold apart are both dropped (`MIN_DRY_TO_COOKED`).
+  estimate are checked against each other (`reconcileForms`, `MIN_DRY_TO_COOKED`): energy not
+  clearly apart drops the dry one, and the cooked one too when either looks like a dry good; a
+  mineral not clearly apart is unknown in both. Potassium or phosphorus of 0 is unknown unless the
+  food is known to have almost no protein.
 - A barcode product's values each carry a source (`NutrientSource`): `label` → `off_estimate` (Open
   Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
   or a web search for the product's own nutrition facts) → `ai_guess` (no ingredient list and no web

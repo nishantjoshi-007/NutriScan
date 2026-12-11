@@ -320,10 +320,12 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     mockLookup.mockResolvedValue({ ...lookup, estimates: [], preselected: null });
     const navigation = makeNavigation();
     const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
-    expect(await screen.findByText("NutriScan couldn’t find a dish for what you typed.")).toBeTruthy();
+    // The food was named; it is the numbers that were not found, and the user has already typed.
+    expect(await screen.findByText("The AI found no numbers for “split mung beans”.")).toBeTruthy();
+    expect(screen.queryByText("Type the name instead")).toBeNull();
     expect(navigation.replace).not.toHaveBeenCalled();
     // Back to the search already under this screen, not a second copy on top of it.
-    await fireEvent.press(screen.getByText("Type the name instead"));
+    await fireEvent.press(screen.getByText("Change what you typed"));
     expect(navigation.popTo).toHaveBeenCalledWith("TextSearch");
     expect(navigation.navigate).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByText("Back"));
@@ -335,7 +337,7 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     const navigation = makeNavigation();
     const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
     expect(await screen.findByText(i18n.t("ai.errors.timeout"))).toBeTruthy();
-    expect(screen.getByText("The check didn’t go through; please try again.")).toBeTruthy();
+    expect(screen.getByText("The lookup didn’t go through; please try again.")).toBeTruthy();
     expect(screen.getByText("Back")).toBeTruthy();
     expect(navigation.replace).not.toHaveBeenCalled();
 
@@ -353,7 +355,7 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     expect(screen.getByTestId("confirm-offline-notice")).toHaveTextContent(
       "Asking AI needs a connection. What you typed stays here; it is looked up by itself when you’re back online."
     );
-    expect(screen.getByLabelText("Check this dish").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByLabelText("Ask AI").props.accessibilityState).toMatchObject({ disabled: true });
     expect(mockLookup).not.toHaveBeenCalled();
 
     mockOnline = true;
@@ -377,6 +379,58 @@ describe("<ConfirmScreen /> from typed text (Ask AI lookup)", () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("Portion", expect.any(Object)));
     // One lookup, one billed search.
     expect(mockLookup).toHaveBeenCalledTimes(1);
+  });
+
+  test("an answer that arrives after the screen is gone is dropped", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    await screen.unmount();
+    await act(async () => answer(lookup));
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  test("a failure that arrives after the screen is gone is dropped too", async () => {
+    let fail: (error: unknown) => void = () => {};
+    mockLookup.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    const navigation = makeNavigation();
+    const screen = await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    await screen.unmount();
+    await act(async () => fail(new AiError("timeout", "timed out")));
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  test("a language switch during the lookup starts it again; only the second answer is used", async () => {
+    let answerFirst: (value: unknown) => void = () => {};
+    let answerSecond: (value: unknown) => void = () => {};
+    mockLookup
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (answerSecond = resolve)));
+    const navigation = makeNavigation();
+    await render(<ConfirmScreen navigation={navigation} route={routeOf(typed)} />);
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await i18n.changeLanguage("gu");
+    });
+    await waitFor(() => expect(mockLookup).toHaveBeenCalledTimes(2));
+    expect(mockLookup).toHaveBeenLastCalledWith({ text: "split mung beans", language: "gu" });
+
+    // The English answer comes in late: it belongs to a run that was replaced.
+    await act(async () => answerFirst({ ...lookup, dishNameEn: "First answer" }));
+    expect(navigation.replace).not.toHaveBeenCalled();
+
+    await act(async () => answerSecond({ ...lookup, dishNameGu: "મગની દાળ" }));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(navigation.replace.mock.calls[0][1]).toMatchObject({
+      dishName: "Split mung beans",
+      aiLookup: { dishNameGu: "મગની દાળ" },
+    });
   });
 
   test("a connection that drops during the lookup goes back to waiting, not to an error", async () => {
