@@ -135,7 +135,8 @@ describe("barcodeService.lookup", () => {
     expect(product.category).toBe("Breakfast cereals");
     // Base E-numbers only, once each: what the phosphate check reads.
     expect(product.additiveCodes).toEqual(["E340", "E160"]);
-    expect(additiveCheckText(product)).toEqual(["E340, E160"]);
+    // No ingredient list: only the phosphate code is kept, so the flag can be raised but never read "none listed".
+    expect(additiveCheckText(product)).toEqual(["E340"]);
   });
 
   test("odd tag fields are ignored, never an error", () => {
@@ -144,10 +145,14 @@ describe("barcodeService.lookup", () => {
     expect(categoryOf(["en:cheeses<script>"])).toBeNull();
     expect(additiveCodesOf({ a: 1 })).toEqual([]);
     expect(additiveCodesOf(["en:e12", "en:e12345", "e340"])).toEqual([]);
-    expect(additiveCheckText({ ingredientsText: "Milk, salt", additiveCodes: ["E339"] })).toEqual([
+    expect(additiveCheckText({ ingredientsText: "Milk, salt", additiveCodes: ["E339", "E330"] })).toEqual([
       "Milk, salt",
-      "E339",
+      "E339, E330",
     ]);
+    // Codes without a phosphate and no ingredient list: nothing to check, so the flag stays unknown.
+    expect(additiveCheckText({ ingredientsText: null, additiveCodes: ["E330", "E160"] })).toEqual([]);
+    expect(additiveCheckText({ ingredientsText: "  ", additiveCodes: ["E330"] })).toEqual([]);
+    expect(additiveCheckText({ ingredientsText: null, additiveCodes: ["E330", "E451"] })).toEqual(["E451"]);
   });
 
   test("sends OFF's custom User-Agent and asks only for the fields it reads", async () => {

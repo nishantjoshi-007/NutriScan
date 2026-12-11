@@ -151,15 +151,15 @@ function Failed(props: { onBack: () => void; onRetry: () => void; title: string;
   );
 }
 
-/** Nothing to go on with: one sentence, "Type the name instead" and Back. */
-function NothingFound(props: { onBack: () => void; onType: () => void; title: string }) {
+/** Nothing to go on with: one sentence, a way to type the name (`typeLabel`) and Back. */
+function NothingFound(props: { onBack: () => void; onType: () => void; title: string; typeLabel: string }) {
   const { t } = useTranslation();
   return (
     <Screen header={<ScreenHeader onBack={props.onBack} />} scroll={false} testID="confirm-empty">
       <EmptyState
         symbol="bowl"
         title={props.title}
-        action={{ label: t("confirm.typeInstead"), onPress: props.onType }}
+        action={{ label: props.typeLabel, onPress: props.onType }}
         secondaryAction={{ label: t("common.back"), onPress: props.onBack }}
       />
     </Screen>
@@ -224,7 +224,12 @@ function TypedLookup({ navigation, query }: { navigation: Navigation; query: str
   }
   if (lookup && lookup.estimates.length === 0) {
     return (
-      <NothingFound onBack={goBack} onType={() => navigation.popTo("TextSearch")} title={t("confirm.emptyText")} />
+      <NothingFound
+        onBack={goBack}
+        onType={() => navigation.popTo("TextSearch")}
+        title={t("confirm.emptyText", { query })}
+        typeLabel={t("confirm.changeText")}
+      />
     );
   }
   if (phase.kind === "pending" && !online) {
@@ -329,7 +334,14 @@ function PhotoConfirm({ navigation, photoUri }: { navigation: Navigation; photoU
   const choices: DishCandidate[] = aiOnly ? (modelCandidate && estimate ? [modelCandidate] : []) : tableCandidates;
 
   if (choices.length === 0) {
-    return <NothingFound onBack={goBack} onType={typeInstead} title={t("confirm.emptyPhoto")} />;
+    return (
+      <NothingFound
+        onBack={goBack}
+        onType={typeInstead}
+        title={t("confirm.emptyPhoto")}
+        typeLabel={t("confirm.typeInstead")}
+      />
+    );
   }
 
   const nameOf = (c: DishCandidate) => localNames(c, language).name;

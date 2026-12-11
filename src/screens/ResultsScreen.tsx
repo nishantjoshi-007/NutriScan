@@ -149,7 +149,8 @@ function isV2(params: ResultsParams): boolean {
  * A typed "Ask AI" estimate (D-061) says how the AI got its numbers (`modelEstimate.basis`: a web
  * search or its own knowledge) and which form of the food they describe (`modelEstimate.state`). Both
  * are saved inside the stored estimate, so a history item reads the same. The sources and Google's
- * search chip (`webSources`, `searchSuggestionHtml`) come with a fresh answer only and are never stored.
+ * search chip (`webSources`, `searchSuggestionHtml`) come with a fresh answer only and are never stored;
+ * a barcode product whose gap estimate searched the web (D-062) brings the same two.
  */
 export default function ResultsScreen({ navigation, route }: ScreenProps<"Results">) {
   const { t } = useTranslation();
@@ -461,7 +462,7 @@ export default function ResultsScreen({ navigation, route }: ScreenProps<"Result
               {t(formLineKey)}
             </AppText>
           ) : null}
-          {numbers === "model" ? (
+          {numbers === "model" || numbers === "label" ? (
             <WebSources
               sources={params.webSources}
               searchSuggestionHtml={params.searchSuggestionHtml}

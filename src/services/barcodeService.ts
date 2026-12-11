@@ -75,6 +75,7 @@ import { logger } from "../utils/logger";
 import fdcBrandedService, { type FdcBrandedFood } from "./fdcBrandedService";
 import { config } from "../config";
 import type { NutrientSource } from "../types/analysis";
+import { phosphateAdditiveFlag } from "../utils/verdict";
 import {
   MACRO_KEYS,
   MACRO_SUM_MAX_G,
@@ -416,13 +417,18 @@ export function additiveCodesOf(tags: unknown): string[] {
 /**
  * The text the phosphate-additive check reads (`phosphateAdditiveFlag`): the ingredient list, then
  * the additive codes OFF parsed, so a phosphate OFF recognised counts even when the printed list
- * names it in a way the app's own pattern misses. Empty when the product has neither.
+ * names it in a way the app's own pattern misses. Without an ingredient list only phosphate codes are
+ * kept: codes can say "present", never "none listed". Empty (flag unknown) otherwise.
  */
 export function additiveCheckText(product: Pick<BarcodeProduct, "ingredientsText" | "additiveCodes">): string[] {
-  const parts: string[] = [];
-  if (product.ingredientsText) parts.push(product.ingredientsText);
-  if (product.additiveCodes.length > 0) parts.push(product.additiveCodes.join(", "));
-  return parts;
+  const ingredients = product.ingredientsText?.trim();
+  if (ingredients) {
+    return product.additiveCodes.length > 0 ? [ingredients, product.additiveCodes.join(", ")] : [ingredients];
+  }
+  // No ingredient list: the codes can only raise the flag. Without a phosphate code the answer stays
+  // "unknown", never "none listed", because the app holds no list to say that from.
+  const phosphate = product.additiveCodes.filter((code) => phosphateAdditiveFlag(code) === "present");
+  return phosphate.length > 0 ? [phosphate.join(", ")] : [];
 }
 
 export interface LookupOptions {

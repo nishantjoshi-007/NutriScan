@@ -130,7 +130,6 @@ beforeEach(async () => {
     per100g: input.per100g,
     status: "failed",
     requestedKeys: [],
-    basis: null,
     sources: [],
     searchSuggestionHtml: null,
   }));
@@ -411,7 +410,6 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
               },
               status: "estimated",
               requestedKeys: ["phosphorus_mg", "magnesium_mg"],
-              basis: "ai_estimate",
               sources: [],
               searchSuggestionHtml: null,
             });
@@ -466,7 +464,6 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
       per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_estimate" } },
       status: "estimated",
       requestedKeys: ["phosphorus_mg", "magnesium_mg"],
-      basis: "ai_estimate",
       sources: ["kraftheinz.com"],
       searchSuggestionHtml: '<div class="chip">kraft singles</div>',
     }));
@@ -503,7 +500,6 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
       per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_guess" } },
       status: "estimated",
       requestedKeys: ["phosphorus_mg", "magnesium_mg"],
-      basis: "ai_guess",
       sources: [],
       searchSuggestionHtml: null,
     }));
@@ -520,12 +516,36 @@ describe("<BarcodeScreen /> gaps estimated (D-060)", () => {
     expect(screen.queryByTestId("barcode-web-sources")).toBeNull();
     expect(screen.queryByTestId("barcode-search-suggestion")).toBeNull();
     expect(screen.queryByTestId("barcode-details")).toBeNull();
+    // The phosphate code alone raises the flag.
+    expect(screen.getByTestId("barcode-additive-present")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-additive-unknown")).toBeNull();
 
     await fireEvent.press(screen.getByText("Use this"));
     const params = navigation.navigate.mock.calls[0][1];
     expect(params.modelEstimate.per100gSources.phosphorus_mg).toBe("ai_guess");
     expect(params.modelEstimate.ingredients).toEqual(["E339"]);
     expect(params).not.toHaveProperty("webSources");
+  });
+
+  test("no ingredient list and no phosphate code (E330 only): the additive flag stays unknown, never 'none listed'", async () => {
+    mockLookup.mockResolvedValueOnce(product(cheeseValues, { ingredientsText: null, additiveCodes: ["E330"] }));
+    const navigation = makeNavigation();
+    const screen = await render(<BarcodeScreen navigation={navigation} route={route} />);
+    await scan("0021000604113");
+    expect(await screen.findByTestId("barcode-additive-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("barcode-additive-absent")).toBeNull();
+    expect(screen.queryByTestId("barcode-additive-present")).toBeNull();
+    await fireEvent.press(await screen.findByText("Use this"));
+    expect(navigation.navigate.mock.calls[0][1].modelEstimate.ingredients).toEqual([]);
+  });
+
+  test("a product with only a name still gets the estimate (the gate reads the same input as the call)", async () => {
+    mockLookup.mockResolvedValueOnce(product(cheeseValues, { brand: null, ingredientsText: null }));
+    const screen = await render(<BarcodeScreen navigation={makeNavigation()} route={route} />);
+    await scan("0021000604113");
+    await screen.findByTestId("barcode-found");
+    await waitFor(() => expect(mockFillGaps).toHaveBeenCalledTimes(1));
+    expect(mockFillGaps.mock.calls[0][0]).toMatchObject({ productName: "American slices", brand: null });
   });
 
   test("no phosphate additive: an estimated phosphorus has no 'may be higher' note", async () => {
@@ -599,7 +619,6 @@ describe("<BarcodeScreen /> one estimate per product, Use this waits", () => {
               per100g: { ...input.per100g, phosphorus_mg: { amount: 820, source: "ai_estimate" } },
               status: "estimated",
               requestedKeys: ["phosphorus_mg", "magnesium_mg"],
-              basis: "ai_estimate",
               sources: [],
               searchSuggestionHtml: null,
             });

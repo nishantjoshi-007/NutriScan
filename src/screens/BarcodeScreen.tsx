@@ -13,7 +13,7 @@ import barcodeService, {
   type BarcodeProduct,
 } from "../services/barcodeService";
 import WebSources from "../components/WebSources";
-import labelEstimateService, { needsAiEstimate } from "../services/labelEstimateService";
+import labelEstimateService, { needsAiEstimate, type LabelEstimateInput } from "../services/labelEstimateService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useCameraZoom } from "../hooks/useCameraZoom";
 import { logger } from "../utils/logger";
@@ -420,6 +420,20 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
 }
 
 /** What the estimate's web search drew on: site names and Google's search chip. */
+/** What the AI estimate is given about a product: one mapping for the gate and for the call. */
+function estimateInputOf(product: BarcodeProduct): LabelEstimateInput {
+  return {
+    productName: product.name,
+    brand: product.brand,
+    ingredientsText: product.ingredientsText,
+    code: product.code,
+    category: product.category,
+    quantityText: product.quantityText,
+    additiveCodes: product.additiveCodes,
+    per100g: product.per100g,
+  };
+}
+
 interface WebAnswer {
   sources: string[];
   searchSuggestionHtml: string | null;
@@ -474,7 +488,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
    * Adjusted during render (React's "storing information from previous renders"), not in an effect.
    */
   const [estimateFor, setEstimateFor] = useState<string | null>(null);
-  if (online && estimateFor !== product.code && needsAiEstimate(product)) setEstimateFor(product.code);
+  if (online && estimateFor !== product.code && needsAiEstimate(estimateInputOf(product))) setEstimateFor(product.code);
   /** Ref guard: one call per product even if the effect runs again (dev double effects, re-renders). */
   const startedFor = useRef<string | null>(null);
   /** False once the view is gone (Scan again, Back): a late answer is dropped. */
@@ -492,16 +506,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
     startedFor.current = product.code;
     const code = product.code;
     const run = async () => {
-      const result = await labelEstimateService.fillGaps({
-        productName: product.name,
-        brand: product.brand,
-        ingredientsText: product.ingredientsText,
-        code: product.code,
-        category: product.category,
-        quantityText: product.quantityText,
-        additiveCodes: product.additiveCodes,
-        per100g: product.per100g,
-      });
+      const result = await labelEstimateService.fillGaps(estimateInputOf(product));
       const web =
         result.sources.length > 0 || result.searchSuggestionHtml
           ? { sources: result.sources, searchSuggestionHtml: result.searchSuggestionHtml }
