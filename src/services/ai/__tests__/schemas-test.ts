@@ -1,3 +1,4 @@
+import { z } from "zod";
 import nutritionFixture from "./fixtures/nutrition-rice-100g.json";
 import imageFixture from "./fixtures/image-response.json";
 import { textFromResponse } from "../geminiClient";
@@ -39,6 +40,14 @@ describe("toGeminiResponseSchema", () => {
     for (const schema of [search, details]) {
       expect(JSON.stringify(schema)).not.toContain(String(Number.MAX_SAFE_INTEGER));
     }
+  });
+
+  test("an integer with no bound of its own goes out with none; a bound it sets is the only one sent", () => {
+    const props = (schema: z.ZodType) =>
+      (toGeminiResponseSchema(schema) as { properties: Record<string, unknown> }).properties;
+    expect(props(z.object({ n: z.number().int() })).n).toEqual({ type: "integer" });
+    expect(props(z.object({ n: z.number().int().max(5) })).n).toEqual({ type: "integer", maximum: 5 });
+    expect(props(z.object({ n: z.number().int().min(-5) })).n).toEqual({ type: "integer", minimum: -5 });
   });
 
   test("recipe search asks for nullable per-serving mg amounts, no levels; unit descriptions survive", () => {
