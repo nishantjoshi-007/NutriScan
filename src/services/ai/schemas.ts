@@ -187,23 +187,15 @@ export type RecipeDetailsResponse = z.infer<typeof RecipeDetailsResponseSchema>;
 // used only when the food table has no match, and every one of them may be null ("not sure").
 
 /**
- * Per-100 g estimate value: null when the model is unsure. The upper bounds are physical limits per
- * 100 g (energy of pure fat, 100 g of anything, 100 g = 100,000 mg of a mineral), not plausibility
- * checks: a value above them is a broken answer, and the whole response is rejected.
+ * The nine per-100 g values every estimate carries, built in one place so the keys, units and
+ * physical limits cannot drift between the recognition, label and lookup responses. Each value is
+ * null when the model is unsure. The upper bounds are physical limits per 100 g (energy of pure fat,
+ * 100 g of anything, 100 g = 100,000 mg of a mineral), not plausibility checks: a value above them is
+ * a broken answer, and the whole response is rejected. `about` finishes each value's description
+ * ("<unit> <about>"): what the 100 g are of, and when to answer null.
  */
-const per100 = (unit: string, max: number) =>
-  z
-    .number()
-    .min(0)
-    .max(max)
-    .nullable()
-    .describe(`${unit} per 100 g of the food as eaten, or null when you are not sure`);
-
-/**
- * The nine per-100 g values every estimate carries, built from one value schema so the keys, units and
- * physical limits cannot drift between the recognition, label and lookup responses.
- */
-function per100gObject<V extends z.ZodType>(value: (unit: string, max: number) => V) {
+function per100gObject(about: string) {
+  const value = (unit: string, max: number) => z.number().min(0).max(max).nullable().describe(`${unit} ${about}`);
   return z.object({
     kcal: value("kilocalories (kcal)", 900),
     protein_g: value("grams (g) of protein", 100),
@@ -218,24 +210,18 @@ function per100gObject<V extends z.ZodType>(value: (unit: string, max: number) =
 }
 
 /** Keys and units match `ModelEstimatePer100g` in src/types/analysis.ts and the food table columns. */
-export const ModelEstimatePer100gSchema = per100gObject(per100);
+export const ModelEstimatePer100gSchema = per100gObject(
+  "per 100 g of the food as eaten, or null when you are not sure"
+);
 
 /**
  * Barcode gaps (D-060): the model's estimate, per 100 g of the product as sold, of the values the
  * label and Open Food Facts left empty. Same keys, units and physical limits as the recognition
  * estimate; every value may be null ("the ingredients do not support an estimate").
  */
-const labelPer100 = (unit: string, max: number) =>
-  z
-    .number()
-    .min(0)
-    .max(max)
-    .nullable()
-    .describe(
-      `${unit} per 100 g of the product as sold, estimated from its ingredient list; null when the ingredients do not support an estimate`
-    );
-
-export const LabelEstimatePer100gSchema = per100gObject(labelPer100);
+export const LabelEstimatePer100gSchema = per100gObject(
+  "per 100 g of the product as sold, estimated from its ingredient list; null when the ingredients do not support an estimate"
+);
 export type LabelEstimateKey = keyof z.infer<typeof LabelEstimatePer100gSchema>;
 
 /**
@@ -288,14 +274,6 @@ export type RecognitionResponse = z.infer<typeof RecognitionResponseSchema>;
 /** Matches `FoodState` in src/types/analysis.ts. */
 export const FoodStateSchema = z.enum(["dry", "cooked", "as_eaten"]);
 
-const lookupPer100 = (unit: string, max: number) =>
-  z
-    .number()
-    .min(0)
-    .max(max)
-    .nullable()
-    .describe(`${unit} per 100 g of the food in this state, or null when it was not found`);
-
 const LookupVariantSchema = z.object({
   state: FoodStateSchema.describe(
     "dry: raw and uncooked, as sold dry. cooked: the same food cooked plain (boiled or steamed, nothing added). as_eaten: a prepared dish, or a food eaten as it is"
@@ -307,7 +285,7 @@ const LookupVariantSchema = z.object({
     .describe(
       "Weight in grams (g) of one typical home serving in this state, or of the amount the user typed; null when unknown"
     ),
-  per100g: per100gObject(lookupPer100),
+  per100g: per100gObject("per 100 g of the food in this state, or null when it was not found"),
 });
 
 /** Field order puts what the food is before its numbers. */
