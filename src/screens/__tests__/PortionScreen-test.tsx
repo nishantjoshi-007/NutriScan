@@ -597,7 +597,7 @@ describe("<PortionScreen /> typed Ask AI lookup (D-061)", () => {
     });
     expect(await screen.findByText("AI estimate, not verified")).toBeTruthy();
     expect(
-      screen.getByText("The web search didn’t answer, so these numbers are the AI’s own estimate. Treat them as rough.")
+      screen.getByText("These numbers are the AI’s own estimate, not from a web source. Treat them as rough.")
     ).toBeTruthy();
     expect(screen.queryByText("AI estimate from web sources, not verified")).toBeNull();
     expect(screen.queryByTestId("portion-web-sources")).toBeNull();
