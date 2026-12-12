@@ -211,7 +211,13 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
             webSources: aiLookup.sources,
             searchSuggestionHtml: aiLookup.searchSuggestionHtml,
           }
-        : {}),
+        : route.params.webSources || route.params.searchSuggestionHtml
+          ? {
+              // A barcode whose gap estimate searched the web (D-062): the same two, not stored either.
+              webSources: route.params.webSources,
+              searchSuggestionHtml: route.params.searchSuggestionHtml,
+            }
+          : {}),
     });
   };
 
@@ -320,14 +326,12 @@ export default function PortionScreen({ navigation, route }: ScreenProps<"Portio
             testID="portion-source"
           />
         ) : null}
-        {aiLookup ? (
-          <WebSources
-            sources={aiLookup.sources}
-            searchSuggestionHtml={aiLookup.searchSuggestionHtml}
-            testIDPrefix="portion"
-            style={styles.web}
-          />
-        ) : null}
+        <WebSources
+          sources={aiLookup ? aiLookup.sources : route.params.webSources}
+          searchSuggestionHtml={aiLookup ? aiLookup.searchSuggestionHtml : route.params.searchSuggestionHtml}
+          testIDPrefix="portion"
+          style={styles.web}
+        />
         {formLineKey ? (
           <AppText variant="bodySmall" color="inkSecondary" style={styles.note} testID="portion-form-line">
             {t(formLineKey)}

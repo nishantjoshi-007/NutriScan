@@ -214,6 +214,13 @@ screens and Phase 4 adds the validation layer.
   mineral not clearly apart is unknown in both. Potassium or phosphorus of 0 is unknown unless the
   food is pure fat or pure sugar (fat or carbohydrate at least 95 g per 100 g): low protein or low
   energy proves nothing (fruit, juice, coffee).
+- A barcode product's values each carry a source (`NutrientSource`): `label` → `off_estimate` (Open
+  Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
+  or a web search for the product's own nutrition facts; without an ingredient list only a value whose
+  number is in the search notes) → `ai_guess` (no ingredient list and no web
+  page: name, brand and category only; shown as "Rough AI guess") → `unknown`. A lower layer never
+  replaces a higher one, every estimate shows "≈" with its source tag, and caps and the macro check
+  still apply (D-060, D-062).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with any answer the search call produced; the chip HTML is never stored (navigation params only) and
   source links are not kept at all (`sources` is site names).

@@ -263,6 +263,56 @@ describe("<PortionScreen /> estimates and labels", () => {
     );
   });
 
+  test("a barcode estimate that searched the web (D-062): sources and the chip show and go on to Results", async () => {
+    const navigation = makeNavigation();
+    const web = { webSources: ["kraftheinz.com"], searchSuggestionHtml: '<div class="chip">kraft singles</div>' };
+    const screen = await render(
+      <PortionScreen
+        navigation={navigation}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          suggestedGrams: 19,
+          modelEstimate: label,
+          source: "barcode",
+          barcode: "0021000604113",
+          ...web,
+        })}
+      />
+    );
+    expect(await screen.findByText("Sources: kraftheinz.com")).toBeTruthy();
+    expect(screen.getByTestId("portion-search-suggestion")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("portion-show"));
+    expect(navigation.navigate).toHaveBeenCalledWith("Results", expect.objectContaining({ source: "barcode", ...web }));
+  });
+
+  test("a rough guess (D-062) reads ≈ with 'Rough AI guess' on its card", async () => {
+    const guessed: ModelEstimate = {
+      ...label,
+      per100g: { ...label.per100g, phosphorus_mg: 820 },
+      per100gSources: { potassium_mg: "label", phosphorus_mg: "ai_guess", sodium_mg: "label" },
+    };
+    const screen = await render(
+      <PortionScreen
+        navigation={makeNavigation()}
+        route={routeOf({
+          foodId: null,
+          dishName: "American slices",
+          suggestedGrams: 19,
+          modelEstimate: guessed,
+          source: "barcode",
+          barcode: "0021000604113",
+        })}
+      />
+    );
+    expect((await screen.findByTestId("portion-phosphorus")).props.accessibilityLabel).toBe(
+      "Phosphorus, about 156 mg, Medium, Rough AI guess"
+    );
+    expect(screen.getByTestId("portion-phosphorus-source").props.children).toBe("Rough AI guess");
+    expect(screen.queryByTestId("portion-potassium-source")).toBeNull();
+  });
+
   test("a label with estimated values (D-060): ≈ and the source tag on those cards only, mixed source line", async () => {
     const mixed: ModelEstimate = {
       ...label,

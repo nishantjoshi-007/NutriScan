@@ -69,6 +69,12 @@ export interface PortionParams {
   modelEstimate?: ModelEstimate;
   /** A typed "Ask AI" answer: the estimate comes from `aiLookup.estimates` (the state the user picks), not `modelEstimate`. */
   aiLookup?: AiLookupParams;
+  /**
+   * Barcode only (D-062): the sites the gap estimate's web search drew on, and Google's search chip
+   * for it. Shown here and on Results; navigation params only, never stored.
+   */
+  webSources?: string[];
+  searchSuggestionHtml?: string | null;
   source: ResultsSource;
   /** The scanned code (source "barcode"), passed on to Results so the history item keeps it. */
   barcode?: string;
@@ -105,7 +111,10 @@ export interface ResultsParams {
   /** The photo the check started from, saved with the history item. */
   photoUri?: string;
   barcode?: string;
-  /** A fresh typed "Ask AI" answer (D-061): its sources and Google's search chip, shown but never stored. */
+  /**
+   * A fresh typed "Ask AI" answer (D-061), or a barcode product whose gap estimate searched the web
+   * (D-062): the sources and Google's search chip, shown but never stored.
+   */
   webSources?: string[];
   searchSuggestionHtml?: string | null;
 }

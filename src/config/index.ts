@@ -44,6 +44,8 @@ export const config = {
     explanationTimeoutMs: 20_000,
     /** Barcode gap estimate (D-060): the label numbers are already on screen, so it is not worth a long wait either. */
     labelEstimateTimeoutMs: 20_000,
+    /** The web search for a scanned product's own nutrition facts (D-062): optional, so a short wait and no retry. */
+    labelSearchTimeoutMs: 20_000,
     /** Per-request timeouts. Image requests are slower. */
     timeoutMs: 45_000,
     imageTimeoutMs: 60_000,

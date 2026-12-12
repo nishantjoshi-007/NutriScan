@@ -427,6 +427,7 @@
       "label": "પેકેટના લેબલ પરથી",
       "offEstimate": "સામગ્રી પરથી અંદાજ",
       "aiEstimate": "AI અંદાજ",
+      "aiGuess": "ફક્ત નામ પરથી AI ની અટકળ",
       "labelMixed_one": "લેબલ પરથી · {{count}} આંકડો અંદાજે",
       "labelMixed_other": "લેબલ પરથી · {{count}} આંકડા અંદાજે"
     },

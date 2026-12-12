@@ -1,7 +1,8 @@
 /**
  * Per-value sources for the barcode flow (D-060). A packaged food's per-100 g values are exact where
  * the label has them and estimated where it does not, in this order: label → Open Food Facts'
- * ingredient-based estimate → AI estimate from the ingredient list → unknown. Pure helpers shared by
+ * ingredient-based estimate → AI estimate (from the ingredient list and web pages about the product,
+ * or a rough guess from the name and category alone) → unknown. Pure helpers shared by
  * barcodeService, labelEstimateService and the Barcode / Portion / Results screens.
  */
 import type { ModelEstimatePer100g, NutrientSource, SourcedAmount } from "../types/analysis";
@@ -103,9 +104,11 @@ export function dropInconsistentEstimates(values: SourcedPer100g): SourcedPer100
   return out;
 }
 
-/** OFF's or the model's estimate: shown with "≈" and a source tag. */
-export function isEstimatedSource(source: NutrientSource | undefined): source is "off_estimate" | "ai_estimate" {
-  return source === "off_estimate" || source === "ai_estimate";
+export type EstimatedSource = "off_estimate" | "ai_estimate" | "ai_guess";
+
+/** OFF's or the model's estimate (or its rough guess): shown with "≈" and a source tag. */
+export function isEstimatedSource(source: NutrientSource | undefined): source is EstimatedSource {
+  return source === "off_estimate" || source === "ai_estimate" || source === "ai_guess";
 }
 
 /** One value: a usable amount keeps its source; anything else is unknown with a null amount. */
@@ -141,7 +144,7 @@ export function unknownKeys(values: SourcedPer100g): Per100gKey[] {
 export function fillUnknown(
   values: SourcedPer100g,
   estimates: Partial<Record<Per100gKey, Amount>>,
-  source: "off_estimate" | "ai_estimate"
+  source: EstimatedSource
 ): SourcedPer100g {
   const out = { ...values };
   for (const key of PER100G_KEYS) {
@@ -158,9 +161,10 @@ export function estimatedKeys(sources: Per100gSources | undefined | null): Per10
   return PER100G_KEYS.filter((key) => isEstimatedSource(sources[key]));
 }
 
-/** Locale key of the per-card source tag ("Estimated from ingredients" / "AI estimate"); null for exact or unknown. */
+/** Locale key of the per-card source tag ("Estimated from ingredients" / "AI estimate" / "Rough AI guess"); null for exact or unknown. */
 export function sourceTagKeyOf(source: NutrientSource | undefined): string | null {
   if (source === "off_estimate") return "kit.source.offEstimate";
   if (source === "ai_estimate") return "kit.source.aiEstimate";
+  if (source === "ai_guess") return "kit.source.aiGuess";
   return null;
 }

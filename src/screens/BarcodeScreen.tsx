@@ -7,8 +7,13 @@ import { StatusBar } from "expo-status-bar";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScreenProps } from "../types/navigation";
-import barcodeService, { isBarcodeLookupError, type BarcodeProduct } from "../services/barcodeService";
-import labelEstimateService, { needsAiEstimate } from "../services/labelEstimateService";
+import barcodeService, {
+  additiveCheckText,
+  isBarcodeLookupError,
+  type BarcodeProduct,
+} from "../services/barcodeService";
+import WebSources from "../components/WebSources";
+import labelEstimateService, { needsAiEstimate, type LabelEstimateInput } from "../services/labelEstimateService";
 import { useIsOnline } from "../network/NetworkProvider";
 import { useCameraZoom } from "../hooks/useCameraZoom";
 import { logger } from "../utils/logger";
@@ -102,6 +107,8 @@ const useStyles = makeStyles((t) => ({
   grid: { gap: 10 },
   gridRow: { flexDirection: "row", gap: 10 },
   portionLine: { marginTop: 6 },
+  detailsLine: { marginTop: 4 },
+  web: { marginTop: 10 },
   sectionHead: { marginTop: 26, marginBottom: 10, marginHorizontal: 2 },
   notice: { marginTop: 14 },
   ingredients: { marginTop: t.spacing.sm, marginHorizontal: 2 },
@@ -192,7 +199,7 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
     setPhase({ kind: "scanning" });
   };
 
-  const useProduct = (product: BarcodeProduct, per100g: SourcedPer100g) => {
+  const useProduct = (product: BarcodeProduct, per100g: SourcedPer100g, web: WebAnswer | null) => {
     const dishName = product.name ?? t("barcode.unnamed");
     navigation.navigate("Portion", {
       foodId: null,
@@ -204,11 +211,14 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
         per100g: amountsOf(per100g),
         // Per-value sources (D-060): Portion and Results show "≈" and the tag for estimated values.
         per100gSources: sourcesOf(per100g),
-        ingredients: product.ingredientsText ? [product.ingredientsText] : [],
+        // The ingredient list, then the additive codes OFF parsed: what the phosphate-additive check reads.
+        ingredients: additiveCheckText(product),
         portionGrams: product.servingGrams,
       },
       source: "barcode",
       barcode: product.code,
+      // The estimate's web search (D-062): Portion and Results show its sources and Google's chip; never stored.
+      ...(web ? { webSources: web.sources, searchSuggestionHtml: web.searchSuggestionHtml } : {}),
     });
   };
 
@@ -408,12 +418,32 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   );
 }
 
+/** What the estimate's web search drew on: site names and Google's search chip. */
+/** What the AI estimate is given about a product: one mapping for the gate and for the call. */
+function estimateInputOf(product: BarcodeProduct): LabelEstimateInput {
+  return {
+    productName: product.name,
+    brand: product.brand,
+    ingredientsText: product.ingredientsText,
+    code: product.code,
+    category: product.category,
+    quantityText: product.quantityText,
+    additiveCodes: product.additiveCodes,
+    per100g: product.per100g,
+  };
+}
+
+interface WebAnswer {
+  sources: string[];
+  searchSuggestionHtml: string | null;
+}
+
 interface FoundViewProps {
   product: BarcodeProduct;
   onBack: () => void;
   onScanAgain: () => void;
   /** With the values as shown: label, OFF estimate, AI estimate or unknown (D-060). */
-  onUse: (product: BarcodeProduct, per100g: SourcedPer100g) => void;
+  onUse: (product: BarcodeProduct, per100g: SourcedPer100g, web: WebAnswer | null) => void;
 }
 
 type CardSpec = {
@@ -439,6 +469,8 @@ const CARD_ROWS: CardSpec[][] = [
  * ingredient-based estimate from the lookup, then, online, one AI estimate for what is still missing,
  * shown as a skeleton on those cards while it runs. Estimated cards read "≈" with their source; a
  * value no layer can give stays "Not available". A failed or offline estimate is never an error.
+ * When the estimate searched the web for the product (D-062), the sites it drew on and Google's
+ * search chip sit under the source line and travel on to Portion and Results.
  */
 function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   const { t } = useTranslation();
@@ -446,14 +478,16 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   const styles = useStyles();
   const online = useIsOnline();
   /** The AI estimate's answer (unchanged values when it failed), for the product it was asked for. */
-  const [estimated, setEstimated] = useState<{ code: string; per100g: SourcedPer100g } | null>(null);
+  const [estimated, setEstimated] = useState<{ code: string; per100g: SourcedPer100g; web: WebAnswer | null } | null>(
+    null
+  );
   /**
    * The product an estimate was started for. Set the first time the product is shown online and never
    * cleared, so an offline → online flap neither starts a second call nor drops the running one.
    * Adjusted during render (React's "storing information from previous renders"), not in an effect.
    */
   const [estimateFor, setEstimateFor] = useState<string | null>(null);
-  if (online && estimateFor !== product.code && needsAiEstimate(product)) setEstimateFor(product.code);
+  if (online && estimateFor !== product.code && needsAiEstimate(estimateInputOf(product))) setEstimateFor(product.code);
   /** Ref guard: one call per product even if the effect runs again (dev double effects, re-renders). */
   const startedFor = useRef<string | null>(null);
   /** False once the view is gone (Scan again, Back): a late answer is dropped. */
@@ -471,13 +505,12 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
     startedFor.current = product.code;
     const code = product.code;
     const run = async () => {
-      const result = await labelEstimateService.fillGaps({
-        productName: product.name,
-        brand: product.brand,
-        ingredientsText: product.ingredientsText,
-        per100g: product.per100g,
-      });
-      if (mounted.current) setEstimated({ code, per100g: result.per100g });
+      const result = await labelEstimateService.fillGaps(estimateInputOf(product));
+      const web =
+        result.sources.length > 0 || result.searchSuggestionHtml
+          ? { sources: result.sources, searchSuggestionHtml: result.searchSuggestionHtml }
+          : null;
+      if (mounted.current) setEstimated({ code, per100g: result.per100g, web });
     };
     void run();
   }, [estimateFor, product]);
@@ -486,6 +519,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   // fillGaps never throws, so a started estimate always ends with an answer (estimated or unchanged).
   const estimating = estimateFor === product.code && answer === null;
   const per100g = answer ?? product.per100g;
+  const web = estimated?.code === product.code ? estimated.web : null;
   const values = amountsOf(per100g);
   const grams = product.servingGrams ?? 100;
   const amounts = scaleNutrients(
@@ -504,8 +538,10 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
     sodium: atDisplayPrecision(amounts.sodium, "mg"),
     protein: atDisplayPrecision(amounts.protein, "g"),
   };
-  const flag = phosphateAdditiveFlag(product.ingredientsText);
+  const flag = phosphateAdditiveFlag(additiveCheckText(product));
   const additives = phosphateAdditiveNames(product.ingredientsText);
+  // What kind of product this is and its package size, as Open Food Facts has them (not translated, like the name).
+  const details = [product.category, product.quantityText].filter(Boolean).join(" · ");
   const portion = [
     product.brand,
     product.servingGrams !== null ? t("barcode.servingLine", { grams: formatNumber(product.servingGrams) }) : null,
@@ -554,10 +590,21 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
             {portion}
           </AppText>
         ) : null}
+        {details ? (
+          <AppText variant="bodySmall" color="inkMuted" style={styles.detailsLine} testID="barcode-details">
+            {details}
+          </AppText>
+        ) : null}
         <SourceLine
           kind="label"
           text={estimatedCount > 0 ? t("kit.source.labelMixed", { count: estimatedCount }) : t("barcode.sourceLabel")}
           testID="barcode-source"
+        />
+        <WebSources
+          sources={web?.sources}
+          searchSuggestionHtml={web?.searchSuggestionHtml}
+          testIDPrefix="barcode"
+          style={styles.web}
         />
 
         <AppText variant="section" accessibilityRole="header" style={styles.sectionHead}>
@@ -648,14 +695,14 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
 
       <FooterBar variant="attached" row>
         <Button label={t("barcode.scanAgain")} variant="secondary" onPress={onScanAgain} style={styles.footerButton} />
-        {/* Waits for the estimate (at most its 20 s timeout), so Portion and Results get the filled values. */}
+        {/* Waits for the estimate (at most its search and estimate timeouts, 40 s), so Portion and Results get the filled values. */}
         <Button
           label={t("barcode.useThis")}
           accessibilityLabel={estimating ? `${t("barcode.useThis")}, ${t("barcode.estimating")}` : undefined}
           symbol="next"
           loading={estimating}
           disabled={estimating}
-          onPress={() => onUse(product, per100g)}
+          onPress={() => onUse(product, per100g, web)}
           style={styles.footerButton}
           testID="barcode-use"
         />
