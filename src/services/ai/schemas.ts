@@ -335,7 +335,8 @@ export const ExplanationResponseSchema = z.object({
 /**
  * JSON schema in the OpenAPI-3.0 subset that Gemini's `responseSchema` accepts
  * (type, format, description, nullable, enum, properties, required, items, min/max).
- * zod's own JSON Schema output is the source; the few keys Gemini rejects are stripped.
+ * zod's own JSON Schema output is the source; the few keys Gemini rejects are stripped, and so is
+ * the automatic ±(2^53 − 1) bound of an integer that sets none.
  */
 export function toGeminiResponseSchema(schema: z.ZodType): Record<string, unknown> {
   const json = z.toJSONSchema(schema, { target: "openapi-3.0", io: "output" }) as Record<string, unknown>;
@@ -350,6 +351,11 @@ function stripUnsupported(node: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       if (UNSUPPORTED_KEYS.has(k)) continue;
+      // zod writes ±(2^53 − 1) as the bound of every `.int()` that sets none. It says nothing about
+      // the value, and Gemini rejected the recipe search schema with it (HTTP 400, "too many states").
+      if ((k === "maximum" || k === "minimum") && typeof v === "number" && Math.abs(v) >= Number.MAX_SAFE_INTEGER) {
+        continue;
+      }
       out[k] = stripUnsupported(v);
     }
     return out;
