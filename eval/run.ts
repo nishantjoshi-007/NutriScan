@@ -3,20 +3,23 @@
  * Eval runner: calls the app's real Gemini flows (src/services/geminiService.ts, unchanged prompts,
  * schemas and client) for every manifest item and writes eval/results/<timestamp>.json, then scores it.
  *
- *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--recognize-only] [--barcode-only] [--runs N] [--lang en|gu]
+ *   npm run eval:run -- [--dry-run] [--limit N] [--text-only] [--recognize-only] [--lookup-only] [--barcode-only] [--runs N] [--lang en|gu]
  *
  * --dry-run   replaces global fetch with a fake that returns one fixed answer; no network, no key.
  * --limit N   first N manifest items only.
  * --text-only skip the photo flows (weight estimate, analyzeFood, photo recognition).
  * --recognize-only  only the v2 flows (recognizeDish from the photo and from the dish name).
+ * --lookup-only  only the lookup_text flow (the typed "Ask AI" lookup with Google Search, D-061).
+ *             It cannot be combined with --recognize-only or --barcode-only.
  * --barcode-only  only the barcode_estimate flow (packaged items; the AI layer that fills label gaps).
- *             Packaged items run only that flow; --text-only / --recognize-only skip it.
+ *             Packaged items run only that flow; --text-only / --recognize-only / --lookup-only skip it.
  * --runs N    repeats per photo / text query (default 1; the protocol uses 3 for repeatability).
  * --lang      prompt language, as if the app were set to English or Gujarati (default en).
  * --manifest  another manifest file (default eval/manifest.json), e.g. an empty one for a smoke test.
  *
  * Privacy: the API key is read from the environment or .env and never printed; prompts are stored
- * only as SHA-256 hashes; image bytes never leave memory except in the request itself.
+ * only as SHA-256 hashes; image bytes never leave memory except in the request itself. Of a grounded
+ * lookup only the number of sources and their titles are stored, never a URL or the search-suggestion HTML.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -27,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isAiError } from "../src/services/ai/errors";
 import { parseDotEnv } from "./env";
+import { toLookupRecord } from "./lookup";
 import { parseManifest, ResolvedItem } from "./manifest";
 import type { Per100gKey, SourcedPer100g } from "../src/utils/nutrientSources";
 import { scoreResultsFile } from "./score";
@@ -149,6 +153,65 @@ const DRY_RUN_RECOGNITION = {
   },
 };
 
+/**
+ * Valid against NutritionLookupResponseSchema: a food sold dry, so two states and none "as_eaten".
+ * In a dry run an item whose truth is as eaten therefore shows as "no estimate for that state".
+ */
+const DRY_RUN_LOOKUP = {
+  dishNameEn: "Dry-run fixture",
+  dishNameGu: null,
+  ingredients: ["dry-run fixture"],
+  variants: [
+    {
+      state: "dry",
+      portionGrams: 50,
+      per100g: {
+        kcal: 350,
+        protein_g: 24,
+        carbs_g: 60,
+        fat_g: 1,
+        potassium_mg: 1200,
+        phosphorus_mg: 360,
+        sodium_mg: 15,
+        calcium_mg: null,
+        magnesium_mg: 180,
+      },
+    },
+    {
+      state: "cooked",
+      portionGrams: 150,
+      per100g: {
+        kcal: 105,
+        protein_g: 7,
+        carbs_g: 19,
+        fat_g: 0.4,
+        potassium_mg: 270,
+        phosphorus_mg: 100,
+        sodium_mg: 2,
+        calcium_mg: null,
+        magnesium_mg: 48,
+      },
+    },
+  ],
+};
+
+/**
+ * The fake grounded answer: text plus grounding metadata shaped like the API's, so the dry run goes
+ * down the "web" path and shows that neither the link nor the chip below reaches the results file.
+ */
+const DRY_RUN_GROUNDED = {
+  candidates: [
+    {
+      content: { parts: [{ text: "Dry-run fixture notes." }] },
+      finishReason: "STOP",
+      groundingMetadata: {
+        groundingChunks: [{ web: { uri: "https://dry-run.invalid/source", title: "dry-run.invalid" } }],
+        searchEntryPoint: { renderedContent: "<div>dry-run search suggestion</div>" },
+      },
+    },
+  ],
+};
+
 const DRY_RUN_WEIGHT = {
   weight: 140,
   foodType: "Dry-run fixture",
@@ -172,11 +235,21 @@ const DRY_RUN_LABEL_ESTIMATE: Record<string, number> = {
 
 const fakeFetch: typeof fetch = async (_input, init) => {
   const body = JSON.parse(String(init?.body ?? "{}")) as {
+    tools?: Record<string, unknown>[];
     generationConfig?: { responseFormat?: { text?: { schema?: { properties?: Record<string, unknown> } } } };
   };
+  if (body.tools?.some((tool) => "google_search" in tool)) {
+    // The grounded call of lookup_text: plain text, no response schema.
+    return new Response(JSON.stringify(DRY_RUN_GROUNDED), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   const props = body.generationConfig?.responseFormat?.text?.schema?.properties ?? {};
   let payload: unknown;
-  if ("estimatedPer100g" in props) {
+  if ("variants" in props) {
+    payload = DRY_RUN_LOOKUP;
+  } else if ("estimatedPer100g" in props) {
     const asked = (props.estimatedPer100g as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
     payload = {
       estimatedPer100g: Object.fromEntries(Object.keys(asked).map((k) => [k, DRY_RUN_LABEL_ESTIMATE[k] ?? null])),
@@ -196,6 +269,7 @@ interface Args {
   limit: number | null;
   textOnly: boolean;
   recognizeOnly: boolean;
+  lookupOnly: boolean;
   barcodeOnly: boolean;
   runs: number;
   lang: "en" | "gu";
@@ -210,6 +284,7 @@ function parseCli(argv: string[]): Args {
       limit: { type: "string" },
       "text-only": { type: "boolean", default: false },
       "recognize-only": { type: "boolean", default: false },
+      "lookup-only": { type: "boolean", default: false },
       "barcode-only": { type: "boolean", default: false },
       runs: { type: "string", default: "1" },
       lang: { type: "string", default: "en" },
@@ -224,11 +299,15 @@ function parseCli(argv: string[]): Args {
   };
   const lang = values.lang;
   if (lang !== "en" && lang !== "gu") throw new Error("--lang must be en or gu");
+  if (values["lookup-only"] && (values["recognize-only"] || values["barcode-only"])) {
+    throw new Error("--lookup-only cannot be combined with --recognize-only or --barcode-only");
+  }
   return {
     dryRun: values["dry-run"] ?? false,
     limit: positiveInt("limit", values.limit),
     textOnly: values["text-only"] ?? false,
     recognizeOnly: values["recognize-only"] ?? false,
+    lookupOnly: values["lookup-only"] ?? false,
     barcodeOnly: values["barcode-only"] ?? false,
     runs: positiveInt("runs", values.runs) ?? 1,
     lang,
@@ -320,6 +399,10 @@ async function main(): Promise<void> {
   const { default: recognition } = await import("../src/services/recognitionService");
   // The AI layer that fills label gaps on the barcode flow (D-060): production prompt, schema and client.
   const { default: labelEstimate } = await import("../src/services/labelEstimateService");
+  // The typed "Ask AI" lookup (D-061): production prompts, schema and client; two calls, the first with Google Search.
+  // A new instance per lookup: the service keeps the search notes of a failed extraction for the next
+  // attempt on the same text, which would make run 2 of an item depend on run 1.
+  const { NutritionLookupService } = await import("../src/services/nutritionLookupService");
 
   const scratch = args.dryRun ? mkdtempSync(join(tmpdir(), "nutriscan-eval-")) : null;
   const placeholderPhoto = (): string => {
@@ -331,7 +414,7 @@ async function main(): Promise<void> {
 
   const timed = async (
     base: Pick<EvalRecord, "itemId" | "flow" | "photo" | "photoSha256" | "run" | "requestedWeightG">,
-    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate" | "recognition" | "labelEstimate">>
+    fn: () => Promise<Pick<EvalRecord, "nutrition" | "weightEstimate" | "recognition" | "labelEstimate" | "lookup">>
   ): Promise<EvalRecord> => {
     const calls: CallMeta[] = [];
     const started = Date.now();
@@ -340,6 +423,7 @@ async function main(): Promise<void> {
       return {
         recognition: null,
         labelEstimate: null,
+        lookup: null,
         ...base,
         ...out,
         durationMs: Date.now() - started,
@@ -354,6 +438,7 @@ async function main(): Promise<void> {
         weightEstimate: null,
         recognition: null,
         labelEstimate: null,
+        lookup: null,
         durationMs: Date.now() - started,
         calls,
         error: toRecordError(error),
@@ -381,6 +466,7 @@ async function main(): Promise<void> {
     weightEstimate: null,
     recognition: null,
     labelEstimate: null,
+    lookup: null,
     error: null,
     skipped: reason,
   });
@@ -389,7 +475,7 @@ async function main(): Promise<void> {
     const query = args.lang === "gu" ? item.name.gu : item.name.en;
     const base = { itemId: item.id, photo: null, photoSha256: null, run };
     const out: EvalRecord[] = [];
-    if (!args.recognizeOnly) {
+    if (!args.recognizeOnly && !args.lookupOnly) {
       out.push(
         await timed({ ...base, flow: "text", requestedWeightG: item.weightG }, async () => ({
           nutrition: await gemini.analyzeFoodFromText(query, item.weightG, "g"),
@@ -397,13 +483,27 @@ async function main(): Promise<void> {
         }))
       );
     }
-    out.push(
-      await timed({ ...base, flow: "recognize_text", requestedWeightG: null }, async () => ({
-        nutrition: null,
-        weightEstimate: null,
-        recognition: await recognition.recognizeDish({ text: query, language: args.lang }),
-      }))
-    );
+    if (!args.lookupOnly) {
+      out.push(
+        await timed({ ...base, flow: "recognize_text", requestedWeightG: null }, async () => ({
+          nutrition: null,
+          weightEstimate: null,
+          recognition: await recognition.recognizeDish({ text: query, language: args.lang }),
+        }))
+      );
+    }
+    if (!args.recognizeOnly) {
+      // The same typed text as recognize_text (the path it replaces), so the two are compared like for like.
+      out.push(
+        await timed({ ...base, flow: "lookup_text", requestedWeightG: null }, async () => ({
+          nutrition: null,
+          weightEstimate: null,
+          lookup: toLookupRecord(
+            await new NutritionLookupService().lookupNutrition({ text: query, language: args.lang })
+          ),
+        }))
+      );
+    }
     return out;
   };
 
@@ -502,12 +602,12 @@ async function main(): Promise<void> {
   for (const item of items) {
     for (let run = 1; run <= args.runs; run++) {
       if (item.packaged) {
-        if (!args.textOnly && !args.recognizeOnly)
+        if (!args.textOnly && !args.recognizeOnly && !args.lookupOnly)
           tasks.push({ label: `${item.id} barcode #${run}`, fn: barcodeTask(item, run) });
         continue;
       }
       if (args.barcodeOnly) continue;
-      if (!args.textOnly) {
+      if (!args.textOnly && !args.lookupOnly) {
         for (const photo of item.photos)
           tasks.push({ label: `${item.id} ${photo.file} #${run}`, fn: photoTask(item, photo, run) });
       }
@@ -536,11 +636,13 @@ async function main(): Promise<void> {
     model: config.gemini.model,
     temperature: config.gemini.temperature,
     thinkingLevel: config.gemini.thinkingLevel,
+    lookupThinkingLevel: config.gemini.lookupThinkingLevel,
     lang: args.lang,
     options: {
       limit: args.limit,
       textOnly: args.textOnly,
       recognizeOnly: args.recognizeOnly,
+      lookupOnly: args.lookupOnly,
       barcodeOnly: args.barcodeOnly,
       runs: args.runs,
       concurrency: CONCURRENCY,

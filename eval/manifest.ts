@@ -3,6 +3,8 @@
  * Pure (no fs) so it can be unit-tested; run.ts reads the file and passes the JSON in.
  */
 import { z } from "zod";
+import type { FoodState } from "../src/types/analysis";
+import { FoodStateSchema } from "../src/services/ai/schemas";
 import { Bands, bandsFor } from "./bands";
 
 const nonNeg = z.number().min(0);
@@ -16,6 +18,9 @@ export const NutrientsSchema = z.object({
   kcal: nonNeg,
 });
 export type Nutrients = z.infer<typeof NutrientsSchema>;
+
+/** The states a typed lookup reports (`FoodState` in src/types/analysis.ts). */
+export const LOOKUP_STATES = FoodStateSchema.options;
 
 export const PhotoSchema = z.object({
   /** File name under eval/photos/ (gitignored). JPEG only: the client sends image/jpeg. */
@@ -87,6 +92,15 @@ export const ItemSchema = z.object({
   weightG: z.number().positive(),
   /** True values, either for the whole portion or per 100 g (scaled by weightG). */
   truth: NutrientsSchema.extend({ per: z.enum(["portion", "100g"]) }),
+  /**
+   * Which state of the food the truth describes, for the lookup_text flow and the typed before / after
+   * table: `dry` (raw, as sold dry: pulses, rice, pasta), `cooked` (the same food cooked plain) or
+   * `as_eaten` (a prepared dish, or a food eaten as it is). The lookup reports one estimate per state
+   * and the one with this state is scored; `weightG` is a weight of the food in this state.
+   * Optional, read through `lookupStateOf` (default `as_eaten`): results written before the field
+   * existed carry item snapshots without it.
+   */
+  lookupState: FoodStateSchema.optional(),
   /** Where the truth comes from, specific enough to re-derive it. */
   source: z.string().min(1),
   /**
@@ -122,6 +136,25 @@ export function portionTruth(item: Pick<ManifestItem, "truth" | "weightG">): Nut
   const { per, ...values } = item.truth;
   if (per === "portion") return values;
   const f = item.weightG / 100;
+  return {
+    potassiumMg: values.potassiumMg * f,
+    phosphorusMg: values.phosphorusMg * f,
+    sodiumMg: values.sodiumMg * f,
+    proteinG: values.proteinG * f,
+    kcal: values.kcal * f,
+  };
+}
+
+/** The state an item's truth describes; `as_eaten` when the manifest does not say. */
+export function lookupStateOf(item: Pick<ManifestItem, "lookupState">): FoodState {
+  return item.lookupState ?? "as_eaten";
+}
+
+/** The truth per 100 g of the food (what a per-100 g estimate is compared with). */
+export function per100Truth(item: Pick<ManifestItem, "truth" | "weightG">): Nutrients {
+  const { per, ...values } = item.truth;
+  if (per === "100g") return values;
+  const f = 100 / item.weightG;
   return {
     potassiumMg: values.potassiumMg * f,
     phosphorusMg: values.phosphorusMg * f,

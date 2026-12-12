@@ -158,6 +158,7 @@ describe("<HistoryScreen /> by day", () => {
       barcode: undefined,
       photoUri: "file:///1.jpg",
       foodName: "Rotli",
+      foodNameGu: "રોટલી",
       historyId: "1",
     });
     await fireEvent.press(screen.getByTestId("history-row-old"));

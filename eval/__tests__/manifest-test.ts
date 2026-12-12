@@ -1,6 +1,6 @@
 import manifestJson from "../manifest.json";
 import { parseDotEnv } from "../env";
-import { parseManifest, portionTruth } from "../manifest";
+import { lookupStateOf, parseManifest, per100Truth, portionTruth } from "../manifest";
 
 const validItem = {
   id: "toor-dal",
@@ -24,6 +24,41 @@ describe("parseManifest", () => {
     expect(dal.photos).toEqual([]);
     expect(dal.portion).toEqual({ potassiumMg: 300, phosphorusMg: 120, sodiumMg: 500, proteinG: 8, kcal: 180 });
     expect(dal.bands).toEqual({ potassium: "high", phosphorus: "medium", sodium: "high", overall: "high" });
+  });
+
+  it("lookupState: optional, as eaten by default, one of the three states", () => {
+    const [plain] = parseManifest({ version: 1, items: [validItem] });
+    expect(plain.lookupState).toBeUndefined();
+    expect(lookupStateOf(plain)).toBe("as_eaten");
+    const [dry] = parseManifest({ version: 1, items: [{ ...validItem, lookupState: "dry" }] });
+    expect(lookupStateOf(dry)).toBe("dry");
+    expect(() => parseManifest({ version: 1, items: [{ ...validItem, lookupState: "raw" }] })).toThrow(/lookupState/);
+  });
+
+  it("per100Truth: the truth per 100 g, whichever way the manifest gives it", () => {
+    expect(per100Truth({ weightG: 200, truth: { ...validItem.truth, per: "100g" } }).potassiumMg).toBe(150);
+    const perPortion = per100Truth({
+      weightG: 200,
+      truth: { per: "portion", potassiumMg: 300, phosphorusMg: 120, sodiumMg: 500, proteinG: 8, kcal: 180 },
+    });
+    expect(perPortion).toEqual({ potassiumMg: 150, phosphorusMg: 60, sodiumMg: 250, proteinG: 4, kcal: 90 });
+  });
+
+  it("the committed lookup reference items are database truth per 100 g with a state and no photo", () => {
+    const items = parseManifest(manifestJson).filter((i) => i.tags.includes("lookup"));
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    for (const item of items) {
+      expect(item.truthQuality).toBe("database");
+      expect(item.truth.per).toBe("100g");
+      expect(item.photos).toEqual([]);
+      expect(item.packaged).toBeUndefined();
+      expect(item.source).toMatch(/FDC \d+/);
+      expect(["dry", "cooked"]).toContain(item.lookupState);
+    }
+    const dry = items.find((i) => i.id === "lookup-mung-dry");
+    const cooked = items.find((i) => i.id === "lookup-mung-cooked");
+    // The distinction the items exist for: per 100 g, dry carries several times the cooked potassium.
+    expect(dry && cooked && dry.truth.potassiumMg / cooked.truth.potassiumMg).toBeGreaterThan(3);
   });
 
   it("accepts an empty item list", () => {

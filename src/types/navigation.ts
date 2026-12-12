@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import type { ModelEstimate } from "./analysis";
+import type { ModelEstimate, NutritionLookup } from "./analysis";
 import type { NutritionData } from "./nutrition";
 
 /**
@@ -23,7 +23,10 @@ export type RootStackParamList = {
   Reminders: undefined;
   Results: ResultsParams;
   // ---- Rebuild routes (D-046 screen inventory). ----
-  /** Dish confirmation: candidates from a photo, a typed query or a barcode. Exactly one input is set. */
+  /**
+   * A photo: dish confirmation (food-table candidates and the model's reading). A typed query ("Ask AI",
+   * D-061): only the waiting screen of the web lookup, which replaces itself with Portion. Exactly one input is set.
+   */
   Confirm: { photoUri?: string; query?: string; barcode?: string };
   /** Portion picker for a confirmed dish (or the model's unverified reading when `foodId` is null). */
   Portion: PortionParams;
@@ -51,6 +54,9 @@ export type RootStackParamList = {
  */
 export type ResultsSource = "camera" | "text" | "history" | "recipe" | "foodLog" | "barcode";
 
+/** A typed "Ask AI" answer (D-061) with what the user typed. Navigation params only, never stored. */
+export type AiLookupParams = NutritionLookup & { query: string };
+
 export interface PortionParams {
   /** Food-table id, or null when showing the model's unverified reading. */
   foodId: string | null;
@@ -61,6 +67,8 @@ export interface PortionParams {
   suggestedGrams?: number;
   /** Present only when `foodId` is null. */
   modelEstimate?: ModelEstimate;
+  /** A typed "Ask AI" answer: the estimate comes from `aiLookup.estimates` (the state the user picks), not `modelEstimate`. */
+  aiLookup?: AiLookupParams;
   source: ResultsSource;
   /** The scanned code (source "barcode"), passed on to Results so the history item keeps it. */
   barcode?: string;
@@ -84,6 +92,8 @@ export interface ResultsParams {
   nutritionData?: NutritionData | null;
   /** Name to show when the table has no row (stored history name, recipe or label name). */
   foodName?: string;
+  /** The same name in Gujarati script, when the table has no row and the AI gave one (typed "Ask AI"). */
+  foodNameGu?: string | null;
   /** Search-history id: the item is already saved. */
   historyId?: string;
   /** Food-table id of the confirmed dish; null for an unverified model estimate or a label. */
@@ -95,6 +105,9 @@ export interface ResultsParams {
   /** The photo the check started from, saved with the history item. */
   photoUri?: string;
   barcode?: string;
+  /** A fresh typed "Ask AI" answer (D-061): its sources and Google's search chip, shown but never stored. */
+  webSources?: string[];
+  searchSuggestionHtml?: string | null;
 }
 
 /** Props for a screen registered in the stack. */

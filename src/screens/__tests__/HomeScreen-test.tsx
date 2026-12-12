@@ -223,6 +223,7 @@ describe("<HomeScreen /> recent checks", () => {
       barcode: undefined,
       photoUri: "file:///p.jpg",
       foodName: "Chapati",
+      foodNameGu: "રોટલી",
       historyId: "h1",
     });
   });
