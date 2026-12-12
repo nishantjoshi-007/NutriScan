@@ -219,11 +219,13 @@ screens and Phase 4 adds the validation layer.
   estimate are checked against each other (`reconcileForms`, `MIN_DRY_TO_COOKED`): energy not
   clearly apart drops the dry one, and the cooked one too when either looks like a dry good; a
   mineral not clearly apart is unknown in both. Potassium or phosphorus of 0 is unknown unless the
-  food is known to have almost no protein.
+  food is pure fat or pure sugar (fat or carbohydrate at least 95 g per 100 g): low protein or low
+  energy proves nothing (fruit, juice, coffee).
 - A barcode product's values each carry a source (`NutrientSource`): `label` → `label_dv` (USDA, worked
   out from the label's % Daily Value; shown with "≈") → `off_estimate` (Open
   Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
-  or a web search for the product's own nutrition facts) → `ai_guess` (no ingredient list and no web
+  or a web search for the product's own nutrition facts; without an ingredient list only a value whose
+  number is in the search notes) → `ai_guess` (no ingredient list and no web
   page: name, brand and category only; shown as "Rough AI guess") → `unknown`. A lower layer never
   replaces a higher one (one exception, between the two label sources: a mineral on which the Open Food
   Facts and USDA labels conflict takes the higher value, `mergeLabelLayers`), every estimate shows "≈" with its source tag, and caps and the macro check

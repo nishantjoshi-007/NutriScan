@@ -235,7 +235,7 @@ export function labelEstimateResponseSchema(keys: readonly LabelEstimateKey[]) {
     estimatedPer100g: LabelEstimatePer100gSchema.pick(mask),
     // Which of the answers are a page's own number, not an estimate. Decides the source tag per value.
     valuesFromNotes: z
-      .array(z.string())
+      .array(z.enum(keys as [LabelEstimateKey, ...LabelEstimateKey[]]))
       .max(keys.length)
       .optional()
       .describe(
