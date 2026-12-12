@@ -17,7 +17,8 @@
  * What the values are called (`NutrientSource`), decided by the app, never by the model:
  * decided per value:
  * - `ai_estimate` when there is an ingredient list, or when web pages back the search notes and the
- *   estimate call reports that value as one the notes state for this product;
+ *   estimate call reports that value as one the notes state for this product and its number is found
+ *   in the notes text (`numberInNotes`);
  * - `ai_guess` otherwise: the model had only the product's name, brand and category for that value.
  *   The weakest layer; it has its own tag on screen ("Rough AI guess").
  *   The notes reach call 2, and the site names are returned, only when web pages back them.
@@ -239,6 +240,18 @@ ${basisRules}
 - ${NUMBERS_ONLY}`;
 }
 
+/**
+ * True when the notes text contains this number (thousands separators ignored; within the rounding
+ * of the unit: 0.5 for mg and kcal, 0.05 for g). The check behind the "from a web page" tag: a value
+ * the model says it copied from the notes counts only when the notes really state it.
+ */
+export function numberInNotes(notes: string, value: number | null | undefined, key: Per100gKey): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value)) return false;
+  const tolerance = key.endsWith("_g") ? 0.05 : 0.5;
+  const numbers = notes.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
+  return numbers.some((text) => Math.abs(Number(text.replace(/,/g, "")) - value) <= tolerance);
+}
+
 // -------------------------------------------------------------------------------------------------
 // Service
 
@@ -269,7 +282,10 @@ export class LabelEstimateService {
       const answers = estimatedPer100g as Partial<Record<Per100gKey, number | null>>;
       const hasIngredients = ingredientsOf(input) !== null;
       // A value is web-backed only on positive evidence: pages back the notes and the answer names it.
-      const fromNotes = new Set(web ? (valuesFromNotes ?? []) : []);
+      // The answer's own list is only a claim, so the number itself must also stand in the notes.
+      const fromNotes = new Set(
+        web ? (valuesFromNotes ?? []).filter((key) => numberInNotes(grounded.text, answers[key], key)) : []
+      );
       const estimated: Partial<Record<Per100gKey, number | null>> = {};
       const guessed: Partial<Record<Per100gKey, number | null>> = {};
       for (const key of keys) (hasIngredients || fromNotes.has(key) ? estimated : guessed)[key] = answers[key];

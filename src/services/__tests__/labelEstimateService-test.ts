@@ -5,6 +5,7 @@ import { LabelEstimateResponseSchema, labelEstimateResponseSchema } from "../ai/
 import labelEstimateService, {
   buildLabelEstimatePrompt,
   buildLabelSearchPrompt,
+  numberInNotes,
   needsAiEstimate,
   type LabelEstimateInput,
 } from "../labelEstimateService";
@@ -282,6 +283,44 @@ describe("labelEstimateService.fillGaps with the web search (D-062)", () => {
       expect(result.searchSuggestionHtml).toContain("chip");
     }
   );
+
+  test("the answer names a key but the notes do not state its number: a rough guess, no site names", async () => {
+    fetchMock
+      .mockResolvedValueOnce(groundedResponse("phosphorus: not found / magnesium: not found", SEARCHED))
+      .mockResolvedValueOnce(okResponse({ ...answer, valuesFromNotes: ["phosphorus_mg", "magnesium_mg"] }));
+    const result = await labelEstimateService.fillGaps(noList());
+    expect(sourcesOf(result)).toEqual(["ai_guess", "ai_guess"]);
+    expect(result.sources).toEqual([]);
+    expect(result.searchSuggestionHtml).toContain("chip");
+  });
+
+  test("a different number from the one in the notes is not a page value", async () => {
+    fetchMock
+      .mockResolvedValueOnce(groundedResponse("Phosphorus: 300 mg per 100 g (kraftheinz.com)", SEARCHED))
+      .mockResolvedValueOnce(okResponse(fromNotes));
+    const result = await labelEstimateService.fillGaps(noList());
+    expect(result.per100g.phosphorus_mg).toEqual({ amount: 800, source: "ai_guess" });
+    expect(result.sources).toEqual([]);
+  });
+
+  test("a list item that is not one of the asked keys fails the schema: gaps stay unknown", async () => {
+    fetchMock
+      .mockResolvedValueOnce(groundedResponse("Phosphorus: 800 mg per 100 g", SEARCHED))
+      .mockResolvedValueOnce(okResponse({ ...answer, valuesFromNotes: ["phosphorus"] }));
+    const result = await labelEstimateService.fillGaps(noList());
+    expect(result.status).toBe("failed");
+    expect(result.per100g.phosphorus_mg).toEqual({ amount: null, source: "unknown" });
+  });
+
+  test("numberInNotes: the number itself, with separators and rounding; never a part of another number", () => {
+    expect(numberInNotes("Sodium 1,210 mg per 100 g", 1210, "sodium_mg")).toBe(true);
+    expect(numberInNotes("Phosphorus: 799.6 mg", 800, "phosphorus_mg")).toBe(true);
+    expect(numberInNotes("Phosphorus: 1800 mg", 800, "phosphorus_mg")).toBe(false);
+    expect(numberInNotes("Protein 3.2 g", 3.6, "protein_g")).toBe(false);
+    expect(numberInNotes("Protein 3.2 g", 3.2, "protein_g")).toBe(true);
+    expect(numberInNotes("not found", 800, "phosphorus_mg")).toBe(false);
+    expect(numberInNotes("Phosphorus 800 mg", null, "phosphorus_mg")).toBe(false);
+  });
 
   test("numbers with no page behind them (no grounding metadata) are not passed on as web notes: rough guesses", async () => {
     fetchMock
