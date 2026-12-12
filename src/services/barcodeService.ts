@@ -1,11 +1,11 @@
 /**
- * Packaged-food lookup by barcode against Open Food Facts (OFF), read-only.
+ * Packaged-food lookup by barcode: Open Food Facts (OFF) first, USDA FoodData Central Branded Foods
+ * (fdcBrandedService) as the second source. Read-only.
  *
  * Endpoint: `GET https://world.openfoodfacts.org/api/v2/product/<code>.json?fields=…`. API v2 is
  * deprecated in favour of v3 but still served; it keeps the flat `nutriments` object that v3.5
  * replaced, so this parser stays on v2 until a decision moves it (OFF change log, product schema 1003).
  * OFF asks every client to send a custom `User-Agent` of the form `AppName/Version (contact)`.
- * No USDA Branded lookup: that API needs a key.
  *
  * Units. OFF normalises every `<nutrient>_100g` value to grams, except energy (`energy-kcal_100g`
  * is kcal, `energy-kj_100g` kJ). So minerals are `× 1000` to mg:
@@ -49,13 +49,36 @@
  * additives OFF parsed from the ingredients ("en:e340", "en:e340iii"). They feed the AI estimate
  * (labelEstimateService) and the phosphate-additive check; all three are optional and read leniently.
  *
+ * Second source (USDA FoodData Central, Branded Foods; details in fdcBrandedService). Both lookups
+ * start together; OFF stays the primary answer:
+ *   - OFF has the product: USDA gets `config.fdc.graceMs` (3 s) more to answer and is then cancelled,
+ *     so the second source delays a result by that much at most. A USDA record is used only when the
+ *     two labels agree on energy (`labelsAgree`); otherwise it is likely another recipe or a reused
+ *     code, and none of its numbers or text is taken. An agreeing record fills what OFF leaves empty
+ *     (values, then name, brand, serving, ingredient list, package size, category). Its printed
+ *     values are label data (source "label"); the ones USDA worked out from the label's % Daily Value
+ *     are rounded, so they are "label_dv" and shown as estimates. Both sit above OFF's
+ *     ingredient-based estimate. USDA macros are left out when they break the macro sum.
+ *     An OFF label value stays, with one exception: a mineral on which the two labels conflict takes
+ *     the higher value, and a mineral far below a disagreeing record's becomes unknown (`mergeLabelLayers`).
+ *   - OFF does not have it, or failed: USDA is waited for up to its own timeout, and its record alone
+ *     is the product (`source: "usda"`).
+ *   - Neither has it: OFF's error is thrown as before. A failed USDA lookup is never an error by
+ *     itself; it is the same as "not in USDA".
+ * `dataSources` lists the databases whose data the product shows, for the attribution lines.
+ *
  * Failures throw `BarcodeLookupError` (`not_found`, `network`, `invalid_response`); the service
  * never shows UI.
  */
 import { z } from "zod";
 import { logger } from "../utils/logger";
+import fdcBrandedService, { type FdcBrandedFood } from "./fdcBrandedService";
+import { config } from "../config";
+import type { NutrientSource } from "../types/analysis";
 import { phosphateAdditiveFlag } from "../utils/verdict";
 import {
+  MACRO_KEYS,
+  MACRO_SUM_MAX_G,
   PER100G_KEYS,
   amountsOf,
   capPer100g,
@@ -63,6 +86,7 @@ import {
   fillUnknown,
   sourced,
   type Per100gAmounts,
+  type Per100gKey,
   type SourcedPer100g,
 } from "../utils/nutrientSources";
 
@@ -114,8 +138,13 @@ export interface BarcodeProduct {
   category: string | null;
   /** Additive codes OFF parsed from the ingredients, as E-numbers ("E340", "E450"); empty when it lists none. */
   additiveCodes: string[];
-  source: "openfoodfacts";
+  /** Where the product record came from: OFF, or USDA FoodData Central when OFF does not have it. */
+  source: BarcodeDataSource;
+  /** Every database this product's data came from, primary first (for the attribution lines). */
+  dataSources: BarcodeDataSource[];
 }
+
+export type BarcodeDataSource = "openfoodfacts" | "usda";
 
 export type BarcodeLookupErrorKind = "not_found" | "network" | "invalid_response";
 
@@ -227,8 +256,111 @@ export function combineLabelAndEstimate(label: BarcodePer100g, estimated: Barcod
   const capped = capPer100g(label);
   const fromLabel = {} as SourcedPer100g;
   for (const key of PER100G_KEYS) fromLabel[key] = sourced(capped[key], "label");
-  return dropInconsistentEstimates(fillUnknown(fromLabel, capPer100g(estimated), "off_estimate"));
+  return withOffEstimate(fromLabel, estimated);
 }
+
+/** OFF's estimate in the slots still unknown; an estimated macro that breaks the merged macro sum goes. */
+function withOffEstimate(values: SourcedPer100g, estimated: BarcodePer100g): SourcedPer100g {
+  return dropInconsistentEstimates(fillUnknown(values, capPer100g(estimated), "off_estimate"));
+}
+
+/** Two labels' energy may differ by rounding and small recipe changes, not by more than this. */
+export const LABEL_ENERGY_TOLERANCE = 0.25;
+export const LABEL_ENERGY_TOLERANCE_KCAL = 30;
+
+/**
+ * False when both labels print energy and the two differ by more than 25 % and more than 30 kcal per
+ * 100 g: the records are then likely different recipes (or a reused code), and their numbers are not
+ * mixed. True when either has no energy: there is nothing to compare.
+ */
+export function labelsAgree(primary: BarcodePer100g, secondary: BarcodePer100g): boolean {
+  const a = primary.kcal;
+  const b = secondary.kcal;
+  if (a === null || b === null) return true;
+  const diff = Math.abs(a - b);
+  return diff <= LABEL_ENERGY_TOLERANCE_KCAL || diff <= LABEL_ENERGY_TOLERANCE * Math.max(a, b);
+}
+
+/** The minerals a kidney diet counts: the ones where a too-low number is the harmful error. */
+export const MINERAL_KEYS: readonly Per100gKey[] = [
+  "potassium_mg",
+  "phosphorus_mg",
+  "sodium_mg",
+  "calcium_mg",
+  "magnesium_mg",
+];
+/**
+ * Two agreeing labels conflict on a mineral when one is more than 20 % above the other and at least
+ * 25 mg apart: more than per-serving rounding explains (a label rounds sodium and potassium to 5 or
+ * 10 mg per serving).
+ */
+export const MINERAL_CONFLICT_RATIO = 1.2;
+export const MINERAL_CONFLICT_MIN_MG = 25;
+/** Against a record that disagrees on energy, only a gross gap (more than double) casts doubt on a value. */
+export const MINERAL_DOUBT_RATIO = 2;
+
+/**
+ * The primary label (OFF) combined with a second label for the same barcode (USDA), both per 100 g in
+ * app units.
+ * When the labels agree on energy (`labelsAgree`):
+ *   - an empty slot on the primary is filled from the second;
+ *   - a mineral both labels print takes the higher value when the two conflict (more than 20 % and
+ *     25 mg apart): for potassium, phosphorus and sodium a number that is too low is the dangerous
+ *     mistake, so the lower one is never the one shown. Live case, 2026-12-11, 044000032029: OFF
+ *     sodium 0.397 mg and potassium 0.162 mg per 100 g (a gram figure stored with the milligram
+ *     unit) against USDA's 382 mg and 147 mg;
+ *   - the second label's macros are dropped again when the merged protein + carbs + fat exceed the limit.
+ * When they disagree, the second label is likely another product and nothing is taken from it. But a
+ * primary mineral that is less than half the second's (and 25 mg under it) is then in doubt too: it
+ * becomes unknown, which a lower layer may estimate, and is never shown as an exact low value.
+ * Energy and macros the primary prints are never changed.
+ */
+export function mergeLabelLayers(primary: BarcodePer100g, secondary: BarcodePer100g): BarcodePer100g {
+  const first = capPer100g(primary);
+  const second = capPer100g(secondary);
+  const agree = labelsAgree(first, second);
+  const out = { ...first };
+  if (agree) for (const key of PER100G_KEYS) if (out[key] === null) out[key] = second[key];
+  for (const key of MINERAL_KEYS) {
+    const a = first[key];
+    const b = second[key];
+    if (a === null || b === null || b - a < MINERAL_CONFLICT_MIN_MG) continue;
+    if (agree && b > MINERAL_CONFLICT_RATIO * a) out[key] = b;
+    if (!agree && b > MINERAL_DOUBT_RATIO * a) out[key] = null;
+  }
+  const sum = MACRO_KEYS.reduce((total, key) => total + (out[key] ?? 0), 0);
+  if (sum > MACRO_SUM_MAX_G) for (const key of MACRO_KEYS) out[key] = first[key];
+  return out;
+}
+
+/**
+ * Sources for a merged label: a value the primary printed is "label"; one that came from the second
+ * label is "label", or "label_dv" when the second worked it out from the % Daily Value.
+ */
+function sourcedLabel(
+  merged: BarcodePer100g,
+  primary: BarcodePer100g,
+  fromDailyValue: readonly Per100gKey[]
+): SourcedPer100g {
+  const out = {} as SourcedPer100g;
+  for (const key of PER100G_KEYS) {
+    const source: NutrientSource = merged[key] !== primary[key] && fromDailyValue.includes(key) ? "label_dv" : "label";
+    out[key] = sourced(merged[key], source);
+  }
+  return out;
+}
+
+const NO_LABEL: BarcodePer100g = Object.freeze({
+  kcal: null,
+  protein_g: null,
+  carbs_g: null,
+  fat_g: null,
+  potassium_mg: null,
+  phosphorus_mg: null,
+  sodium_mg: null,
+  calcium_mg: null,
+  magnesium_mg: null,
+});
 
 function servingGrams(quantity: unknown, unit: unknown): number | null {
   const q = amount(quantity);
@@ -301,11 +433,93 @@ export function additiveCheckText(product: Pick<BarcodeProduct, "ingredientsText
 
 export interface LookupOptions {
   timeoutMs?: number;
+  /** The scanner's barcode type ("upc_e", "ean13"…), so USDA can be asked for a UPC-E's full UPC-A. */
+  symbology?: string;
+  /** How long USDA may still take once OFF has answered (default `config.fdc.graceMs`). */
+  usdaGraceMs?: number;
+}
+
+/** What one OFF answer holds, before the second source and the estimate layer are applied. */
+interface OffProduct {
+  code: string;
+  name: string | null;
+  brand: string | null;
+  /** The printed label, capped. */
+  label: BarcodePer100g;
+  /** OFF's ingredient-based estimate, capped. */
+  estimated: BarcodePer100g;
+  servingGrams: number | null;
+  ingredientsText: string | null;
+  quantityText: string | null;
+  category: string | null;
+  additiveCodes: string[];
+}
+
+/**
+ * The OFF product, with a USDA record (when there is one) combined in (`mergeLabelLayers`). A record
+ * that disagrees on energy is likely another product: none of its text or serving is used either.
+ */
+function productFromOff(off: OffProduct, usda: FdcBrandedFood | null): BarcodeProduct {
+  const merged = usda ? mergeLabelLayers(off.label, usda.per100g) : off.label;
+  const per100g = withOffEstimate(sourcedLabel(merged, off.label, usda?.fromDailyValue ?? []), off.estimated);
+  const same = usda !== null && labelsAgree(off.label, usda.per100g) ? usda : null;
+  // USDA is credited when one of its values or fields is shown.
+  let usedUsda = PER100G_KEYS.some((key) => merged[key] !== null && merged[key] !== off.label[key]);
+  const fill = <T extends string | number>(mine: T | null, theirs: T | null | undefined): T | null => {
+    if (mine !== null || theirs == null) return mine;
+    usedUsda = true;
+    return theirs;
+  };
+  const product = {
+    code: off.code,
+    name: fill(off.name, same?.name),
+    brand: fill(off.brand, same?.brand),
+    per100g,
+    per100gAmounts: amountsOf(per100g),
+    servingGrams: fill(off.servingGrams, same?.servingGrams),
+    ingredientsText: fill(off.ingredientsText, same?.ingredientsText),
+    quantityText: fill(off.quantityText, same?.quantityText),
+    category: fill(off.category, same?.category),
+    additiveCodes: off.additiveCodes,
+    source: "openfoodfacts" as const,
+  };
+  return { ...product, dataSources: usedUsda ? ["openfoodfacts", "usda"] : ["openfoodfacts"] };
+}
+
+/** A product only USDA FoodData Central has: its label values, no estimate layer, no parsed additive codes. */
+function productFromUsda(code: string, usda: FdcBrandedFood): BarcodeProduct {
+  const per100g = sourcedLabel(usda.per100g, NO_LABEL, usda.fromDailyValue);
+  return {
+    code,
+    name: usda.name,
+    brand: usda.brand,
+    per100g,
+    per100gAmounts: amountsOf(per100g),
+    servingGrams: usda.servingGrams,
+    ingredientsText: usda.ingredientsText,
+    quantityText: usda.quantityText,
+    category: usda.category,
+    additiveCodes: [],
+    source: "usda",
+    dataSources: ["usda"],
+  };
+}
+
+/** The lookup's answer if it comes within `ms`; null (and the caller cancels it) when it does not. */
+function withinGrace<T>(lookup: Promise<T | null>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    void lookup.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
 }
 
 class BarcodeService {
   /**
-   * Look up one barcode. Resolves with the product; throws `BarcodeLookupError`:
+   * Look up one barcode in Open Food Facts and, when a key is configured, USDA FoodData Central.
+   * Resolves with the product; throws `BarcodeLookupError` when neither source has it:
    * `not_found` for HTTP 404 or `status: 0` (also for codes that are not 8–14 digits, without a request),
    * `network` for no answer, a timeout or a non-2xx, `invalid_response` for a body that is not the expected JSON.
    */
@@ -315,6 +529,28 @@ class BarcodeService {
       throw new BarcodeLookupError("not_found", "Not a product barcode");
     }
 
+    // Both at once. USDA never rejects: no record, no key and every failure are null.
+    const usdaRequest = new AbortController();
+    const usdaLookup = fdcBrandedService.lookup(code, {
+      signal: usdaRequest.signal,
+      symbology: options.symbology,
+    });
+    let off: OffProduct;
+    try {
+      off = await this.lookupOff(code, options);
+    } catch (error) {
+      // USDA is the only hope now: wait for it up to its own timeout.
+      const usda = await usdaLookup;
+      if (usda) return productFromUsda(code, usda);
+      throw error;
+    }
+    // OFF has the product. USDA can still correct or add to it, but must not hold the result up.
+    const usda = await withinGrace(usdaLookup, options.usdaGraceMs ?? config.fdc.graceMs);
+    usdaRequest.abort();
+    return productFromOff(off, usda);
+  }
+
+  private async lookupOff(code: string, options: LookupOptions): Promise<OffProduct> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? OFF_TIMEOUT_MS);
     let response: Response;
@@ -367,22 +603,17 @@ class BarcodeService {
       throw new BarcodeLookupError("invalid_response", "Open Food Facts response has no product");
     }
 
-    const per100g = combineLabelAndEstimate(
-      mapLabelNutriments(product.nutriments),
-      mapEstimatedNutriments(product.nutriments_estimated)
-    );
     return {
       code,
       name: text(product.product_name_en) ?? text(product.product_name),
       brand: firstBrand(product.brands),
-      per100g,
-      per100gAmounts: amountsOf(per100g),
+      label: mapLabelNutriments(product.nutriments),
+      estimated: mapEstimatedNutriments(product.nutriments_estimated),
       servingGrams: servingGrams(product.serving_quantity, product.serving_quantity_unit),
       ingredientsText: text(product.ingredients_text_en) ?? text(product.ingredients_text),
       quantityText: text(product.quantity)?.slice(0, MAX_TAG_TEXT_LENGTH) ?? null,
       category: categoryOf(product.categories_tags),
       additiveCodes: additiveCodesOf(product.additives_tags),
-      source: "openfoodfacts",
     };
   }
 }

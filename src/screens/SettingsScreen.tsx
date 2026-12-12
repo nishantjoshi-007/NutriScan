@@ -327,6 +327,12 @@ export default function SettingsScreen({ navigation }: ScreenProps<"Settings">) 
               {t("settings.sources.off.desc")}
             </AppText>
           </View>
+          <View style={[styles.info, styles.infoDivided]} accessible>
+            <AppText variant="tileTitle">{t("settings.sources.fdcBranded.name")}</AppText>
+            <AppText variant="caption" color="inkMuted">
+              {t("settings.sources.fdcBranded.desc")}
+            </AppText>
+          </View>
         </Card>
         <AppText variant="caption" color="inkMuted" style={styles.caption} testID="settings-data-version">
           {t("settings.sources.version", { version })}

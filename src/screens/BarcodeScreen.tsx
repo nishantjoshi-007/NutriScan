@@ -69,7 +69,7 @@ type Phase =
   | { kind: "looking"; code: string }
   | { kind: "found"; product: BarcodeProduct }
   | { kind: "not_found"; code: string }
-  | { kind: "error"; code: string; reason: "network" | "invalid_response" };
+  | { kind: "error"; code: string; symbology: string; reason: "network" | "invalid_response" };
 
 const useStyles = makeStyles((t) => ({
   // The live feed is dark in both themes (barcode.html `.phone.scan`).
@@ -130,7 +130,7 @@ export function phosphateAdditiveNames(ingredients: string | null): string[] {
 
 /**
  * Barcode scan + packaged-food result (barcode.html, D-046). Scans EAN / UPC / Code 128, looks the
- * code up once in Open Food Facts, and shows K / P / Na per serving with the phosphate-additive flag:
+ * code up once (Open Food Facts, then USDA FoodData Central for what it lacks), and shows K / P / Na per serving with the phosphate-additive flag:
  * exact where the label has a value, estimated (≈, with its source) where it does not (D-060). A value
  * no layer can give is "Not available", never a default.
  * Lookups need the network (D-036): offline, scanning pauses with a notice.
@@ -169,10 +169,11 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   const goBack = () => navigation.goBack();
   const typeName = () => navigation.navigate("Confirm", { query: "" });
 
-  const lookup = async (code: string) => {
+  const lookup = async (code: string, symbology: string) => {
     setPhase({ kind: "looking", code });
     try {
-      const product = await barcodeService.lookup(code);
+      // The barcode type goes along: an 8-digit UPC-E is a compressed UPC-A, not an EAN-8.
+      const product = await barcodeService.lookup(code, { symbology });
       setPhase({ kind: "found", product });
     } catch (error) {
       if (isBarcodeLookupError(error) && error.kind === "not_found") {
@@ -181,17 +182,17 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
         logger.warn("Barcode lookup failed", isBarcodeLookupError(error) ? error.kind : "unknown");
         const reason =
           isBarcodeLookupError(error) && error.kind === "invalid_response" ? "invalid_response" : "network";
-        setPhase({ kind: "error", code, reason });
+        setPhase({ kind: "error", code, symbology, reason });
       }
     }
   };
 
-  const onScanned = ({ data }: BarcodeScanningResult) => {
+  const onScanned = ({ data, type }: BarcodeScanningResult) => {
     const code = data.trim();
     if (handled.current !== null || code === "") return;
     handled.current = code;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    void lookup(code);
+    void lookup(code, type);
   };
 
   const scanAgain = () => {
@@ -275,13 +276,13 @@ export default function BarcodeScreen({ navigation }: ScreenProps<"Barcode">) {
   }
 
   if (phase.kind === "error") {
-    const code = phase.code;
+    const { code, symbology } = phase;
     return (
       <Screen scroll={false} testID="barcode-error">
         <ScreenHeader onBack={goBack} />
         <ErrorState
           message={phase.reason === "invalid_response" ? t("barcode.errorInvalid") : t("barcode.errorNetwork")}
-          onRetry={() => void lookup(code)}
+          onRetry={() => void lookup(code, symbology)}
           onBack={goBack}
         />
       </Screen>
@@ -540,7 +541,7 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
   };
   const flag = phosphateAdditiveFlag(additiveCheckText(product));
   const additives = phosphateAdditiveNames(product.ingredientsText);
-  // What kind of product this is and its package size, as Open Food Facts has them (not translated, like the name).
+  // What kind of product this is and its package size, as the product database has them (not translated, like the name).
   const details = [product.category, product.quantityText].filter(Boolean).join(" · ");
   const portion = [
     product.brand,
@@ -688,9 +689,28 @@ function FoundView({ product, onBack, onScanAgain, onUse }: FoundViewProps) {
         <AppText variant="caption" color="inkMuted" center style={styles.disclaimer}>
           {t("barcode.disclaimer")}
         </AppText>
-        <AppText variant="caption" color="inkMuted" center style={styles.attribution}>
-          {t("barcode.attribution")}
-        </AppText>
+        {product.dataSources.includes("openfoodfacts") ? (
+          <AppText
+            variant="caption"
+            color="inkMuted"
+            center
+            style={styles.attribution}
+            testID="barcode-attribution-off"
+          >
+            {t("barcode.attribution")}
+          </AppText>
+        ) : null}
+        {product.dataSources.includes("usda") ? (
+          <AppText
+            variant="caption"
+            color="inkMuted"
+            center
+            style={styles.attribution}
+            testID="barcode-attribution-usda"
+          >
+            {t("barcode.attributionUsda")}
+          </AppText>
+        ) : null}
       </Screen>
 
       <FooterBar variant="attached" row>

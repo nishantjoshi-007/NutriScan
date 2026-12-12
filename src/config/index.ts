@@ -57,6 +57,23 @@ export const config = {
     },
   },
 
+  /**
+   * USDA FoodData Central, Branded Foods by barcode (src/services/fdcBrandedService.ts). The free
+   * api.data.gov key is read at build time and shipped inside the bundle like the Gemini key; it only
+   * reads public data and is rate limited per hour. Unset, the USDA layer is skipped.
+   */
+  fdc: {
+    apiKey: process.env.EXPO_PUBLIC_DATA_GOV_API,
+    searchUrl: "https://api.nal.usda.gov/fdc/v1/foods/search",
+    /** The request's own limit: what a scan waits when Open Food Facts has nothing and USDA is the only hope. */
+    timeoutMs: 8_000,
+    /**
+     * Once Open Food Facts has answered with a product, USDA gets this much longer and is then
+     * cancelled, so the second source delays a result by 3 s at most (live answers took 0.2 to 0.9 s).
+     */
+    graceMs: 3_000,
+  },
+
   app: {
     // Image quality for camera (0.1 to 1.0)
     imageQuality: 0.8,

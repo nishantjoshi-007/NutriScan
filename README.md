@@ -19,7 +19,7 @@ There is no backend and no sign-in. Everything is stored on the device: AsyncSto
 npm install
 ```
 
-Create `.env` in the project root with one line, no quotes:
+Create `.env` in the project root, one `KEY=value` per line, no quotes:
 
 ```
 EXPO_PUBLIC_GEMINI_API=your-key-here
@@ -34,6 +34,14 @@ eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment developmen
 ```
 
 Jest gets a dummy key from `jest.setup.js`.
+
+The barcode scan also asks USDA FoodData Central (Branded Foods) for the product, to fill what Open Food Facts lacks. That needs a free [api.data.gov](https://api.data.gov/signup/) key in a second line of `.env`:
+
+```
+EXPO_PUBLIC_DATA_GOV_API=your-key-here
+```
+
+It is embedded in the bundle like the Gemini key; it only reads public data and is rate limited per hour. Set it for EAS builds the same way (`eas env:set --name EXPO_PUBLIC_DATA_GOV_API ...`). Without it the app works as before, with Open Food Facts alone. Jest runs without it.
 
 ## Commands
 

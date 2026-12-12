@@ -81,7 +81,8 @@ imported bindings (use `require` inside) and out-of-scope fns must be named `moc
   never overwritten). Its `people` / `person_limits` / `usual_day_items` tables stay per person, but
   the app uses one row: `peopleService.ensurePerson()` returns the active person, else makes the
   earliest existing one active, else creates one; every other `peopleService` method takes no
-  person id (D-059). Rows of other people from earlier builds are left untouched. Barcodes go to Open Food Facts (`barcodeService`).
+  person id (D-059). Rows of other people from earlier builds are left untouched. Barcodes go to Open Food Facts first and USDA
+  FoodData Central Branded Foods second (`barcodeService` combines them; `fdcBrandedService` is the USDA call).
 - i18n: `i18next` + `react-i18next`; `src/i18n/locales/{en,gu}.json` are key-complete with
   each other and must stay so. Language is persisted under the AsyncStorage key `user-language`.
 - Native modules in use: expo-camera (viewfinder and barcodes), expo-image-picker, expo-image,
@@ -120,7 +121,8 @@ src/
     foodTableService.ts     #   bundled food table: search, getById, scale
     peopleService.ts        #   the one person's limits and usual day (user.db), ensurePerson()
     userDb.ts               #   user.db migrations
-    barcodeService.ts       #   Open Food Facts lookup
+    barcodeService.ts       #   barcode lookup: Open Food Facts, then USDA to fill gaps
+    fdcBrandedService.ts    #   USDA FoodData Central Branded Foods by barcode (api.data.gov key)
     photoPipeline.ts        #   resize + JPEG before upload
     imageGenerationService.ts #  Gemini image model calls, disk cache + serial queue
     searchHistoryService.ts #   AsyncStorage, last 500 checks (v3 envelope)
@@ -169,16 +171,21 @@ live in `user.db`, not AsyncStorage.
 
 ## Environment
 
-- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` line only.
+- `EXPO_PUBLIC_GEMINI_API` in `.env` (gitignored) for local dev; one `KEY=value` per line.
   Being `EXPO_PUBLIC_`, it is embedded in the JS bundle and extractable from the APK; accepted for
   a personal single-user app with the key restricted to the Gemini API and quota-capped (D-022).
   Jest gets a dummy key from `jest.setup.js`.
-- EAS builds read it from EAS environment variables: each `eas.json` profile sets
+- EAS builds read the Gemini key from EAS environment variables: each `eas.json` profile sets
   `environment` (development / preview / production). **One key is shared by all three**
   (single-user app, no per-env keys). Set it once:
   `eas env:set --name EXPO_PUBLIC_GEMINI_API --value <key> --environment development --environment preview --environment production --visibility sensitive`
   (also how to rotate it).
   Never put the key in `eas.json`.
+- `EXPO_PUBLIC_DATA_GOV_API` (optional, same `.env`, its own line): the free api.data.gov key for the
+  USDA barcode lookup, sent in the `X-Api-Key` header. Embedded in the bundle like the Gemini key; it
+  only reads public data. Unset, the USDA layer is skipped. Jest leaves it unset; tests that need it set
+  `config.fdc.apiKey` themselves. EAS builds read it from EAS environment variables, set with the same
+  `eas env:set` command as the Gemini key.
 - `.github/workflows/check.yml` runs typecheck, lint, format:check and tests on push / PR.
 
 ## Medical safety rules
@@ -214,12 +221,14 @@ screens and Phase 4 adds the validation layer.
   mineral not clearly apart is unknown in both. Potassium or phosphorus of 0 is unknown unless the
   food is pure fat or pure sugar (fat or carbohydrate at least 95 g per 100 g): low protein or low
   energy proves nothing (fruit, juice, coffee).
-- A barcode product's values each carry a source (`NutrientSource`): `label` → `off_estimate` (Open
+- A barcode product's values each carry a source (`NutrientSource`): `label` → `label_dv` (USDA, worked
+  out from the label's % Daily Value; shown with "≈") → `off_estimate` (Open
   Food Facts, from ingredients) → `ai_estimate` (`labelEstimateService`: from the ingredient list and /
   or a web search for the product's own nutrition facts; without an ingredient list only a value whose
   number is in the search notes) → `ai_guess` (no ingredient list and no web
   page: name, brand and category only; shown as "Rough AI guess") → `unknown`. A lower layer never
-  replaces a higher one, every estimate shows "≈" with its source tag, and caps and the macro check
+  replaces a higher one (one exception, between the two label sources: a mineral on which the Open Food
+  Facts and USDA labels conflict takes the higher value, `mergeLabelLayers`), every estimate shows "≈" with its source tag, and caps and the macro check
   still apply (D-060, D-062).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with any answer the search call produced; the chip HTML is never stored (navigation params only) and

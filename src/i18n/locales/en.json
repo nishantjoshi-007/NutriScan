@@ -426,6 +426,7 @@
       "estimate": "AI estimate, not verified",
       "label": "From the package label",
       "offEstimate": "Estimated from ingredients",
+      "labelDv": "From the label’s % Daily Value",
       "aiEstimate": "AI estimate",
       "aiGuess": "Rough AI guess",
       "labelMixed_one": "From the label · {{count}} value estimated",
@@ -589,12 +590,13 @@
     "ingredients": "Ingredients",
     "disclaimer": "Information only. Follow your nephrologist’s advice.",
     "attribution": "Product data from Open Food Facts contributors, under the Open Database License (ODbL).",
+    "attributionUsda": "Label data from USDA FoodData Central (Branded Foods), public domain.",
     "scanAgain": "Scan again",
     "useThis": "Use this",
-    "notFound": "This barcode isn’t in Open Food Facts yet.",
+    "notFound": "We couldn’t find a product for this barcode yet.",
     "codeLine": "Barcode {{code}}",
-    "errorNetwork": "Open Food Facts didn’t answer, so we couldn’t look up this product.",
-    "errorInvalid": "Open Food Facts sent an answer we couldn’t read. Try again in a moment.",
+    "errorNetwork": "The product database didn’t answer, so we couldn’t look up this product.",
+    "errorInvalid": "The product database sent an answer we couldn’t read. Try again in a moment.",
     "permissionTitle": "The camera is off for NutriScan",
     "permissionText": "To scan a barcode, allow the camera in your phone’s settings. You can still type the name instead.",
     "allowCamera": "Allow the camera",
@@ -697,6 +699,10 @@
       "off": {
         "name": "Open Food Facts",
         "desc": "Packaged-food data © Open Food Facts contributors, under the Open Database License (ODbL)."
+      },
+      "fdcBranded": {
+        "name": "USDA FoodData Central: Branded Foods",
+        "desc": "Label data for packaged foods looked up by barcode. Public domain (CC0 1.0)."
       }
     },
     "about": {
