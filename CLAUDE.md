@@ -212,7 +212,8 @@ screens and Phase 4 adds the validation layer.
   estimate are checked against each other (`reconcileForms`, `MIN_DRY_TO_COOKED`): energy not
   clearly apart drops the dry one, and the cooked one too when either looks like a dry good; a
   mineral not clearly apart is unknown in both. Potassium or phosphorus of 0 is unknown unless the
-  food is known to have almost no protein.
+  food is pure fat or pure sugar (fat or carbohydrate at least 95 g per 100 g): low protein or low
+  energy proves nothing (fruit, juice, coffee).
 - Google's terms for Search grounding: the Search Suggestions chip (kit `SearchSuggestion`) is shown
   with any answer the search call produced; the chip HTML is never stored (navigation params only) and
   source links are not kept at all (`sources` is site names).

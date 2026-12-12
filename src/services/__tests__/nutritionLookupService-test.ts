@@ -167,52 +167,46 @@ describe("toEstimates", () => {
     expect(estimate.portionGrams).toBeNull();
   });
 
-  test("potassium or phosphorus of 0 in a food with protein is unknown; in a food without protein it stays 0", () => {
-    const zeroMinerals = { potassium_mg: 0, phosphorus_mg: 0, sodium_mg: 0 };
-    const [withProtein] = toEstimates(
+  const zeroMinerals = { potassium_mg: 0, phosphorus_mg: 0, sodium_mg: 0 };
+  const asEaten = (values: Parameters<typeof per100g>[0]) =>
+    toEstimates(
       {
         ...mung,
-        variants: [{ state: "as_eaten", portionGrams: null, per100g: per100g({ protein_g: 20, ...zeroMinerals }) }],
+        variants: [{ state: "as_eaten", portionGrams: null, per100g: per100g({ ...values, ...zeroMinerals }) }],
       },
       "web"
-    );
-    expect(withProtein.per100g.potassium_mg).toBeNull();
-    expect(withProtein.per100g.phosphorus_mg).toBeNull();
-    // Sodium really can be 0.
-    expect(withProtein.per100g.sodium_mg).toBe(0);
+    )[0].per100g;
 
-    const [oil] = toEstimates(
-      {
-        ...mung,
-        variants: [{ state: "as_eaten", portionGrams: null, per100g: per100g({ protein_g: 0, ...zeroMinerals }) }],
-      },
-      "web"
-    );
-    expect(oil.per100g.potassium_mg).toBe(0);
-    expect(oil.per100g.phosphorus_mg).toBe(0);
+  test.each([
+    ["a pulse", { kcal: 105, protein_g: 7, carbs_g: 19, fat_g: 0.4 }],
+    // Under 1 g protein and plenty of potassium: low protein proves nothing.
+    ["an apple", { kcal: 52, protein_g: 0.3, carbs_g: 13.8, fat_g: 0.2 }],
+    ["orange juice", { kcal: 45, protein_g: 0.7, carbs_g: 10.4, fat_g: 0.2 }],
+    ["coconut water", { kcal: 19, protein_g: 0.7, carbs_g: 3.7, fat_g: 0.2 }],
+    // Almost no energy and still about 50 mg potassium: low energy proves nothing either.
+    ["black coffee", { kcal: 2, protein_g: 0.1, carbs_g: 0, fat_g: 0 }],
+    ["honey (82 g sugar is not pure sugar)", { kcal: 304, protein_g: 0.3, carbs_g: 82.4, fat_g: 0 }],
+    ["butter (81 g fat is not pure fat)", { kcal: 717, protein_g: 0.9, carbs_g: 0.1, fat_g: 81 }],
+    ["a food with no macros given", { kcal: 50 }],
+    ["a food whose fat is over its physical limit (made unknown)", { kcal: 884, fat_g: 500 }],
+    ["fat just under the line", { kcal: 850, fat_g: 94.9 }],
+  ])("a 0 for potassium or phosphorus in %s is unknown, never shown as 0", (_food, values) => {
+    const estimate = asEaten(values);
+    expect(estimate.potassium_mg).toBeNull();
+    expect(estimate.phosphorus_mg).toBeNull();
+    // Sodium really can be 0.
+    expect(estimate.sodium_mg).toBe(0);
   });
 
   test.each([
-    ["protein unknown", null, null],
-    ["protein over its physical limit (made unknown)", 500, null],
-    ["protein exactly 1 g", 1, null],
-    ["protein just under 1 g", 0.9, 0],
-  ])("a 0 for potassium or phosphorus with %s", (_case, protein_g, kept) => {
-    const [estimate] = toEstimates(
-      {
-        ...mung,
-        variants: [
-          {
-            state: "as_eaten",
-            portionGrams: null,
-            per100g: per100g({ kcal: 50, protein_g, potassium_mg: 0, phosphorus_mg: 0 }),
-          },
-        ],
-      },
-      "web"
-    );
-    expect(estimate.per100g.potassium_mg).toBe(kept);
-    expect(estimate.per100g.phosphorus_mg).toBe(kept);
+    ["oil", { kcal: 884, protein_g: 0, carbs_g: 0, fat_g: 100 }],
+    ["ghee", { kcal: 876, protein_g: 0.3, carbs_g: 0, fat_g: 99.5 }],
+    ["sugar", { kcal: 387, protein_g: 0, carbs_g: 99.8, fat_g: 0 }],
+    ["fat exactly on the line", { kcal: 855, fat_g: 95 }],
+  ])("a 0 for potassium or phosphorus in %s stays 0", (_food, values) => {
+    const estimate = asEaten(values);
+    expect(estimate.potassium_mg).toBe(0);
+    expect(estimate.phosphorus_mg).toBe(0);
   });
 
   const forms = (dry: ReturnType<typeof per100g>, cooked: ReturnType<typeof per100g>, asEaten = false) =>
@@ -260,6 +254,16 @@ describe("toEstimates", () => {
     expect(dry2.per100g.phosphorus_mg).toBeNull();
     expect(cooked2.per100g.phosphorus_mg).toBeNull();
     expect(dry2.per100g.potassium_mg).toBe(1246);
+  });
+
+  test("a 0 in the cooked form beside a real value in the dry one is unknown, whatever the food looks like", () => {
+    // A cooked form reported as pure sugar would otherwise keep its 0.
+    const sugary = { ...COOKED, carbs_g: 96, potassium_mg: 0, phosphorus_mg: 0 };
+    const [dry, cooked] = forms(DRY, sugary);
+    expect(cooked.per100g.potassium_mg).toBeNull();
+    expect(cooked.per100g.phosphorus_mg).toBeNull();
+    expect(dry.per100g.potassium_mg).toBe(1246);
+    expect(dry.per100g.phosphorus_mg).toBe(367);
   });
 
   test("the comparison falls back to potassium when energy is missing, and passes when nothing is comparable", () => {
