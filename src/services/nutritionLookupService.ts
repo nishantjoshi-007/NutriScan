@@ -27,8 +27,8 @@
  *
  * The answer is untrusted too, and a number that is too LOW is the dangerous error here, so beyond the
  * schema and the physical limits per 100 g (`capPer100g`):
- * - potassium or phosphorus of exactly 0 is unknown, not "none", unless the food is known to have
- *   almost no protein (oil, sugar);
+ * - potassium or phosphorus of exactly 0 is unknown, not "none", unless the food is plainly pure fat
+ *   or pure sugar (`PURE_MACRO_MIN_G`), or the other form of the same food says otherwise;
  * - when both a dry and a cooked form came back, the dry one must be clearly denser
  *   (`MIN_DRY_TO_COOKED`), by energy and by potassium and phosphorus each (`reconcileForms`);
  * - the form the app STARTS on is never taken from the model: `statedStateOf` reads it from the typed
@@ -75,10 +75,12 @@ export const MIN_DRY_TO_COOKED = 1.5;
 const DRY_GOOD_MIN_KCAL = 250;
 
 /**
- * Under this much protein per 100 g a food can really have no potassium or phosphorus (oil, sugar).
- * At or above it, or with protein unknown, a 0 means "not found".
+ * From this much fat or carbohydrate per 100 g a food is pure fat or pure sugar (oil, ghee, sugar),
+ * the only foods that really have no potassium or phosphorus. In anything else a 0 means "not found":
+ * low protein proves nothing (fruit, juice and coconut water have under 1 g and 100 to 250 mg of
+ * potassium), and nor does low energy (black coffee has 2 kcal and about 50 mg).
  */
-const PROTEIN_MEANS_MINERALS_G = 1;
+const PURE_MACRO_MIN_G = 95;
 
 /** Order the states are offered in: dry, cooked, as eaten. */
 const STATE_ORDER: readonly FoodState[] = FoodStateSchema.options;
@@ -219,6 +221,7 @@ function ratio(a: Amount, b: Amount): number | null {
  * - Energy apart as it should be, but potassium or phosphorus is not: that mineral was copied
  *   between the forms. It is unknown in both.
  * - No energy to compare: potassium or phosphorus not clearly apart drops both forms.
+ * - A mineral of 0 in the cooked form beside a real value in the dry one is unknown, not "none".
  * Nothing comparable means nothing to object to.
  */
 function reconcileForms(byState: Map<FoodState, LookupEstimate>): void {
@@ -230,6 +233,10 @@ function reconcileForms(byState: Map<FoodState, LookupEstimate>): void {
     const r = ratio(dry.per100g[key], cooked.per100g[key]);
     return r !== null && r < MIN_DRY_TO_COOKED;
   };
+  // "None" cooked beside some dry: the 0 is "not found". (The other way round is `tooClose`.)
+  for (const key of minerals) {
+    if (cooked.per100g[key] === 0 && (dry.per100g[key] ?? 0) > 0) cooked.per100g[key] = null;
+  }
 
   if (ratio(dry.per100g.kcal, cooked.per100g.kcal) === null) {
     if (minerals.some(tooClose)) {
@@ -253,7 +260,7 @@ function reconcileForms(byState: Map<FoodState, LookupEstimate>): void {
 
 /**
  * The response's variants as app estimates: physical limits applied, a 0 for potassium or phosphorus
- * made unknown unless the food is known to have almost no protein, one per state (the first wins),
+ * made unknown unless the food is pure fat or pure sugar, one per state (the first wins),
  * in `STATE_ORDER`, and only those with at least one value. A dry and a cooked form are checked
  * against each other (`reconcileForms`). Never a default for a missing value.
  */
@@ -262,9 +269,9 @@ export function toEstimates(r: NutritionLookupResponse, basis: EstimateBasis): L
   for (const variant of r.variants) {
     if (byState.has(variant.state)) continue;
     const per100g = capPer100g({ ...variant.per100g });
-    const protein = per100g.protein_g;
-    // Protein unknown (also when its value was over the limit) proves nothing: the 0 stays suspect.
-    if (!(isUsableAmount(protein) && protein < PROTEIN_MEANS_MINERALS_G)) {
+    // Unknown fat and carbohydrate (also when a value was over its limit) prove nothing: the 0 stays suspect.
+    const pureMacro = Math.max(per100g.fat_g ?? 0, per100g.carbs_g ?? 0) >= PURE_MACRO_MIN_G;
+    if (!pureMacro) {
       if (per100g.potassium_mg === 0) per100g.potassium_mg = null;
       if (per100g.phosphorus_mg === 0) per100g.phosphorus_mg = null;
     }
